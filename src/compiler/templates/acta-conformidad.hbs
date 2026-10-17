@@ -1,16 +1,16 @@
-<div style="border-bottom: 2px solid #0f172a; padding-bottom: 12px; margin-bottom: 20px; display: flex; justify-content: space-between; align-items: flex-end;">
+<div style="border-bottom: 2px solid #0f172a; padding-bottom: 14px; margin-bottom: 24px; display: flex; justify-content: space-between; align-items: flex-end;">
   <div>
-    <span class="cover-badge" style="margin-bottom: 8px;">Documento Oficial de Traspaso</span>
-    <h1 style="font-size: 18pt; margin: 4px 0 0 0; color: #0f172a;">Acta de Entrega y Recepción Técnica</h1>
-    <p style="color: #64748b; font-size: 9.5pt; margin: 0;">Estructurada conforme a directrices de gestión de entrega y control de calidad</p>
+    <div class="cover-standard-label">Instrumento Legal de Traspaso y Aceptación</div>
+    <h1 style="font-size: 20pt; margin: 6px 0 4px 0; color: #0f172a; letter-spacing: -0.5px;">Acta de Entrega y Recepción Técnica</h1>
+    <p style="color: #475569; font-size: 10pt; margin: 0;">Conforme a directrices ISO/IEC 29110 y gestión formal de proyectos de software</p>
   </div>
-  <div style="text-align: right; font-size: 8.5pt;">
-    <div><strong>Código:</strong> <code>{{acceptance.documentId}}</code></div>
-    <div><strong>Fecha de Firma:</strong> {{acceptance.signingDate}}</div>
+  <div style="text-align: right; font-size: 8.5pt; color: #475569;">
+    <div><strong style="color: #0f172a;">Código:</strong> <code>{{acceptance.documentId}}</code></div>
+    <div><strong style="color: #0f172a;">Fecha:</strong> {{acceptance.signingDate}}</div>
   </div>
 </div>
 
-<div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 14px 18px; margin-bottom: 20px; font-size: 9.5pt; line-height: 1.6;">
+<div style="background: #f8fafc; border-left: 3px solid #1e3a8a; padding: 14px 18px; margin-bottom: 24px; font-size: 9.5pt; line-height: 1.6;">
   En la ciudad de <strong>{{acceptance.placeAndDate}}</strong>, se reúnen por una parte <strong>{{acceptance.providerName}}</strong> (en adelante el <em>Proveedor</em>) y por la otra <strong>{{acceptance.clientRepresentativeName}}</strong>, en su carácter de <strong>{{acceptance.clientRepresentativeRole}}</strong> en representación de <strong>{{project.organizationOrClient}}</strong> (en adelante el <em>Cliente</em>), a efectos de formalizar la entrega, traspaso de conocimiento y verificación técnica del sistema <strong>{{project.name}} (v{{project.version}})</strong>.
 </div>
 
@@ -30,12 +30,12 @@
       <td>{{description}}</td>
       <td style="text-align: center;">
         {{#if delivered}}
-        <span style="display: inline-block; padding: 2px 8px; border-radius: 12px; font-size: 8pt; font-weight: 700; background: #dcfce7; color: #166534;">
-          &check; Conforme
+        <span class="type-tag" style="color: #0f172a; border-color: #cbd5e1; background-color: #f1f5f9;">
+          &check; CONFORME
         </span>
         {{else}}
-        <span style="display: inline-block; padding: 2px 8px; border-radius: 12px; font-size: 8pt; font-weight: 700; background: #fee2e2; color: #991b1b;">
-          &times; Pendiente
+        <span class="type-tag" style="color: #b91c1c; border-color: #fca5a5; background-color: #fef2f2;">
+          &times; PENDIENTE
         </span>
         {{/if}}
       </td>
@@ -45,30 +45,30 @@
 </table>
 
 <h2>2. Cláusulas de Garantía, Soporte y Conformidad</h2>
-<p style="font-size: 9.5pt; text-align: justify; line-height: 1.6;">{{acceptance.warrantyOrSupportNotes}}</p>
+<p style="text-align: justify;">{{acceptance.warrantyOrSupportNotes}}</p>
 
 {{#if acceptance.manifestSha256}}
 <h2>3. Verificación de Integridad de Entregables</h2>
-<div style="background: #f1f5f9; border: 1px solid #cbd5e1; border-radius: 6px; padding: 10px 14px; font-size: 8.5pt;">
-  <strong>Firma Criptográfica Consolidada (SHA-256):</strong><br>
-  <code style="word-break: break-all; font-size: 8pt;">{{acceptance.manifestSha256}}</code>
+<div style="background: #f8fafc; border: 1px solid #e2e8f0; padding: 10px 14px; font-size: 8.5pt;">
+  <span style="font-weight: 700; color: #475569; text-transform: uppercase; letter-spacing: 0.5px; font-size: 7.5pt;">Firma Criptográfica Consolidada (SHA-256):</span><br>
+  <code style="word-break: break-all; font-size: 8pt; display: block; margin-top: 4px;">{{acceptance.manifestSha256}}</code>
 </div>
 {{/if}}
 
-<div class="signatures-container">
-  <div class="signature-card">
-    <div style="font-size: 8pt; color: #64748b; text-transform: uppercase; font-weight: 700; letter-spacing: 0.5px;">Entregado por</div>
-    <div class="signature-line">
-      <strong style="color: #0f172a; font-size: 10pt;">{{acceptance.providerName}}</strong><br>
-      <span style="font-size: 8.5pt; color: #475569;">Responsable de Entrega Técnica</span>
+<div class="signature-grid">
+  <div class="signature-block">
+    <div class="signature-role-title">Entregado por (Proveedor)</div>
+    <div class="signature-rule">
+      <div class="signature-name">{{acceptance.providerName}}</div>
+      <div class="signature-detail">Responsable de Entrega Técnica</div>
     </div>
   </div>
 
-  <div class="signature-card">
-    <div style="font-size: 8pt; color: #64748b; text-transform: uppercase; font-weight: 700; letter-spacing: 0.5px;">Recibido a Conformidad por</div>
-    <div class="signature-line">
-      <strong style="color: #0f172a; font-size: 10pt;">{{acceptance.clientRepresentativeName}}</strong><br>
-      <span style="font-size: 8.5pt; color: #475569;">{{acceptance.clientRepresentativeRole}} &bull; {{project.organizationOrClient}}</span>
+  <div class="signature-block">
+    <div class="signature-role-title">Recibido a Conformidad por (Cliente)</div>
+    <div class="signature-rule">
+      <div class="signature-name">{{acceptance.clientRepresentativeName}}</div>
+      <div class="signature-detail">{{acceptance.clientRepresentativeRole}} &bull; {{project.organizationOrClient}}</div>
     </div>
   </div>
 </div>

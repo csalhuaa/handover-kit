@@ -1,44 +1,71 @@
-<div class="cover-page">
-  <div>
-    <span class="cover-badge">Directrices ISO/IEC/IEEE 26514</span>
-    <h1 class="cover-title">{{project.name}}</h1>
-    <p class="cover-subtitle">Manual de Usuario y Guía Oficial de Procedimientos del Sistema</p>
-    <div class="cover-divider"></div>
+<div class="cover-container">
+  <div class="cover-header">
+    <div class="cover-standard-label">Conformidad ISO/IEC/IEEE 26514:2022</div>
+    <h1 class="cover-main-title">{{project.name}}</h1>
+    <p class="cover-document-type">Manual de Usuario y Guía Oficial de Procedimientos del Sistema</p>
   </div>
 
-  <div class="cover-metadata-card">
-    <div class="cover-metadata-grid">
+  <div class="cover-metadata-box">
+    <div class="cover-grid">
       <div>
-        <div class="cover-metadata-label">Organización / Cliente</div>
-        <div class="cover-metadata-value">{{project.organizationOrClient}}</div>
+        <div class="cover-field-label">Organización / Entidad Receptora</div>
+        <div class="cover-field-value">{{project.organizationOrClient}}</div>
       </div>
       <div>
-        <div class="cover-metadata-label">Versión de Entrega</div>
-        <div class="cover-metadata-value">v{{project.version}} ({{project.codeName}})</div>
+        <div class="cover-field-label">Versión de Entrega</div>
+        <div class="cover-field-value">v{{project.version}} ({{project.codeName}})</div>
       </div>
       <div>
-        <div class="cover-metadata-label">Perfil de Conformidad</div>
-        <div class="cover-metadata-value">{{project.isoProfile}}</div>
+        <div class="cover-field-label">Perfil de Conformidad Documental</div>
+        <div class="cover-field-value">{{project.isoProfile}}</div>
       </div>
       <div>
-        <div class="cover-metadata-label">Tipología de Sistema</div>
-        <div class="cover-metadata-value">{{project.type}}</div>
+        <div class="cover-field-label">Tipología de Sistema</div>
+        <div class="cover-field-value">{{project.type}}</div>
       </div>
     </div>
   </div>
 </div>
 
+<div class="toc-container">
+  <h2>Índice General de Contenidos</h2>
+  <div class="toc-item">
+    <span class="toc-item-title">1. Resumen Ejecutivo del Sistema</span>
+    <span>Sección 1</span>
+  </div>
+  <div class="toc-item">
+    <span class="toc-item-title">2. Historial de Control de Versiones y Cambios</span>
+    <span>Sección 2</span>
+  </div>
+  {{#if project.glossary.length}}
+  <div class="toc-item">
+    <span class="toc-item-title">3. Glosario Técnico de Términos</span>
+    <span>Sección 3</span>
+  </div>
+  {{/if}}
+  <div class="toc-item">
+    <span class="toc-item-title">4. Procedimientos y Flujos de Operación</span>
+    <span>Sección 4</span>
+  </div>
+  {{#each workflows}}
+  <div class="toc-item toc-item-sub">
+    <span>4.{{inc @index}} {{moduleName}} — {{title}}</span>
+    <span>Módulo</span>
+  </div>
+  {{/each}}
+</div>
+
 <h2>1. Resumen Ejecutivo del Sistema</h2>
 <p>{{project.summary}}</p>
 
-<h2>2. Historial de Control de Cambios</h2>
+<h2>2. Historial de Control de Versiones y Cambios</h2>
 <table>
   <thead>
     <tr>
-      <th style="width: 15%;">Versión</th>
-      <th style="width: 18%;">Fecha</th>
-      <th style="width: 25%;">Autor / Responsable</th>
-      <th style="width: 42%;">Alcance del Cambio</th>
+      <th style="width: 14%;">Versión</th>
+      <th style="width: 16%;">Fecha</th>
+      <th style="width: 26%;">Autor / Responsable</th>
+      <th style="width: 44%;">Alcance del Cambio</th>
     </tr>
   </thead>
   <tbody>
@@ -58,8 +85,8 @@
 <table>
   <thead>
     <tr>
-      <th style="width: 30%;">Término</th>
-      <th style="width: 70%;">Definición Conceptual</th>
+      <th style="width: 28%;">Término</th>
+      <th style="width: 72%;">Definición Conceptual</th>
     </tr>
   </thead>
   <tbody>
@@ -76,40 +103,44 @@
 <h2>4. Procedimientos y Flujos de Operación</h2>
 
 {{#each workflows}}
-<div style="margin-top: 20px; margin-bottom: 30px;">
-  <div style="background: #f1f5f9; padding: 10px 14px; border-radius: 6px; border-left: 4px solid #2563eb; margin-bottom: 14px;">
-    <h3 style="margin: 0; color: #0f172a; font-size: 13pt;">Módulo: {{moduleName}} &mdash; {{title}}</h3>
-    <p style="margin: 4px 0 0 0; font-size: 9pt; color: #475569;">
-      <strong>Rol Autorizado:</strong> <code>{{roleId}}</code> &bull; 
-      <strong>Identificador de Flujo:</strong> <code>{{id}}</code>
-    </p>
+<div class="no-break" style="margin-top: 24px; margin-bottom: 28px;">
+  <div style="border-bottom: 1.5px solid #1e3a8a; padding-bottom: 6px; margin-bottom: 14px;">
+    <h3 style="margin: 0; font-size: 13pt;">4.{{inc @index}} {{moduleName}} — {{title}}</h3>
+    <div style="font-size: 8.5pt; color: #64748b; margin-top: 4px;">
+      <span><strong>Rol Autorizado:</strong> <code>{{roleId}}</code></span>
+      &nbsp;&bull;&nbsp;
+      <span><strong>Identificador de Flujo:</strong> <code>{{id}}</code></span>
+    </div>
   </div>
 
   <p><strong>Objetivo del Procedimiento:</strong> {{objective}}</p>
   
+  {{#if preconditions.length}}
   <p style="margin-bottom: 4px;"><strong>Precondiciones de Ejecución:</strong></p>
-  <ul style="margin: 0 0 14px 20px; font-size: 9.5pt;">
+  <ul>
     {{#each preconditions}}
     <li>{{this}}</li>
     {{/each}}
   </ul>
+  {{/if}}
 
-  <h4>Secuencia de Pasos e Interacción Visual:</h4>
+  <h4>Secuencia de Pasos e Interacción:</h4>
 
   {{#each steps}}
-  <div class="step-card">
-    <div class="step-card-header">
-      <span class="step-card-title">Paso {{inc @index}}: {{actionTitle}}</span>
+  <div class="procedure-step">
+    <div class="procedure-step-header">
+      Paso {{inc @index}}: {{actionTitle}}
       {{#if route}}
-      <span style="font-size: 8.5pt; color: #64748b;">Ruta: <code>{{route}}</code></span>
+      <span style="font-weight: 400; font-size: 8.5pt; color: #64748b; margin-left: 8px;">(Ruta: <code>{{route}}</code>)</span>
       {{/if}}
     </div>
 
-    <p style="margin-bottom: 8px;">{{instruction}}</p>
+    <p>{{instruction}}</p>
 
     {{#if alertBeforeAction}}
-    <div class="alert-box alert-{{alertBeforeAction.type}}">
-      <strong>Advertencia de Seguridad / Operación ({{alertBeforeAction.type}}):</strong> {{alertBeforeAction.message}}
+    <div class="iso-alert alert-{{alertBeforeAction.type}}">
+      <div class="iso-alert-label">Aviso de Seguridad ({{alertBeforeAction.type}})</div>
+      <div>{{alertBeforeAction.message}}</div>
     </div>
     {{/if}}
 
@@ -118,28 +149,23 @@
     {{/if}}
 
     {{#if screenshotBase64}}
-    <div class="screenshot-frame">
-      <div class="screenshot-frame-bar">
-        <span class="frame-dot dot-red"></span>
-        <span class="frame-dot dot-yellow"></span>
-        <span class="frame-dot dot-green"></span>
-        <span class="frame-title">{{../moduleName}} / {{../title}}</span>
-      </div>
-      <div class="screenshot-img-container">
-        <img src="{{screenshotBase64}}" alt="Captura paso {{inc @index}}" />
-      </div>
-    </div>
+    <figure class="technical-figure">
+      <img src="{{screenshotBase64}}" alt="Paso {{inc @index}}: {{actionTitle}}" />
+      <figcaption class="figure-caption">
+        <strong>Figura 4.{{inc @../index}}.{{inc @index}}:</strong> {{../moduleName}} — {{actionTitle}}
+      </figcaption>
+    </figure>
     {{else}}
       {{#if isPending}}
       <div class="placeholder-box">
-        <strong style="color: #2563eb;">[Captura de Pantalla Pendiente]</strong><br>
+        <strong style="color: #1e3a8a;">[Captura de Pantalla Pendiente]</strong><br>
         <span style="font-size: 9pt;">{{capturePlaceholderHint}}</span>
       </div>
       {{/if}}
     {{/if}}
 
     {{#if callouts.length}}
-    <p style="font-size: 8.5pt; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; color: #475569; margin: 12px 0 4px 0;">Elementos y Campos de la Interfaz:</p>
+    <div style="font-size: 8pt; font-weight: 700; text-transform: uppercase; letter-spacing: 0.6px; color: #475569; margin: 14px 0 6px 0;">Elementos y Campos de la Interfaz</div>
     <table>
       <thead>
         <tr>
@@ -153,9 +179,9 @@
       <tbody>
         {{#each callouts}}
         <tr>
-          <td style="text-align: center;"><span class="badge-pin">{{badgeNumber}}</span></td>
+          <td style="text-align: center;"><span class="pin-badge">{{badgeNumber}}</span></td>
           <td><strong>{{label}}</strong>{{#if isRequired}} <span style="color: #dc2626;">*</span>{{/if}}</td>
-          <td><span class="pill-badge pill-{{fieldType}}">{{fieldType}}</span></td>
+          <td><span class="type-tag">{{fieldType}}</span></td>
           <td>
             {{instructionOrRule}}
             {{#if options.length}}
@@ -191,12 +217,12 @@
   </div>
   {{/each}}
 
-  <div style="background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 6px; padding: 10px 14px; margin-top: 14px;">
-    <p style="margin: 0; font-size: 9pt;"><strong>Resultado Esperado del Procedimiento (Criterio de Aceptación ISO):</strong> {{expectedResult}}</p>
+  <div style="background: #f8fafc; border-left: 3px solid #1e3a8a; padding: 10px 14px; margin-top: 14px;">
+    <p style="margin: 0; font-size: 9pt;"><strong>Criterio de Aceptación ISO (Resultado Esperado):</strong> {{expectedResult}}</p>
   </div>
 
   {{#if troubleshooting.length}}
-  <h4 style="margin-top: 16px;">Resolución de Problemas y Errores Comunes:</h4>
+  <h4 style="margin-top: 18px;">Resolución de Problemas y Errores Comunes</h4>
   <table>
     <thead>
       <tr>

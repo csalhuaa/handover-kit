@@ -1,12 +1,13 @@
-<div style="border-bottom: 2px solid #2563eb; padding-bottom: 12px; margin-bottom: 20px; display: flex; justify-content: space-between; align-items: flex-end;">
+<div style="border-bottom: 2px solid #0f172a; padding-bottom: 14px; margin-bottom: 24px; display: flex; justify-content: space-between; align-items: flex-end;">
   <div>
-    <span class="cover-badge" style="margin-bottom: 8px;">Operaciones y DevOps</span>
-    <h1 style="font-size: 18pt; margin: 4px 0 0 0; color: #0f172a;">Runbook de Despliegue y Operación Técnica</h1>
-    <p style="color: #64748b; font-size: 9.5pt; margin: 0;">Guía estandarizada para infraestructura, despliegue continuo y mantenimiento</p>
+    <div class="cover-standard-label">Gestión de Operaciones e Infraestructura (DevOps)</div>
+    <h1 style="font-size: 20pt; margin: 6px 0 4px 0; color: #0f172a; letter-spacing: -0.5px;">Runbook de Despliegue y Operación Técnica</h1>
+    <p style="color: #475569; font-size: 10pt; margin: 0;">Procedimientos estandarizados de compilación, despliegue continuo y mantenimiento</p>
   </div>
-  <div style="text-align: right; font-size: 8.5pt;">
-    <div><strong>Sistema:</strong> {{project.name}}</div>
-    <div><strong>Versión:</strong> v{{project.version}}</div>
+  <div style="text-align: right; font-size: 8.5pt; color: #475569;">
+    <div><strong style="color: #0f172a;">Sistema:</strong> {{project.name}}</div>
+    <div><strong style="color: #0f172a;">Versión:</strong> v{{project.version}} ({{project.codeName}})</div>
+    <div><strong style="color: #0f172a;">Perfil:</strong> {{project.isoProfile}}</div>
   </div>
 </div>
 
@@ -14,7 +15,7 @@
 <p>{{deployment.architectureSummary}}</p>
 
 <h2>2. Prerrequisitos de Software, Runtime y Hardware</h2>
-<ul style="margin: 0 0 14px 20px; font-size: 9.5pt; line-height: 1.6;">
+<ul>
   {{#each deployment.prerequisites}}
   <li><strong>{{this}}</strong></li>
   {{/each}}
@@ -36,7 +37,7 @@
       <td><code>{{key}}</code></td>
       <td style="text-align: center;">
         {{#if required}}
-        <span style="font-weight: 700; color: #b91c1c;">SÍ</span>
+        <strong style="color: #0f172a;">SÍ</strong>
         {{else}}
         <span style="color: #64748b;">Opcional</span>
         {{/if}}
@@ -79,22 +80,18 @@
 </table>
 
 <h2>5. Verificación de Salud del Servicio (Health Check)</h2>
-<div style="background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 6px; padding: 12px 16px; margin: 10px 0; font-size: 9.5pt;">
-  <p style="margin: 0;"><strong>Endpoint o Comando de Diagnóstico:</strong></p>
-  <pre style="margin: 6px 0 0 0;">{{deployment.healthCheckUrlOrCommand}}</pre>
-</div>
+<p>Endpoint o comando de diagnóstico para validación de disponibilidad del servicio:</p>
+<pre>{{deployment.healthCheckUrlOrCommand}}</pre>
 
 {{#if deployment.backupAndRestoreProcedure}}
 <h2>6. Procedimiento de Respaldo y Restauración de Datos</h2>
-<div style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 6px; padding: 12px 16px; font-size: 9.5pt; line-height: 1.6;">
-  {{deployment.backupAndRestoreProcedure}}
-</div>
+<p>{{deployment.backupAndRestoreProcedure}}</p>
 {{/if}}
 
 {{#if deployment.rollbackProcedure}}
 <h2>7. Procedimiento de Reversión ante Contingencias (Rollback)</h2>
-<div style="background: #fef2f2; border: 1px solid #fecaca; border-left: 4px solid #ef4444; border-radius: 6px; padding: 12px 16px; font-size: 9.5pt; line-height: 1.6; color: #991b1b;">
-  <strong>Procedimiento de Mitigación de Desastres:</strong><br>
-  {{deployment.rollbackProcedure}}
+<div class="iso-alert alert-WARNING">
+  <div class="iso-alert-label">Procedimiento de Contingencia y Mitigación Crítica</div>
+  <div>{{deployment.rollbackProcedure}}</div>
 </div>
 {{/if}}
