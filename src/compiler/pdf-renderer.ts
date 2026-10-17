@@ -68,10 +68,16 @@ export async function renderAllPdfs(
       tagged: true,       // PDF accesible
       outline: true,      // Marcadores jerárquicos navegables
       preferCSSPageSize: true,
-      margin: { top: '20mm', bottom: '20mm', left: '20mm', right: '20mm' },
+      margin: { top: '24mm', bottom: '24mm', left: '20mm', right: '20mm' },
       displayHeaderFooter: true,
-      headerTemplate: `<div style="font-size: 8px; font-family: sans-serif; color: #64748b; width: 100%; text-align: right; padding-right: 20mm;"><span>${escapeHtml(doc.project.name)} v${escapeHtml(doc.project.version)}</span></div>`,
-      footerTemplate: `<div style="font-size: 8px; font-family: sans-serif; color: #64748b; width: 100%; display: flex; justify-content: space-between; padding: 0 20mm;"><span>Estructurado conforme a directrices ISO/IEC/IEEE 26514</span><span>Página <span class="pageNumber"></span> de <span class="totalPages"></span></span></div>`
+      headerTemplate: `<div style="font-size: 8pt; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; color: #64748b; width: 100%; display: flex; justify-content: space-between; align-items: center; padding: 0 20mm 4px 20mm; border-bottom: 1px solid #e2e8f0;">
+        <span style="font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; color: #334155;">${escapeHtml(doc.project.name)}</span>
+        <span>v${escapeHtml(doc.project.version)} &bull; ${escapeHtml(doc.project.codeName)}</span>
+      </div>`,
+      footerTemplate: `<div style="font-size: 8pt; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; color: #64748b; width: 100%; display: flex; justify-content: space-between; align-items: center; padding: 4px 20mm 0 20mm; border-top: 1px solid #e2e8f0;">
+        <span>Documentación estructurada conforme a directrices ISO/IEC/IEEE 26514</span>
+        <span style="font-weight: 700;">Página <span class="pageNumber"></span> de <span class="totalPages"></span></span>
+      </div>`
     });
 
     return outputPath;

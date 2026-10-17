@@ -1,94 +1,383 @@
+/* Document Margins & Page Setup */
 @page {
   size: A4;
-  margin: 0;
+  margin: 24mm 20mm 24mm 20mm;
+}
+
+* {
+  box-sizing: border-box;
 }
 
 body {
-  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   color: #1e293b;
-  line-height: 1.5;
-  font-size: 10.5pt;
+  line-height: 1.6;
+  font-size: 10pt;
   margin: 0;
   padding: 0;
+  -webkit-font-smoothing: antialiased;
 }
 
-h1, h2, h3, h4 {
-  color: #0f172a;
-  page-break-after: avoid;
-}
-
-h1 { font-size: 20pt; border-bottom: 2px solid #3b82f6; padding-bottom: 8px; margin-top: 0; }
-h2 { font-size: 15pt; margin-top: 22px; border-bottom: 1px solid #e2e8f0; padding-bottom: 4px; }
-h3 { font-size: 12.5pt; margin-top: 16px; }
-
-table {
-  width: 100%;
-  border-collapse: collapse;
-  margin: 12px 0;
-  page-break-inside: avoid;
-}
-
-th, td {
-  border: 1px solid #cbd5e1;
-  padding: 7px 10px;
-  text-align: left;
-  font-size: 9.5pt;
-}
-
-th {
-  background-color: #f8fafc;
-  color: #334155;
-  font-weight: 600;
-}
-
+/* Page Breaks */
 .page-break {
   page-break-after: always;
 }
 
+/* Headings */
+h1, h2, h3, h4 {
+  color: #0f172a;
+  page-break-after: avoid;
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+h1 {
+  font-size: 22pt;
+  margin: 0 0 16px 0;
+  color: #0f172a;
+  letter-spacing: -0.5px;
+}
+
+h2 {
+  font-size: 14pt;
+  margin: 24px 0 12px 0;
+  padding-bottom: 6px;
+  border-bottom: 1.5px solid #e2e8f0;
+  color: #1e293b;
+}
+
+h3 {
+  font-size: 12pt;
+  margin: 18px 0 8px 0;
+  color: #2563eb;
+}
+
+h4 {
+  font-size: 10pt;
+  margin: 14px 0 6px 0;
+  color: #475569;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+
+p {
+  margin: 0 0 10px 0;
+}
+
+/* Executive Cover Page */
+.cover-page {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  min-height: 230mm;
+  padding: 15mm 0 10mm 0;
+  page-break-after: always;
+}
+
+.cover-badge {
+  display: inline-block;
+  background: #eff6ff;
+  color: #2563eb;
+  padding: 6px 16px;
+  border-radius: 20px;
+  font-weight: 700;
+  font-size: 9pt;
+  border: 1px solid #bfdbfe;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  margin-bottom: 20px;
+}
+
+.cover-title {
+  font-size: 28pt;
+  font-weight: 800;
+  color: #0f172a;
+  line-height: 1.15;
+  margin-bottom: 10px;
+  letter-spacing: -0.5px;
+}
+
+.cover-subtitle {
+  font-size: 14pt;
+  color: #475569;
+  font-weight: 400;
+  margin-bottom: 24px;
+}
+
+.cover-divider {
+  width: 60px;
+  height: 4px;
+  background: #2563eb;
+  border-radius: 2px;
+  margin-bottom: 30px;
+}
+
+.cover-metadata-card {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 20px 24px;
+  margin-top: auto;
+}
+
+.cover-metadata-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px 24px;
+  font-size: 9.5pt;
+}
+
+.cover-metadata-label {
+  font-weight: 600;
+  color: #64748b;
+  text-transform: uppercase;
+  font-size: 8pt;
+  letter-spacing: 0.5px;
+  margin-bottom: 2px;
+}
+
+.cover-metadata-value {
+  color: #0f172a;
+  font-weight: 600;
+}
+
+/* Institutional Tables */
+table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  margin: 14px 0;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  overflow: hidden;
+  page-break-inside: avoid;
+  font-size: 9pt;
+}
+
+th, td {
+  padding: 9px 12px;
+  text-align: left;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+th {
+  background: #f8fafc;
+  color: #334155;
+  font-weight: 700;
+  font-size: 8.5pt;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  border-bottom: 1.5px solid #cbd5e1;
+}
+
+tr:last-child td {
+  border-bottom: none;
+}
+
+tr:nth-child(even) td {
+  background-color: #fafbfc;
+}
+
+/* Code & Preformatted */
+code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 8.5pt;
+  background: #f1f5f9;
+  color: #0f172a;
+  padding: 2px 6px;
+  border-radius: 4px;
+  border: 1px solid #e2e8f0;
+}
+
+pre {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 8pt;
+  background: #0f172a;
+  color: #f8fafc;
+  padding: 10px 14px;
+  border-radius: 6px;
+  overflow-x: auto;
+  line-height: 1.4;
+  margin: 6px 0;
+}
+
+/* Callout Badge Pin */
+.badge-pin {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  background: #2563eb;
+  color: #ffffff;
+  font-weight: 700;
+  border-radius: 50%;
+  font-size: 8.5pt;
+  box-shadow: 0 1px 3px rgba(37, 99, 235, 0.4);
+}
+
+.pill-badge {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 12px;
+  font-size: 7.5pt;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+
+.pill-TEXT { background: #eff6ff; color: #1d4ed8; }
+.pill-SELECT { background: #fdf4ff; color: #86198f; }
+.pill-BUTTON { background: #f0fdf4; color: #15803d; }
+.pill-NUMBER { background: #fff7ed; color: #c2410c; }
+.pill-DATE { background: #fefce8; color: #a16207; }
+
+/* Alert Boxes (ISO 26514) */
 .alert-box {
   padding: 10px 14px;
   border-radius: 6px;
   margin: 12px 0;
   page-break-inside: avoid;
-  font-size: 10pt;
+  font-size: 9.5pt;
 }
-.alert-NOTE { background: #eff6ff; border-left: 4px solid #3b82f6; color: #1e40af; }
-.alert-CAUTION { background: #fefce8; border-left: 4px solid #eab308; color: #713f12; }
-.alert-WARNING { background: #fef2f2; border-left: 4px solid #ef4444; color: #991b1b; }
 
-.screenshot-container {
-  text-align: center;
-  margin: 14px 0;
+.alert-NOTE {
+  background: #eff6ff;
+  border-left: 4px solid #3b82f6;
+  color: #1e40af;
+}
+
+.alert-CAUTION {
+  background: #fefce8;
+  border-left: 4px solid #eab308;
+  color: #713f12;
+}
+
+.alert-WARNING {
+  background: #fef2f2;
+  border-left: 4px solid #ef4444;
+  color: #991b1b;
+}
+
+/* Procedure Step Box */
+.step-card {
+  margin: 16px 0;
+  padding: 14px 16px;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
   page-break-inside: avoid;
 }
 
-.screenshot-container img {
-  max-width: 100%;
-  max-height: 380px;
-  border: 1px solid #cbd5e1;
-  border-radius: 6px;
-  box-shadow: 0 4px 6px -1px rgba(0,0,0,0.1);
+.step-card-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin-bottom: 8px;
 }
 
+.step-card-title {
+  font-size: 11pt;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+/* Screenshot Frame Mockup */
+.screenshot-frame {
+  margin: 14px 0;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.07);
+  overflow: hidden;
+  background: #ffffff;
+  page-break-inside: avoid;
+}
+
+.screenshot-frame-bar {
+  background: #f1f5f9;
+  border-bottom: 1px solid #e2e8f0;
+  padding: 6px 12px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.frame-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+}
+
+.dot-red { background: #ef4444; }
+.dot-yellow { background: #eab308; }
+.dot-green { background: #22c55e; }
+
+.frame-title {
+  font-size: 8pt;
+  color: #64748b;
+  margin-left: 8px;
+  font-family: ui-monospace, monospace;
+}
+
+.screenshot-img-container {
+  text-align: center;
+  background: #0f172a;
+  padding: 2px;
+}
+
+.screenshot-img-container img {
+  max-width: 100%;
+  max-height: 400px;
+  display: block;
+  margin: 0 auto;
+}
+
+/* Placeholder Box */
 .placeholder-box {
   border: 2px dashed #94a3b8;
-  background: #f1f5f9;
+  background: #f8fafc;
   color: #475569;
-  padding: 30px 20px;
+  padding: 28px 20px;
   text-align: center;
   border-radius: 6px;
-  margin: 12px 0;
-  font-size: 10.5pt;
+  margin: 14px 0;
+  font-size: 10pt;
 }
 
+/* Watermark */
 .watermark-draft {
   position: fixed;
   top: 40%;
-  left: 20%;
+  left: 15%;
   transform: rotate(-35deg);
   font-size: 80pt;
   font-weight: 900;
   color: rgba(239, 68, 68, 0.08);
   pointer-events: none;
   z-index: 9999;
+}
+
+/* Signatures */
+.signatures-container {
+  margin-top: 30mm;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 30px;
+  page-break-inside: avoid;
+}
+
+.signature-card {
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  padding: 20px;
+  background: #ffffff;
+  text-align: center;
+}
+
+.signature-line {
+  margin-top: 40px;
+  border-top: 1px solid #334155;
+  padding-top: 8px;
 }

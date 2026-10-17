@@ -1,52 +1,100 @@
-<h1>Runbook de Despliegue y Operación Técnica</h1>
-<p><strong>Sistema:</strong> {{project.name}} v{{project.version}}</p>
+<div style="border-bottom: 2px solid #2563eb; padding-bottom: 12px; margin-bottom: 20px; display: flex; justify-content: space-between; align-items: flex-end;">
+  <div>
+    <span class="cover-badge" style="margin-bottom: 8px;">Operaciones y DevOps</span>
+    <h1 style="font-size: 18pt; margin: 4px 0 0 0; color: #0f172a;">Runbook de Despliegue y Operación Técnica</h1>
+    <p style="color: #64748b; font-size: 9.5pt; margin: 0;">Guía estandarizada para infraestructura, despliegue continuo y mantenimiento</p>
+  </div>
+  <div style="text-align: right; font-size: 8.5pt;">
+    <div><strong>Sistema:</strong> {{project.name}}</div>
+    <div><strong>Versión:</strong> v{{project.version}}</div>
+  </div>
+</div>
 
-<h2>1. Resumen de Arquitectura</h2>
+<h2>1. Resumen de Arquitectura e Infraestructura</h2>
 <p>{{deployment.architectureSummary}}</p>
 
-<h2>2. Prerrequisitos de Software y Hardware</h2>
-<ul>
+<h2>2. Prerrequisitos de Software, Runtime y Hardware</h2>
+<ul style="margin: 0 0 14px 20px; font-size: 9.5pt; line-height: 1.6;">
   {{#each deployment.prerequisites}}
-  <li>{{this}}</li>
+  <li><strong>{{this}}</strong></li>
   {{/each}}
 </ul>
 
-<h2>3. Variables de Entorno</h2>
+<h2>3. Catálogo de Variables de Entorno y Configuración</h2>
 <table>
-  <tr><th>Variable</th><th>Requerida</th><th>Ejemplo / Formato</th><th>Descripción</th></tr>
-  {{#each deployment.envVariables}}
-  <tr>
-    <td><code>{{key}}</code></td>
-    <td>{{#if required}}SÍ{{else}}NO{{/if}}</td>
-    <td>{{#if isSecret}}<em>[SECRETO ENMASCARADO]</em>{{else}}<code>{{exampleValue}}</code>{{/if}}</td>
-    <td>{{description}}</td>
-  </tr>
-  {{/each}}
+  <thead>
+    <tr>
+      <th style="width: 25%;">Variable</th>
+      <th style="width: 12%; text-align: center;">Obligatoria</th>
+      <th style="width: 28%;">Valor / Formato de Ejemplo</th>
+      <th style="width: 35%;">Propósito y Alcance Técnico</th>
+    </tr>
+  </thead>
+  <tbody>
+    {{#each deployment.envVariables}}
+    <tr>
+      <td><code>{{key}}</code></td>
+      <td style="text-align: center;">
+        {{#if required}}
+        <span style="font-weight: 700; color: #b91c1c;">SÍ</span>
+        {{else}}
+        <span style="color: #64748b;">Opcional</span>
+        {{/if}}
+      </td>
+      <td>
+        {{#if isSecret}}
+        <em style="color: #64748b; font-size: 8pt;">[SECRETO ENMASCARADO]</em>
+        {{else}}
+        <code>{{exampleValue}}</code>
+        {{/if}}
+      </td>
+      <td>{{description}}</td>
+    </tr>
+    {{/each}}
+  </tbody>
 </table>
 
-<h2>4. Procedimiento de Instalación y Puesta en Marcha</h2>
+<h2>4. Procedimiento de Instalación, Compilación y Puesta en Marcha</h2>
 <table>
-  <tr><th>#</th><th>Paso</th><th>Comando</th><th>Directorio</th><th>Verificación</th></tr>
-  {{#each deployment.installationSteps}}
-  <tr>
-    <td>{{order}}</td>
-    <td><strong>{{title}}</strong></td>
-    <td><code>{{command}}</code></td>
-    <td><code>{{workingDirectory}}</code></td>
-    <td>{{verificationCommandOrCheck}}</td>
-  </tr>
-  {{/each}}
+  <thead>
+    <tr>
+      <th style="width: 6%; text-align: center;">#</th>
+      <th style="width: 24%;">Título del Paso</th>
+      <th style="width: 35%;">Comando de Ejecución</th>
+      <th style="width: 12%;">Directorio</th>
+      <th style="width: 23%;">Verificación de Éxito</th>
+    </tr>
+  </thead>
+  <tbody>
+    {{#each deployment.installationSteps}}
+    <tr>
+      <td style="text-align: center;"><strong>{{order}}</strong></td>
+      <td><strong>{{title}}</strong></td>
+      <td><code>{{command}}</code></td>
+      <td><code>{{workingDirectory}}</code></td>
+      <td>{{verificationCommandOrCheck}}</td>
+    </tr>
+    {{/each}}
+  </tbody>
 </table>
 
-<h2>5. Comprobación de Salud (Health Check)</h2>
-<p>Comando o Endpoint de verificación: <code>{{deployment.healthCheckUrlOrCommand}}</code></p>
+<h2>5. Verificación de Salud del Servicio (Health Check)</h2>
+<div style="background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 6px; padding: 12px 16px; margin: 10px 0; font-size: 9.5pt;">
+  <p style="margin: 0;"><strong>Endpoint o Comando de Diagnóstico:</strong></p>
+  <pre style="margin: 6px 0 0 0;">{{deployment.healthCheckUrlOrCommand}}</pre>
+</div>
 
 {{#if deployment.backupAndRestoreProcedure}}
-<h2>6. Respaldo y Restauración de Datos</h2>
-<p>{{deployment.backupAndRestoreProcedure}}</p>
+<h2>6. Procedimiento de Respaldo y Restauración de Datos</h2>
+<div style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 6px; padding: 12px 16px; font-size: 9.5pt; line-height: 1.6;">
+  {{deployment.backupAndRestoreProcedure}}
+</div>
 {{/if}}
 
 {{#if deployment.rollbackProcedure}}
-<h2>7. Procedimiento de Reversión (Rollback)</h2>
-<p>{{deployment.rollbackProcedure}}</p>
+<h2>7. Procedimiento de Reversión ante Contingencias (Rollback)</h2>
+<div style="background: #fef2f2; border: 1px solid #fecaca; border-left: 4px solid #ef4444; border-radius: 6px; padding: 12px 16px; font-size: 9.5pt; line-height: 1.6; color: #991b1b;">
+  <strong>Procedimiento de Mitigación de Desastres:</strong><br>
+  {{deployment.rollbackProcedure}}
+</div>
 {{/if}}
