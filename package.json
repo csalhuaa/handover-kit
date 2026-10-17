@@ -13,7 +13,8 @@
     "capture": "tsx src/cli.ts capture",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
-    "demo": "tsx examples/demo-portal/run-dogfooding.ts"
+    "demo": "tsx examples/demo-portal/run-dogfooding.ts",
+    "demo:enterprise": "tsx examples/demo-portal/run-full-handover.ts"
   },
   "dependencies": {
     "@medv/finder": "^3.1.0",
