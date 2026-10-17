@@ -1,0 +1,37 @@
+<div style="text-align: center; padding-top: 20mm;">
+  <h1>Acta de Entrega y Recepción Técnica de Software</h1>
+  <p style="color: #64748b;">Estructurada conforme a directrices de gestión de entrega</p>
+  <p><strong>Código de Documento:</strong> {{acceptance.documentId}} | <strong>Fecha:</strong> {{acceptance.signingDate}}</p>
+</div>
+
+<p style="margin-top: 15mm;">En la ciudad de <strong>{{acceptance.placeAndDate}}</strong>, se reúnen por una parte <strong>{{acceptance.providerName}}</strong> (en adelante el Proveedor) y por la otra <strong>{{acceptance.clientRepresentativeName}}</strong>, en su carácter de <strong>{{acceptance.clientRepresentativeRole}}</strong> en representación de <strong>{{project.organizationOrClient}}</strong> (en adelante el Cliente), a efectos de formalizar la entrega y conformidad del sistema <strong>{{project.name}} (v{{project.version}})</strong>.</p>
+
+<h2>Entregables del Sistema</h2>
+<table>
+  <tr><th>Ítem</th><th>Descripción del Entregable</th><th>Estado</th></tr>
+  {{#each acceptance.deliverablesChecklist}}
+  <tr>
+    <td><strong>{{item}}</strong></td>
+    <td>{{description}}</td>
+    <td>{{#if delivered}}Entregado y Verificado{{else}}Pendiente{{/if}}</td>
+  </tr>
+  {{/each}}
+</table>
+
+<h2>Observaciones y Garantía</h2>
+<p>{{acceptance.warrantyOrSupportNotes}}</p>
+
+{{#if acceptance.manifestSha256}}
+<p><strong>Hash de Verificación de Integridad (SHA-256):</strong><br><code>{{acceptance.manifestSha256}}</code></p>
+{{/if}}
+
+<div style="margin-top: 30mm; display: flex; justify-content: space-between; page-break-inside: avoid;">
+  <div style="width: 45%; border-top: 1px solid #334155; text-align: center; padding-top: 8px;">
+    <strong>{{acceptance.providerName}}</strong><br>
+    Responsable de Entrega Técnica
+  </div>
+  <div style="width: 45%; border-top: 1px solid #334155; text-align: center; padding-top: 8px;">
+    <strong>{{acceptance.clientRepresentativeName}}</strong><br>
+    {{acceptance.clientRepresentativeRole}} - {{project.organizationOrClient}}
+  </div>
+</div>

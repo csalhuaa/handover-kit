@@ -1,0 +1,128 @@
+<div style="text-align: center; padding-top: 35mm;">
+  <span style="background: #eff6ff; color: #2563eb; padding: 6px 16px; border-radius: 20px; font-weight: bold; font-size: 10pt;">Directrices ISO/IEC/IEEE 26514</span>
+  <h1 style="margin-top: 20px; border: none;">{{project.name}}</h1>
+  <p style="font-size: 14pt; color: #64748b;">Manual de Usuario y Guía de Procedimientos del Sistema</p>
+  <p style="margin-top: 35mm; font-size: 11pt;"><strong>Organización / Cliente:</strong> {{project.organizationOrClient}}</p>
+  <p><strong>Versión del Software:</strong> {{project.version}} | <strong>Perfil ISO:</strong> {{project.isoProfile}}</p>
+</div>
+
+<div class="page-break"></div>
+
+<h2>1. Resumen Ejecutivo</h2>
+<p>{{project.summary}}</p>
+
+<h2>2. Control de Versiones</h2>
+<table>
+  <tr><th>Versión</th><th>Fecha</th><th>Autor</th><th>Descripción</th></tr>
+  {{#each project.revisionHistory}}
+  <tr>
+    <td>{{version}}</td>
+    <td>{{date}}</td>
+    <td>{{author}}</td>
+    <td>{{description}}</td>
+  </tr>
+  {{/each}}
+</table>
+
+{{#if project.glossary.length}}
+<h2>3. Glosario Técnico</h2>
+<table>
+  <tr><th>Término</th><th>Definición</th></tr>
+  {{#each project.glossary}}
+  <tr>
+    <td><strong>{{term}}</strong></td>
+    <td>{{definition}}</td>
+  </tr>
+  {{/each}}
+</table>
+{{/if}}
+
+<h2>4. Procedimientos y Flujos de Usuario</h2>
+
+{{#each workflows}}
+<div style="margin-bottom: 25px;">
+  <h3>Módulo: {{moduleName}} - {{title}}</h3>
+  <p><strong>Rol asignado:</strong> <code>{{roleId}}</code></p>
+  <p><strong>Objetivo:</strong> {{objective}}</p>
+  
+  <p><strong>Precondiciones:</strong></p>
+  <ul>
+    {{#each preconditions}}
+    <li>{{this}}</li>
+    {{/each}}
+  </ul>
+
+  <h4>Pasos del Procedimiento:</h4>
+  {{#each steps}}
+    <div style="margin: 12px 0; padding: 10px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; page-break-inside: avoid;">
+      <p><strong>Paso {{inc @index}}: {{actionTitle}}</strong></p>
+      <p>{{instruction}}</p>
+
+      {{#if alertBeforeAction}}
+      <div class="alert-box alert-{{alertBeforeAction.type}}">
+        <strong>Advertencia ({{alertBeforeAction.type}}):</strong> {{alertBeforeAction.message}}
+      </div>
+      {{/if}}
+
+      {{#if mobileScreenName}}
+      <p><em>Pantalla Móvil:</em> <code>{{mobileScreenName}}</code></p>
+      {{/if}}
+
+      {{#if screenshotBase64}}
+      <div class="screenshot-container">
+        <img src="{{screenshotBase64}}" alt="Captura paso {{inc @index}}" />
+      </div>
+      {{else}}
+        {{#if isPending}}
+        <div class="placeholder-box">
+          <strong>[Captura Pendiente de Tomar]</strong><br>
+          <small>{{capturePlaceholderHint}}</small>
+        </div>
+        {{/if}}
+      {{/if}}
+
+      {{#if apiDetail}}
+      <table style="margin-top: 8px;">
+        <tr><th colspan="2">Detalle de Endpoint API</th></tr>
+        <tr><td><strong>Método y Ruta</strong></td><td><code>{{apiDetail.method}} {{apiDetail.path}}</code></td></tr>
+        {{#if apiDetail.requestBodySample}}
+        <tr><td><strong>Body Ejemplo</strong></td><td><pre style="margin:0; font-size:8pt;">{{apiDetail.requestBodySample}}</pre></td></tr>
+        {{/if}}
+        <tr><td><strong>Respuesta Exitosa</strong></td><td><pre style="margin:0; font-size:8pt;">{{apiDetail.responseSuccessSample}}</pre></td></tr>
+      </table>
+      {{/if}}
+
+      {{#if callouts.length}}
+      <table>
+        <tr><th>#</th><th>Elemento / Campo</th><th>Tipo</th><th>Regla de Negocio / Llenado</th><th>Error Esperado</th></tr>
+        {{#each callouts}}
+        <tr>
+          <td><strong>({{badgeNumber}})</strong></td>
+          <td>{{label}}</td>
+          <td><code>{{fieldType}}</code></td>
+          <td>{{instructionOrRule}}</td>
+          <td>{{validationErrorMessage}}</td>
+        </tr>
+        {{/each}}
+      </table>
+      {{/if}}
+    </div>
+  {{/each}}
+
+  <p><strong>Resultado Esperado:</strong> {{expectedResult}}</p>
+
+  {{#if troubleshooting.length}}
+  <h4>Solución de Problemas (Troubleshooting)</h4>
+  <table>
+    <tr><th>Problema / Síntoma</th><th>Causa Probable</th><th>Acción Correctiva</th></tr>
+    {{#each troubleshooting}}
+    <tr>
+      <td>{{symptomOrError}}</td>
+      <td>{{probableCause}}</td>
+      <td>{{solutionSteps}}</td>
+    </tr>
+    {{/each}}
+  </table>
+  {{/if}}
+</div>
+{{/each}}

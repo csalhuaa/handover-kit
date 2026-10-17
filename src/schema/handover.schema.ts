@@ -123,7 +123,10 @@ export const CalloutAnnotationSchema = z.object({
   fieldType: z.enum(['TEXT', 'NUMBER', 'SELECT', 'DATE', 'FILE', 'CHECKBOX', 'BUTTON', 'INFO']).default('TEXT'),
   isRequired: z.boolean().default(true),
   instructionOrRule: z.string().min(10, 'Instrucción de llenado y regla de negocio extraída del código'),
-  validationErrorMessage: z.string().optional().describe('Mensaje de error exacto definido en las validaciones del código')
+  validationErrorMessage: z.string().optional().describe('Mensaje de error exacto definido en las validaciones del código'),
+  exampleValue: z.string().optional().describe('Valor de ejemplo no confidencial para orientar la captura o al usuario'),
+  options: z.array(z.string()).optional().describe('Opciones disponibles si el campo es de tipo SELECT'),
+  constraints: z.string().optional().describe('Límites o formato requerido, ej: min 8 car, formato RFC')
 });
 
 // ============================================================================
@@ -153,6 +156,7 @@ export const WorkflowStepSchema = z.object({
   actionTitle: z.string().min(4, 'Título breve de la acción, ej: Completar formulario de solicitud'),
   instruction: z.string().min(15, 'Instrucción clara en modo imperativo'),
   alertBeforeAction: StepAlertSchema.optional(),
+  preCaptureSteps: z.array(z.string()).default([]).describe('Pasos preparatorios antes de tomar la captura, ej: abrir modal'),
 
   // --- Metadatos WEB (Playwright + Driver.js) ---
   route: z.string().optional().describe('Ruta relativa de la vista, ej: /solicitudes/nueva'),

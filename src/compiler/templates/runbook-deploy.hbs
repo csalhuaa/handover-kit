@@ -1,0 +1,52 @@
+<h1>Runbook de Despliegue y Operación Técnica</h1>
+<p><strong>Sistema:</strong> {{project.name}} v{{project.version}}</p>
+
+<h2>1. Resumen de Arquitectura</h2>
+<p>{{deployment.architectureSummary}}</p>
+
+<h2>2. Prerrequisitos de Software y Hardware</h2>
+<ul>
+  {{#each deployment.prerequisites}}
+  <li>{{this}}</li>
+  {{/each}}
+</ul>
+
+<h2>3. Variables de Entorno</h2>
+<table>
+  <tr><th>Variable</th><th>Requerida</th><th>Ejemplo / Formato</th><th>Descripción</th></tr>
+  {{#each deployment.envVariables}}
+  <tr>
+    <td><code>{{key}}</code></td>
+    <td>{{#if required}}SÍ{{else}}NO{{/if}}</td>
+    <td>{{#if isSecret}}<em>[SECRETO ENMASCARADO]</em>{{else}}<code>{{exampleValue}}</code>{{/if}}</td>
+    <td>{{description}}</td>
+  </tr>
+  {{/each}}
+</table>
+
+<h2>4. Procedimiento de Instalación y Puesta en Marcha</h2>
+<table>
+  <tr><th>#</th><th>Paso</th><th>Comando</th><th>Directorio</th><th>Verificación</th></tr>
+  {{#each deployment.installationSteps}}
+  <tr>
+    <td>{{order}}</td>
+    <td><strong>{{title}}</strong></td>
+    <td><code>{{command}}</code></td>
+    <td><code>{{workingDirectory}}</code></td>
+    <td>{{verificationCommandOrCheck}}</td>
+  </tr>
+  {{/each}}
+</table>
+
+<h2>5. Comprobación de Salud (Health Check)</h2>
+<p>Comando o Endpoint de verificación: <code>{{deployment.healthCheckUrlOrCommand}}</code></p>
+
+{{#if deployment.backupAndRestoreProcedure}}
+<h2>6. Respaldo y Restauración de Datos</h2>
+<p>{{deployment.backupAndRestoreProcedure}}</p>
+{{/if}}
+
+{{#if deployment.rollbackProcedure}}
+<h2>7. Procedimiento de Reversión (Rollback)</h2>
+<p>{{deployment.rollbackProcedure}}</p>
+{{/if}}
