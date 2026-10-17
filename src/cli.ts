@@ -12,9 +12,28 @@ async function main() {
       role: { type: 'string' },
       workflow: { type: 'string' },
       device: { type: 'string' },
-      force: { type: 'boolean', default: false }
+      force: { type: 'boolean', default: false },
+      help: { type: 'boolean', short: 'h', default: false }
     }
   });
+
+  if (values.help || positionals.length === 0) {
+    console.error(`
+Handover CLI - Captura Asistida y Generador de Traspaso Técnico ISO
+
+Uso:
+  handover capture [opciones]
+
+Opciones:
+  --projectRoot <ruta>  Ruta raíz del proyecto documentado (default: cwd)
+  --role <id>           Filtrar flujos de un rol específico
+  --workflow <id>       Filtrar o recapturar un flujo específico
+  --device <id>         ID de dispositivo ADB (solo proyectos MOBILE)
+  --force               Forzar recaptura de pasos ya capturados
+  -h, --help            Muestra este mensaje de ayuda
+`);
+    return;
+  }
 
   const command = positionals[0];
 
