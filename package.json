@@ -12,7 +12,8 @@
     "dev": "tsx src/index.ts",
     "capture": "tsx src/cli.ts capture",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "demo": "tsx examples/demo-portal/run-dogfooding.ts"
   },
   "dependencies": {
     "@medv/finder": "^3.1.0",
