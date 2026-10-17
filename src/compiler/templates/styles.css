@@ -220,9 +220,25 @@ pre {
 table {
   width: 100%;
   border-collapse: collapse;
-  margin: 16px 0 20px 0;
+  margin: 14px 0 18px 0;
   font-size: 9pt;
+  page-break-inside: auto;
+  break-inside: auto;
+}
+
+thead {
+  display: table-header-group;
+  page-break-after: avoid;
+  break-after: avoid;
+}
+
+tfoot {
+  display: table-footer-group;
+}
+
+tr {
   page-break-inside: avoid;
+  break-inside: avoid;
 }
 
 th, td {
@@ -311,10 +327,18 @@ figcaption.figure-caption strong {
   color: #0f172a;
 }
 
-/* Procedure Step */
+/* Workflow & Procedure Step Pagination */
+.workflow-section {
+  margin-top: 24px;
+  margin-bottom: 28px;
+  page-break-inside: auto;
+  break-inside: auto;
+}
+
 .procedure-step {
-  margin: 20px 0 26px 0;
-  page-break-inside: avoid;
+  margin: 18px 0 24px 0;
+  page-break-inside: auto;
+  break-inside: auto;
 }
 
 .procedure-step-header {
@@ -322,6 +346,8 @@ figcaption.figure-caption strong {
   font-weight: 700;
   color: #0f172a;
   margin-bottom: 6px;
+  page-break-after: avoid;
+  break-after: avoid;
 }
 
 /* ==========================================================================
