@@ -135,7 +135,30 @@ Opciones:
 
   if (command === 'capture') {
     const state = await storage.loadState();
-    console.log(`[Handover CLI] Iniciando HUD de captura para "${state.project.name}" (${state.project.type})...`);
+
+    if (state.workflows.length === 0) {
+      console.log(`\n⚠ No hay flujos registrados en este proyecto.`);
+      console.log(`  Pista: Registre flujos con el agente MCP o ejecute 'handover status' para revisar la configuración.\n`);
+      return;
+    }
+
+    const allSteps = state.workflows.flatMap(w => w.steps);
+    const pendingSteps = allSteps.filter(s => s.status === 'PENDING_CAPTURE');
+
+    if (pendingSteps.length === 0 && !values.force) {
+      console.log(`\n✓ Todos los pasos (${allSteps.length}/${allSteps.length}) ya fueron capturados previamente.`);
+      console.log(`\n¿Querés volver a abrir el navegador Chromium para recapturar la interfaz?`);
+      console.log(`  Ejecutá con --force para abrir todos:`);
+      console.log(`    node dist/cli.js capture --force`);
+      console.log(`\n  O recapturá un flujo en particular:`);
+      for (const wf of state.workflows) {
+        console.log(`    node dist/cli.js capture --workflow ${wf.id} --force`);
+      }
+      console.log('');
+      return;
+    }
+
+    console.log(`\n[Handover CLI] Iniciando HUD de captura para "${state.project.name}" (${state.project.type})...`);
 
     if (state.project.type === 'WEB') {
       const result = await runPlaywrightCaptureHud(storage, {
@@ -143,15 +166,15 @@ Opciones:
         filterWorkflowId: values.workflow,
         forceRecapture: values.force
       });
-      console.log(`[Handover CLI] ${result.message}`);
+      console.log(`[Handover CLI] ${result.message}\n`);
     } else if (state.project.type === 'MOBILE') {
       const result = await runAdbCaptureSession(storage, {
         deviceId: values.device,
         filterWorkflowId: values.workflow
       });
-      console.log(`[Handover CLI] ${result.message}`);
+      console.log(`[Handover CLI] ${result.message}\n`);
     } else {
-      console.log('[Handover CLI] Los proyectos de tipo API no requieren capturas visuales.');
+      console.log('[Handover CLI] Los proyectos de tipo API no requieren capturas visuales.\n');
     }
     return;
   }
