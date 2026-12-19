@@ -120,6 +120,14 @@ export interface SchemaStrings {
   extracted: (outPath: string, tables: number, columns: number, functions: number, commit: string, dirty: boolean) => string;
 }
 
+export interface ApiStrings {
+  configMissing: string;
+  fileMissing: (location: string) => string;
+  fetchFailed: (location: string, details: string) => string;
+  notOpenApi: (location: string) => string;
+  extracted: (outPath: string, operations: number, tags: number, commit: string, dirty: boolean) => string;
+}
+
 export interface BlocksStrings {
   captions: {
     deliverables: string;
@@ -166,6 +174,8 @@ export interface BlocksStrings {
     missingDepsData: string;
     invalidSchemaArg: (raw: string) => string;
     unknownSchemaTable: (table: string) => string;
+    invalidApiArg: (raw: string) => string;
+    unknownApiTag: (tag: string) => string;
   };
   schema: {
     summaryCaption: string;
@@ -180,6 +190,18 @@ export interface BlocksStrings {
     functionsHeaders: [string, string, string, string, string];
     relationsCaption: string;
     relationsHeaders: [string, string, string, string];
+  };
+  api: {
+    summaryCaption: string;
+    summaryHeaders: [string, string];
+    total: string;
+    tagCaption: (tag: string) => string;
+    headers: [string, string, string, string];
+    public: string;
+    authenticated: string;
+    noSummary: string;
+    untagged: string;
+    deprecated: string;
   };
 }
 
@@ -203,6 +225,9 @@ export interface CheckStrings {
   schemaUndescribed: (table: string, count: number, columns: string[]) => string;
   schemaNoteUnknownTable: (table: string) => string;
   schemaMissing: string;
+  apiMissing: string;
+  apiNoSummary: (count: number, keys: string[]) => string;
+  apiNoteStale: (key: string) => string;
   schemaNoteUnknownColumn: (table: string, column: string) => string;
   findingFixCommitMissing: (id: string) => string;
   findingFixCommitUnknown: (id: string, commit: string, repoDir: string) => string;
@@ -272,6 +297,13 @@ export interface CliStrings {
   statusDataDependenciesLine: (
     relFile: string,
     counts: { total: number; directProd: number; allProd: number; dev: number; noAssertion: number },
+    commit: string,
+    date: string,
+    dirty: boolean,
+  ) => string;
+  statusDataApiLine: (
+    relFile: string,
+    counts: { operations: number; tags: number },
     commit: string,
     date: string,
     dirty: boolean,
@@ -350,6 +382,7 @@ export interface I18nStrings {
   results: ResultsStrings;
   dependencies: DependenciesStrings;
   schema: SchemaStrings;
+  api: ApiStrings;
   blocks: BlocksStrings;
   check: CheckStrings;
   lint: LintStrings;
@@ -514,6 +547,14 @@ const STRINGS: Record<Locale, I18nStrings> = {
       extracted: (outPath, tables, columns, functions, commit, dirty) =>
         `Extraído el esquema -> ${outPath} (${tables} tablas, ${columns} columnas, ${functions} funciones · commit ${commit}${dirty ? ' · cambios sin confirmar' : ''})`,
     },
+    api: {
+      configMissing: 'Falta la sección api en handover.yaml (openapi: archivo del repositorio o URL de la app en ejecución).',
+      fileMissing: (location) => `No existe el documento OpenAPI "${location}" (ruta relativa al repositorio).`,
+      fetchFailed: (location, details) => `No se pudo descargar el OpenAPI de ${location}: ${details}. ¿Está la aplicación en ejecución?`,
+      notOpenApi: (location) => `"${location}" no es un documento OpenAPI válido (falta openapi/swagger o paths).`,
+      extracted: (outPath, operations, tags, commit, dirty) =>
+        `Extraída la API -> ${outPath} (${operations} operaciones en ${tags} etiquetas · commit ${commit}${dirty ? ' · cambios sin confirmar' : ''})`,
+    },
     blocks: {
       captions: {
         deliverables: 'Entregables',
@@ -568,6 +609,9 @@ const STRINGS: Record<Locale, I18nStrings> = {
         invalidSchemaArg: (raw) =>
           `Argumento inválido en "${raw}". Use resumen, tablas, tabla=<nombre>, funciones o relaciones.`,
         unknownSchemaTable: (table) => `La tabla "${table}" no existe en data/schema.json.`,
+        invalidApiArg: (raw) =>
+          `Argumento inválido en "${raw}". Use resumen o etiqueta=<nombre>, o el bloque sin argumentos.`,
+        unknownApiTag: (tag) => `La etiqueta "${tag}" no tiene operaciones en data/api.json.`,
       },
       schema: {
         summaryCaption: 'Resumen del esquema',
@@ -590,6 +634,18 @@ const STRINGS: Record<Locale, I18nStrings> = {
         functionsHeaders: ['Función', 'Argumentos', 'Retorna', 'Lenguaje', 'Descripción'],
         relationsCaption: 'Relaciones entre tablas (claves foráneas)',
         relationsHeaders: ['Tabla', 'Columnas', 'Referencia', 'Restricción'],
+      },
+      api: {
+        summaryCaption: 'Resumen de la API',
+        summaryHeaders: ['Área', 'Endpoints'],
+        total: 'Total',
+        tagCaption: (tag) => `Endpoints: ${tag}`,
+        headers: ['Método', 'Ruta', 'Acceso', 'Descripción'],
+        public: 'Pública',
+        authenticated: 'Con sesión',
+        noSummary: 'Sin descripción',
+        untagged: 'Sin área',
+        deprecated: '(obsoleta)',
       },
     },
     check: {
@@ -631,6 +687,12 @@ const STRINGS: Record<Locale, I18nStrings> = {
         `La dependencia de producción "${pkgName}" (${version}) tiene licencia indeterminada (NOASSERTION).`,
       schemaUndescribed: (table, count, columns) =>
         `La tabla "${table}" tiene ${count} columna(s) sin descripción: ${columns.slice(0, 5).join(', ')}${columns.length > 5 ? '…' : ''}. Descríbalas en notes/schema.yaml o márquelas en undocumented.`,
+      apiMissing:
+        'Un documento usa [[ENDPOINTS]] pero no existe data/api.json. Ejecute "handover extract api".',
+      apiNoSummary: (count, keys) =>
+        `${count} operación(es) de la API sin descripción: ${keys.slice(0, 5).join(', ')}${keys.length > 5 ? '…' : ''}. Agregue summary en el OpenAPI o en notes/api.yaml.`,
+      apiNoteStale: (key) =>
+        `notes/api.yaml describe la operación "${key}", que no existe en la API extraída: la nota quedó desactualizada.`,
       schemaMissing:
         'Un documento usa [[ESQUEMA]] pero no existe data/schema.json. Ejecute "handover extract schema".',
       schemaNoteUnknownTable: (table) =>
@@ -793,7 +855,7 @@ const STRINGS: Record<Locale, I18nStrings> = {
       resultsRequiresManifest:
         'El comando "results import" requiere handover.yaml. Ejecute "handover migrate" primero.',
       extractMissingSubcommand:
-        'Uso: handover extract dependencies [--dir docs/handover] [--spdx <archivo>] [--cyclonedx <archivo>] | handover extract schema [--dir docs/handover]',
+        'Uso: handover extract dependencies [--dir docs/handover] [--spdx <archivo>] [--cyclonedx <archivo>] | handover extract schema [--dir docs/handover] | handover extract api [--from <archivo|url>] [--dir docs/handover]',
       extractRequiresManifest:
         'El comando "extract" requiere handover.yaml. Ejecute "handover migrate" primero.',
       statusTitle: 'Estado del manual',
@@ -812,6 +874,8 @@ const STRINGS: Record<Locale, I18nStrings> = {
       statusDataNone: 'Datos extraídos: ninguno',
       statusDataDependenciesLine: (relFile, { total, directProd, allProd, dev, noAssertion }, commit, date, dirty) =>
         `  - ${relFile} (dependencies): ${directProd} directas prod, ${allProd} prod, ${dev} dev, ${total} total, ${noAssertion} NOASSERTION · ${commit} · ${date}${dirty ? ' · cambios sin confirmar' : ''}`,
+      statusDataApiLine: (relFile, { operations, tags }, commit, date, dirty) =>
+        `  - ${relFile} (api): ${operations} operaciones, ${tags} etiquetas · ${commit} · ${date}${dirty ? ' · cambios sin confirmar' : ''}`,
       statusDataSchemaLine: (relFile, { tables, columns, functions }, commit, date, dirty) =>
         `  - ${relFile} (schema): ${tables} tablas, ${columns} columnas, ${functions} funciones · ${commit} · ${date}${dirty ? ' · cambios sin confirmar' : ''}`,
       statusDocHeader: (type, code, version, status) =>
@@ -1009,6 +1073,14 @@ Comandos:
       extracted: (outPath, tables, columns, functions, commit, dirty) =>
         `Extracted schema -> ${outPath} (${tables} tables, ${columns} columns, ${functions} functions · commit ${commit}${dirty ? ' · uncommitted changes' : ''})`,
     },
+    api: {
+      configMissing: 'The api section is missing in handover.yaml (openapi: a repository file or the URL of the running app).',
+      fileMissing: (location) => `OpenAPI document "${location}" does not exist (path relative to the repository).`,
+      fetchFailed: (location, details) => `Could not download the OpenAPI from ${location}: ${details}. Is the application running?`,
+      notOpenApi: (location) => `"${location}" is not a valid OpenAPI document (openapi/swagger or paths missing).`,
+      extracted: (outPath, operations, tags, commit, dirty) =>
+        `Extracted API -> ${outPath} (${operations} operations in ${tags} tags · commit ${commit}${dirty ? ' · uncommitted changes' : ''})`,
+    },
     blocks: {
       captions: {
         deliverables: 'Deliverables',
@@ -1063,6 +1135,9 @@ Comandos:
         invalidSchemaArg: (raw) =>
           `Invalid argument in "${raw}". Use summary, tables, table=<name>, functions or relations.`,
         unknownSchemaTable: (table) => `Table "${table}" does not exist in data/schema.json.`,
+        invalidApiArg: (raw) =>
+          `Invalid argument in "${raw}". Use summary or tag=<name>, or the block without arguments.`,
+        unknownApiTag: (tag) => `Tag "${tag}" has no operations in data/api.json.`,
       },
       schema: {
         summaryCaption: 'Schema summary',
@@ -1085,6 +1160,18 @@ Comandos:
         functionsHeaders: ['Function', 'Arguments', 'Returns', 'Language', 'Description'],
         relationsCaption: 'Relationships between tables (foreign keys)',
         relationsHeaders: ['Table', 'Columns', 'References', 'Constraint'],
+      },
+      api: {
+        summaryCaption: 'API summary',
+        summaryHeaders: ['Area', 'Endpoints'],
+        total: 'Total',
+        tagCaption: (tag) => `Endpoints: ${tag}`,
+        headers: ['Method', 'Path', 'Access', 'Description'],
+        public: 'Public',
+        authenticated: 'Signed in',
+        noSummary: 'No description',
+        untagged: 'No area',
+        deprecated: '(deprecated)',
       },
     },
     check: {
@@ -1126,6 +1213,12 @@ Comandos:
         `Production dependency "${pkgName}" (${version}) has an undetermined license (NOASSERTION).`,
       schemaUndescribed: (table, count, columns) =>
         `Table "${table}" has ${count} column(s) without a description: ${columns.slice(0, 5).join(', ')}${columns.length > 5 ? '…' : ''}. Describe them in notes/schema.yaml or list them in undocumented.`,
+      apiMissing:
+        'A document uses [[ENDPOINTS]] but data/api.json does not exist. Run "handover extract api".',
+      apiNoSummary: (count, keys) =>
+        `${count} API operation(s) without a description: ${keys.slice(0, 5).join(', ')}${keys.length > 5 ? '…' : ''}. Add a summary in the OpenAPI or in notes/api.yaml.`,
+      apiNoteStale: (key) =>
+        `notes/api.yaml describes operation "${key}", which does not exist in the extracted API: the note is stale.`,
       schemaMissing:
         'A document uses [[SCHEMA]] but data/schema.json does not exist. Run "handover extract schema".',
       schemaNoteUnknownTable: (table) =>
@@ -1288,7 +1381,7 @@ Comandos:
       resultsRequiresManifest:
         'The "results import" command requires handover.yaml. Run "handover migrate" first.',
       extractMissingSubcommand:
-        'Usage: handover extract dependencies [--dir docs/handover] [--spdx <file>] [--cyclonedx <file>] | handover extract schema [--dir docs/handover]',
+        'Usage: handover extract dependencies [--dir docs/handover] [--spdx <file>] [--cyclonedx <file>] | handover extract schema [--dir docs/handover] | handover extract api [--from <file|url>] [--dir docs/handover]',
       extractRequiresManifest:
         'The "extract" command requires handover.yaml. Run "handover migrate" first.',
       statusTitle: 'Manual status',
@@ -1307,6 +1400,8 @@ Comandos:
       statusDataNone: 'Extracted data: none',
       statusDataDependenciesLine: (relFile, { total, directProd, allProd, dev, noAssertion }, commit, date, dirty) =>
         `  - ${relFile} (dependencies): ${directProd} direct prod, ${allProd} prod, ${dev} dev, ${total} total, ${noAssertion} NOASSERTION · ${commit} · ${date}${dirty ? ' · dirty' : ''}`,
+      statusDataApiLine: (relFile, { operations, tags }, commit, date, dirty) =>
+        `  - ${relFile} (api): ${operations} operations, ${tags} tags · ${commit} · ${date}${dirty ? ' · dirty' : ''}`,
       statusDataSchemaLine: (relFile, { tables, columns, functions }, commit, date, dirty) =>
         `  - ${relFile} (schema): ${tables} tables, ${columns} columns, ${functions} functions · ${commit} · ${date}${dirty ? ' · dirty' : ''}`,
       statusDocHeader: (type, code, version, status) =>

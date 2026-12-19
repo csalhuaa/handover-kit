@@ -17,6 +17,7 @@ import {
   type DependenciesData,
   type DependenciesNotes,
 } from './dependencies.js';
+import { API_REL_PATH, extractApi, loadApiData, type ApiData } from './api.js';
 import { extractSchema, loadSchemaData, SCHEMA_REL_PATH, type SchemaData } from './schema.js';
 import {
   listDocumentMarkdownFiles,
@@ -438,11 +439,12 @@ function parseResultsArgs(
 function parseExtractArgs(
   args: string[],
   locale: Locale,
-): { subcommand?: string; dir: string; spdx?: string; cyclonedx?: string; help: boolean } {
+): { subcommand?: string; dir: string; spdx?: string; cyclonedx?: string; from?: string; help: boolean } {
   const cli = getStrings(locale).cli;
   let dir = DEFAULT_DIR;
   let spdx: string | undefined;
   let cyclonedx: string | undefined;
+  let from: string | undefined;
   let help = false;
   const positional: string[] = [];
 
@@ -475,6 +477,15 @@ function parseExtractArgs(
       i++;
     } else if (arg.startsWith('--cyclonedx=')) {
       cyclonedx = arg.slice('--cyclonedx='.length);
+    } else if (arg === '--from') {
+      const next = args[i + 1];
+      if (!next || next.startsWith('--')) {
+        throw new Error(cli.optionRequiresArg('--from'));
+      }
+      from = next;
+      i++;
+    } else if (arg.startsWith('--from=')) {
+      from = arg.slice('--from='.length);
     } else if (arg === '--help' || arg === '-h') {
       help = true;
     } else if (arg.startsWith('-')) {
@@ -493,6 +504,7 @@ function parseExtractArgs(
     dir,
     spdx,
     cyclonedx,
+    from,
     help,
   };
 }
@@ -1315,10 +1327,27 @@ export async function runStatus(args: string[], deps: CliDeps = {}): Promise<num
   } catch {
     schemaData = null;
   }
-  if (!pkgData.dependencies && !schemaData) {
+  let apiData: ApiData | null = null;
+  try {
+    apiData = loadApiData(pkg.dir);
+  } catch {
+    apiData = null;
+  }
+  if (!pkgData.dependencies && !schemaData && !apiData) {
     io.log(`  ${cli.statusDataNone}`);
   } else {
     io.log(`  ${cli.statusDataHeading}`);
+  }
+  if (apiData) {
+    io.log(
+      `  ${cli.statusDataApiLine(
+        API_REL_PATH,
+        { operations: apiData.operations.length, tags: new Set(apiData.operations.map((o) => o.tags[0] ?? '')).size },
+        apiData.commit.slice(0, 7),
+        formatResultDate(apiData.extractedAt, pkg.config.locale),
+        apiData.dirty,
+      )}`,
+    );
   }
   if (schemaData) {
     const columns = schemaData.tables.reduce((n, t) => n + t.columns.length, 0);
@@ -1457,7 +1486,7 @@ export async function runResults(args: string[], deps: CliDeps = {}): Promise<nu
 
 export async function runExtract(args: string[], deps: CliDeps = {}): Promise<number> {
   const io = deps.io ?? DEFAULT_IO;
-  const { subcommand, dir, spdx, cyclonedx, help } = parseExtractArgs(args, 'es');
+  const { subcommand, dir, spdx, cyclonedx, from, help } = parseExtractArgs(args, 'es');
   if (help) {
     io.log(getStrings('es').cli.usage);
     return 0;
@@ -1467,7 +1496,7 @@ export async function runExtract(args: string[], deps: CliDeps = {}): Promise<nu
   const locale = detectLocaleFromDir(configDir);
   const cli = getStrings(locale).cli;
 
-  if (subcommand !== 'dependencies' && subcommand !== 'schema') {
+  if (subcommand !== 'dependencies' && subcommand !== 'schema' && subcommand !== 'api') {
     io.error(cli.extractMissingSubcommand);
     return 1;
   }
@@ -1476,6 +1505,30 @@ export async function runExtract(args: string[], deps: CliDeps = {}): Promise<nu
   if (pkg.mode !== 'manifest' || !pkg.manifest) {
     io.error(getStrings(pkg.config.locale).cli.extractRequiresManifest);
     return 1;
+  }
+
+  if (subcommand === 'api') {
+    const aStrings = getStrings(pkg.config.locale).api;
+    if (!pkg.manifest.api && !from) {
+      io.error(aStrings.configMissing);
+      return 1;
+    }
+    const repoDir = path.resolve(configDir, pkg.manifest.delivery.source?.repo ?? '../..');
+    try {
+      const { outPath, data } = await extractApi({
+        packageDir: configDir,
+        repoDir,
+        config: pkg.manifest.api ?? { openapi: from!, rolesExtension: 'x-roles' },
+        from,
+        locale: pkg.config.locale,
+      });
+      const tags = new Set(data.operations.map((o) => o.tags[0] ?? '')).size;
+      io.log(aStrings.extracted(outPath, data.operations.length, tags, data.commit.slice(0, 7), data.dirty));
+      return 0;
+    } catch (err) {
+      io.error(err instanceof Error ? err.message : String(err));
+      return 1;
+    }
   }
 
   if (subcommand === 'schema') {
@@ -1582,6 +1635,7 @@ export async function runCheck(args: string[], deps: CliDeps = {}): Promise<numb
     'results',
     'dependencies',
     'schema',
+    'api',
     ...pkg.documents.map((d) => d.type),
   ];
   const displayedResult = verbose

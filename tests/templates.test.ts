@@ -246,13 +246,9 @@ documents:
     expect(aeText).toContain('Entorno temporal con datos ficticios');
   });
 
-  it('init + new for all 10 types produces 0 lint errors and generic skeleton with notice for types without templates', async () => {
+  it('init + new for all 10 types produces 0 lint errors, each from its own template', async () => {
     const dir = makeTempDir();
     expect(await runCli(['init', '--dir', dir], { io: createCaptureIo().io })).toBe(0);
-
-    const noTemplateTypes = [
-      'manual-tecnico',
-    ] as const;
 
     const withTemplateTypes = [
       'manual-despliegue',
@@ -260,6 +256,7 @@ documents:
       'acta-entrega',
       'pruebas-aceptacion',
       'notas-version',
+      'manual-tecnico',
       'dependencias-licencias',
       'diccionario-datos',
       'guias-rapidas',
@@ -271,20 +268,9 @@ documents:
       expect(io.warns).toEqual([]);
     }
 
-    for (const type of noTemplateTypes) {
-      const io = createCaptureIo();
-      expect(await runCli(['new', type, '--dir', dir], { io: io.io })).toBe(0);
-      expect(io.warns.some((w) => w.includes(type) && w.includes('plantilla'))).toBe(true);
-
-      const md = fs.readFileSync(path.join(dir, 'documents', type, 'manual.md'), 'utf8');
-      expect(md).toContain('[[TOC]]');
-      expect(md).toContain('<!-- guía:');
-      expect(md).toContain('## 1. Propósito');
-      expect(md).toContain('## 2. Contenido');
-      expect(md).toContain('## 3. Referencias');
-      expect(md).not.toContain('**Código del documento:**');
-      expect(md).not.toContain('Iniciar sesión en el sistema');
-    }
+    const mtMd = fs.readFileSync(path.join(dir, 'documents', 'manual-tecnico', 'manual.md'), 'utf8');
+    expect(mtMd).toContain('[[ENDPOINTS]]');
+    expect(mtMd).not.toContain('## 2. Contenido');
 
     // manual-usuario template must not have hand-written **Clave:** cover lines
     const muMd = fs.readFileSync(path.join(dir, 'documents', 'manual-usuario', 'manual.md'), 'utf8');

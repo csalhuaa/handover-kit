@@ -17,6 +17,18 @@ import {
   type SchemaNotes,
   type SchemaTable,
 } from './schema.js';
+import {
+  apiNotesSchema,
+  loadApiData,
+  loadApiNotes,
+  operationRoles,
+  operationsOfTag,
+  operationSummary,
+  orderedTags,
+  type ApiData,
+  type ApiNotes,
+  type ApiOperation,
+} from './api.js';
 import { summarizeFindings, type Finding } from './findings.js';
 import { getStrings } from './i18n.js';
 import type { DeliveryConfig, LoadedPackage, ResolvedDocument } from './manifest.js';
@@ -165,6 +177,8 @@ export interface VariableContext {
   dependencyNotes?: DependenciesNotes;
   schema?: SchemaData;
   schemaNotes?: SchemaNotes;
+  api?: ApiData;
+  apiNotes?: ApiNotes;
 }
 
 export function buildVariableContext(
@@ -907,6 +921,54 @@ export function resolveDataBlocks(
       continue;
     }
 
+    if (name === 'ENDPOINTS') {
+      const ab = bStrings.api;
+      const arg = (args ?? '').trim();
+      const m = /^(?:|resumen|summary|(?:etiqueta|tag)=(.+))$/.exec(arg);
+      if (!m) {
+        pushError(block, bStrings.errors.invalidApiArg(block.raw));
+        continue;
+      }
+      const notes = context.apiNotes ?? apiNotesSchema.parse({});
+      const tagTitle = (tag: string) => notes.tags[tag]?.title?.trim() || tag || ab.untagged;
+      const tagTable = (tag: string, ops: ApiOperation[]) => {
+        const node = table(
+          block.line,
+          ab.tagCaption(tagTitle(tag)),
+          ab.headers,
+          ops.map((op) => {
+            const roles = operationRoles(op, notes);
+            const access =
+              op.security.length === 0 ? ab.public : roles.length > 0 ? roles.join(', ') : notes.authenticated?.trim() || ab.authenticated;
+            const summary = operationSummary(op, notes) ?? ab.noSummary;
+            return [op.method, op.path, access, op.deprecated ? `${summary} ${ab.deprecated}` : summary];
+          }),
+        );
+        parseColumnInlines(node, 3);
+        return node;
+      };
+      const data = context.api;
+      if (arg === 'resumen' || arg === 'summary') {
+        const rows = data ? orderedTags(data, notes).map((t) => [tagTitle(t), String(operationsOfTag(data, t).length)]) : [];
+        if (data) rows.push([ab.total, String(data.operations.length)]);
+        expanded.push(table(block.line, ab.summaryCaption, ab.summaryHeaders, rows));
+      } else if (m[1] !== undefined) {
+        const wanted = m[1].trim();
+        // The argument may be the OpenAPI tag or its title from notes/api.yaml.
+        const tag = data ? orderedTags(data, notes).find((t) => t === wanted || tagTitle(t) === wanted) : undefined;
+        if (data && tag === undefined) {
+          pushError(block, bStrings.errors.unknownApiTag(wanted));
+          continue;
+        }
+        expanded.push(tagTable(tag ?? wanted, data && tag !== undefined ? operationsOfTag(data, tag) : []));
+      } else if (!data) {
+        expanded.push(tagTable('', []));
+      } else {
+        for (const t of orderedTags(data, notes)) expanded.push(tagTable(t, operationsOfTag(data, t)));
+      }
+      continue;
+    }
+
     if (name === 'ESQUEMA' || name === 'SCHEMA') {
       const sb = bStrings.schema;
       const arg = (args ?? '').trim();
@@ -1214,6 +1276,8 @@ export function prepareDocument(
     dependencyNotes?: DependenciesNotes;
     schema?: SchemaData | null;
     schemaNotes?: SchemaNotes;
+    api?: ApiData | null;
+    apiNotes?: ApiNotes;
   },
 ): PreparedDocument {
   const locale = pkg.config.locale;
@@ -1230,6 +1294,11 @@ export function prepareDocument(
   if (schemaData) {
     context.schema = schemaData;
     context.schemaNotes = data.schemaNotes ?? loadSchemaNotes(pkg.dir);
+  }
+  const apiData = data.api !== undefined ? data.api : loadApiData(pkg.dir);
+  if (apiData) {
+    context.api = apiData;
+    context.apiNotes = data.apiNotes ?? loadApiNotes(pkg.dir);
   }
   const { markdown: resolvedMarkdown, errors: varErrors } = resolveVariables(source, context, locale);
   const parsed = parseManual(resolvedMarkdown);

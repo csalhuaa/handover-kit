@@ -40,7 +40,7 @@ Recommended, depending on the project. Propose them with a one-line reason each:
 
 - `pruebas-aceptacion`: the client will run formal acceptance tests.
 - `notas-version`: this delivery follows earlier ones, or there will be updates.
-- `manual-tecnico`: another team will maintain or extend the system.
+- `manual-tecnico`: another team will maintain or extend the system (skill `manual-tecnico`, endpoints extracted with `handover extract api`).
 - `diccionario-datos`: there is a relational database (skill `diccionario-datos`, extracted with `handover extract schema`).
 - `dependencias-licencias`: the software is for commercial use, or the client asks for license compliance.
 - `guias-rapidas`: there are many non-technical users with clearly separated roles.

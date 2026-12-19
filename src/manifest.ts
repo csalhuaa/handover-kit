@@ -169,6 +169,17 @@ export const schemaConfigSchema = z.object({
 
 export type SchemaConfig = z.infer<typeof schemaConfigSchema>;
 
+export const apiConfigSchema = z.object({
+  /** OpenAPI document: a file path relative to the repository, or the http(s) URL of the running app. */
+  openapi: z.string().min(1),
+  /** Prefix removed from every path in the document (for example "/api"). */
+  basePath: z.string().min(1).optional(),
+  /** OpenAPI extension that lists the roles allowed on an operation. */
+  rolesExtension: z.string().min(1).default('x-roles'),
+});
+
+export type ApiConfig = z.infer<typeof apiConfigSchema>;
+
 export type DocumentStatus = z.infer<typeof documentStatusSchema>;
 
 const stringOrDateSchema = z.union([
@@ -270,6 +281,7 @@ export function createManifestSchema(locale: Locale) {
       delivery: createDeliverySchema(locale),
       dependencies: dependenciesConfigSchema.optional(),
       schema: schemaConfigSchema.optional(),
+  api: apiConfigSchema.optional(),
       documents: z.array(documentEntrySchema).default([]),
     })
     .superRefine((manifest, ctx) => {

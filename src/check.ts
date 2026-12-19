@@ -28,6 +28,16 @@ import {
   type SchemaData,
   type SchemaNotes,
 } from './schema.js';
+import {
+  API_NOTES_REL_PATH,
+  API_REL_PATH,
+  loadApiData,
+  loadApiNotes,
+  operationKey,
+  operationSummary,
+  type ApiData,
+  type ApiNotes,
+} from './api.js';
 import { loadDocumentSource, prepareDocument, type DocumentSource } from './document.js';
 import {
   createFindingSchema,
@@ -512,6 +522,8 @@ export function collectDocumentInputs(
   addFile(path.join(pkg.dir, NOTES_DIRNAME, DEPENDENCIES_NOTES_FILENAME));
   addFile(path.join(pkg.dir, SCHEMA_REL_PATH));
   addFile(path.join(pkg.dir, SCHEMA_NOTES_REL_PATH));
+  addFile(path.join(pkg.dir, API_REL_PATH));
+  addFile(path.join(pkg.dir, API_NOTES_REL_PATH));
 
   const resultsDir = path.join(pkg.dir, RESULTS_DIRNAME);
   if (fs.existsSync(resultsDir) && fs.statSync(resultsDir).isDirectory()) {
@@ -613,7 +625,7 @@ function findNewestSource(
   if (fs.existsSync(depsNotesPath)) {
     candidates.push(depsNotesPath);
   }
-  for (const rel of [SCHEMA_REL_PATH, SCHEMA_NOTES_REL_PATH]) {
+  for (const rel of [SCHEMA_REL_PATH, SCHEMA_NOTES_REL_PATH, API_REL_PATH, API_NOTES_REL_PATH]) {
     const p = path.join(pkg.dir, rel);
     if (fs.existsSync(p)) candidates.push(p);
   }
@@ -1114,6 +1126,87 @@ export async function checkPackage(options: CheckPackageOptions): Promise<CheckR
                   message: cStrings.schemaNoteUnknownColumn(tableName, col),
                 });
               }
+            }
+          }
+        }
+      }
+    }
+
+    // Rule 3d: data/api.json commit/dirty, operations without summary, stale notes
+    {
+      let apiData: ApiData | null = null;
+      let apiNotes: ApiNotes | null = null;
+      try {
+        apiData = loadApiData(pkg.dir);
+        apiNotes = loadApiNotes(pkg.dir);
+      } catch (err) {
+        issues.push({
+          code: 'data-invalid',
+          level: 'error',
+          area: 'api',
+          file: apiData ? API_NOTES_REL_PATH : API_REL_PATH,
+          message: cStrings.dataInvalid(apiData ? API_NOTES_REL_PATH : API_REL_PATH, err instanceof Error ? err.message : String(err)),
+        });
+      }
+      if (!apiData) {
+        const usesApi = pkg.documents.some((doc) => {
+          const src = loadDocumentSource(doc.dir, doc.relDir);
+          return src ? /\[\[ENDPOINTS\b/.test(src.markdown) : false;
+        });
+        if (usesApi) {
+          issues.push({
+            code: 'api-missing',
+            level: final ? 'error' : 'warning',
+            area: 'api',
+            file: API_REL_PATH,
+            message: cStrings.apiMissing,
+          });
+        }
+      } else {
+        if (apiData.dirty) {
+          issues.push({
+            code: 'data-dirty',
+            level: 'error',
+            area: 'api',
+            file: API_REL_PATH,
+            message: cStrings.dataDirty(API_REL_PATH, apiData.dirtyFiles),
+          });
+        }
+        if (deliveredFullSha && deliveredShortSha) {
+          const resolved = isGitRepo
+            ? (await resolveCommitSha(repoDir, apiData.commit)) ?? apiData.commit.toLowerCase()
+            : apiData.commit.toLowerCase();
+          if (resolved !== deliveredFullSha) {
+            issues.push({
+              code: 'data-commit-mismatch',
+              level: 'error',
+              area: 'api',
+              file: API_REL_PATH,
+              message: cStrings.dataCommitMismatch(API_REL_PATH, apiData.commit.slice(0, 7), deliveredShortSha),
+            });
+          }
+        }
+        if (apiNotes) {
+          const missing = apiData.operations.filter((op) => !operationSummary(op, apiNotes!)).map(operationKey);
+          if (missing.length > 0) {
+            issues.push({
+              code: 'api-undescribed',
+              level: 'warning',
+              area: 'api',
+              file: API_NOTES_REL_PATH,
+              message: cStrings.apiNoSummary(missing.length, missing),
+            });
+          }
+          const keys = new Set(apiData.operations.map(operationKey));
+          for (const key of Object.keys(apiNotes.operations)) {
+            if (!keys.has(key)) {
+              issues.push({
+                code: 'api-note-stale',
+                level: 'error',
+                area: 'api',
+                file: API_NOTES_REL_PATH,
+                message: cStrings.apiNoteStale(key),
+              });
             }
           }
         }
