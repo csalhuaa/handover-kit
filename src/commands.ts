@@ -1,15 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { checkPackage, groupCheckIssues, type CheckIssue } from './check.js';
 import { ConfigError, loadConfig, type HandoverConfig, type Locale } from './config.js';
 import {
-  applyGeneratedCover,
-  buildVariableContext,
   listDocumentMarkdownFiles,
   loadDocumentSource,
-  resolveDataBlocks,
-  resolveVariables,
-  type DocumentSource,
+  prepareDocument,
 } from './document.js';
 import {
   FINDINGS_FILENAME,
@@ -419,6 +416,41 @@ function parseResultsArgs(
   };
 }
 
+function parseCheckArgs(
+  args: string[],
+  locale: Locale,
+): { dir: string; final: boolean; json: boolean; help: boolean } {
+  const cli = getStrings(locale).cli;
+  let dir = DEFAULT_DIR;
+  let final = false;
+  let json = false;
+  let help = false;
+
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === '--dir') {
+      const next = args[i + 1];
+      if (!next || next.startsWith('--')) {
+        throw new Error(cli.optionRequiresArg('--dir'));
+      }
+      dir = next;
+      i++;
+    } else if (arg.startsWith('--dir=')) {
+      dir = arg.slice('--dir='.length);
+    } else if (arg === '--final') {
+      final = true;
+    } else if (arg === '--json') {
+      json = true;
+    } else if (arg === '--help' || arg === '-h') {
+      help = true;
+    } else {
+      throw new Error(cli.unknownOption('check', arg));
+    }
+  }
+
+  return { dir, final, json, help };
+}
+
 function detectLocaleFromDir(configDir: string): Locale {
   try {
     return loadPackage(configDir).config.locale;
@@ -699,34 +731,6 @@ function loadPackageData(pkg: LoadedPackage): {
   const findings = loadFindings(path.join(pkg.dir, FINDINGS_FILENAME), pkg.config.locale);
   const results = loadAllResults(pkg.dir, pkg.config.locale);
   return { findings, results };
-}
-
-function prepareDocument(
-  pkg: LoadedPackage,
-  doc: ResolvedDocument,
-  source: DocumentSource,
-  data?: { findings: Finding[]; results: StoredTestResult[] },
-) {
-  const locale = pkg.config.locale;
-  const loaded = data ?? loadPackageData(pkg);
-  const context = buildVariableContext(pkg, doc, loaded.findings, loaded.results);
-  const { markdown: resolvedMarkdown, errors: varErrors } = resolveVariables(source, context, locale);
-  const parsed = parseManual(resolvedMarkdown);
-  const blockErrors = resolveDataBlocks(parsed, source, context, varErrors);
-  applyGeneratedCover(parsed, pkg, doc, context, varErrors);
-  const varIssues: Issue[] = varErrors.map((err) => ({
-    code: 'unresolved-variable',
-    file: err.file,
-    line: err.line,
-    message: err.message,
-  }));
-  const blockIssues: Issue[] = blockErrors.map((err) => ({
-    code: 'invalid-block',
-    file: err.file,
-    line: err.line,
-    message: err.message,
-  }));
-  return { resolvedMarkdown, parsed, varIssues, blockIssues };
 }
 
 export async function runLint(args: string[], deps: CliDeps = {}): Promise<number> {
@@ -1095,6 +1099,7 @@ export async function runStatus(args: string[], deps: CliDeps = {}): Promise<num
 
   const manifest = pkg.manifest!;
   const pkgData = loadPackageData(pkg);
+  const checkResult = await checkPackage({ pkg, pkgData, final: false });
   io.log(
     cli.statusPackageTitle(
       manifest.delivery.product.name,
@@ -1105,6 +1110,7 @@ export async function runStatus(args: string[], deps: CliDeps = {}): Promise<num
   if (manifest.delivery.source?.commit) {
     io.log(`  ${cli.statusPackageCommit(manifest.delivery.source.commit)}`);
   }
+  io.log(`  ${cli.statusCheck(checkResult.errors, checkResult.warnings)}`);
 
   const findingsSummary = summarizeFindings(pkgData.findings);
   if (findingsSummary.total === 0) {
@@ -1243,6 +1249,65 @@ export async function runResults(args: string[], deps: CliDeps = {}): Promise<nu
   return 0;
 }
 
+function formatCheckIssueLine(issue: CheckIssue): string {
+  const loc =
+    issue.file !== undefined
+      ? issue.line !== undefined
+        ? `${issue.file}:${issue.line} `
+        : `${issue.file} `
+      : '';
+  return `  [${issue.level}] ${loc}[${issue.code}] ${issue.message}`;
+}
+
+export async function runCheck(args: string[], deps: CliDeps = {}): Promise<number> {
+  const io = deps.io ?? DEFAULT_IO;
+  const { dir, final, json, help } = parseCheckArgs(args, 'es');
+  if (help) {
+    io.log(getStrings('es').cli.usage);
+    return 0;
+  }
+
+  const configDir = path.resolve(dir);
+  const pkg = loadPackage(configDir);
+  if (!json) {
+    warnIfLegacy(pkg, io);
+  }
+
+  const result = await checkPackage({ pkg, final });
+
+  if (json) {
+    io.log(JSON.stringify(result.issues, null, 2));
+    return result.errors > 0 ? 1 : 0;
+  }
+
+  const cStrings = getStrings(pkg.config.locale).check;
+  const areaOrder = [
+    'source',
+    'delivery',
+    'findings',
+    'results',
+    ...pkg.documents.map((d) => d.type),
+  ];
+  const groups = groupCheckIssues(result, areaOrder);
+
+  for (const group of groups) {
+    const hasErrors = group.issues.some((i) => i.level === 'error');
+    const write = hasErrors ? io.error : io.warn;
+    write(`${group.area}:`);
+    for (const issue of group.issues) {
+      const line = formatCheckIssueLine(issue);
+      if (issue.level === 'error') {
+        io.error(line);
+      } else {
+        io.warn(line);
+      }
+    }
+  }
+
+  io.log(cStrings.summary(result.errors, result.warnings));
+  return result.errors > 0 ? 1 : 0;
+}
+
 export async function runCli(argv: string[], deps: CliDeps = {}): Promise<number> {
   const io = deps.io ?? DEFAULT_IO;
   const [command, ...rest] = argv;
@@ -1269,6 +1334,8 @@ export async function runCli(argv: string[], deps: CliDeps = {}): Promise<number
         return await runRecaptureCommand(rest, deps);
       case 'results':
         return await runResults(rest, deps);
+      case 'check':
+        return await runCheck(rest, deps);
       case 'status':
         return await runStatus(rest, deps);
       default:

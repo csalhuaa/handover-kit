@@ -304,7 +304,7 @@ function stripHtmlComments(line: string, state: { inComment: boolean }): string 
   return out;
 }
 
-function findTemplatePlaceholdersOnLine(lineWithoutCommentsOrCode: string): string[] {
+export function findTemplatePlaceholdersOnLine(lineWithoutCommentsOrCode: string): string[] {
   const matches: string[] = [];
   TEMPLATE_PLACEHOLDER_RE.lastIndex = 0;
   let m: RegExpExecArray | null;

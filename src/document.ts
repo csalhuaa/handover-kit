@@ -4,7 +4,8 @@ import type { Locale } from './config.js';
 import { summarizeFindings, type Finding } from './findings.js';
 import { getStrings } from './i18n.js';
 import type { DeliveryConfig, LoadedPackage, ResolvedDocument } from './manifest.js';
-import type { BlockNode, ParsedManual, TableCellNode } from './manual/parse.js';
+import type { Issue } from './manual/lint.js';
+import { parseManual, type BlockNode, type ParsedManual, type TableCellNode } from './manual/parse.js';
 import { formatResultDate, type StoredTestResult } from './results.js';
 
 /** Pattern for multi-file document parts (e.g. 00-portada.md, 01_inicio.md). */
@@ -757,4 +758,38 @@ export function applyGeneratedCover(
   if (delivery.source?.commit) {
     push(labels.commit, rManifest(delivery.source.commit, 'delivery.source.commit'));
   }
+}
+
+export interface PreparedDocument {
+  resolvedMarkdown: string;
+  parsed: ParsedManual;
+  varIssues: Issue[];
+  blockIssues: Issue[];
+}
+
+export function prepareDocument(
+  pkg: LoadedPackage,
+  doc: ResolvedDocument,
+  source: DocumentSource,
+  data: { findings: Finding[]; results: StoredTestResult[] },
+): PreparedDocument {
+  const locale = pkg.config.locale;
+  const context = buildVariableContext(pkg, doc, data.findings, data.results);
+  const { markdown: resolvedMarkdown, errors: varErrors } = resolveVariables(source, context, locale);
+  const parsed = parseManual(resolvedMarkdown);
+  const blockErrors = resolveDataBlocks(parsed, source, context, varErrors);
+  applyGeneratedCover(parsed, pkg, doc, context, varErrors);
+  const varIssues: Issue[] = varErrors.map((err) => ({
+    code: 'unresolved-variable',
+    file: err.file,
+    line: err.line,
+    message: err.message,
+  }));
+  const blockIssues: Issue[] = blockErrors.map((err) => ({
+    code: 'invalid-block',
+    file: err.file,
+    line: err.line,
+    message: err.message,
+  }));
+  return { resolvedMarkdown, parsed, varIssues, blockIssues };
 }

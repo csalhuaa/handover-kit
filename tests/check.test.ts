@@ -1,0 +1,665 @@
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import type { CheckIssue } from '../src/check.js';
+import { runCli, type CliIo } from '../src/commands.js';
+import { getDocumentOutputFilename, loadPackage } from '../src/manifest.js';
+
+const tempDirs: string[] = [];
+
+function makeTempDir(prefix = 'handover-check-'): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
+
+function createCaptureIo(): { io: CliIo; logs: string[]; warns: string[]; errors: string[] } {
+  const logs: string[] = [];
+  const warns: string[] = [];
+  const errors: string[] = [];
+  return {
+    io: {
+      log: (m) => logs.push(m),
+      warn: (m) => warns.push(m),
+      error: (m) => errors.push(m),
+    },
+    logs,
+    warns,
+    errors,
+  };
+}
+
+function git(cwd: string, ...args: string[]): string {
+  return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+}
+
+function initGitRepo(): { repoDir: string; commitA: string } {
+  const repoDir = makeTempDir('handover-check-git-');
+  git(repoDir, 'init');
+  git(repoDir, 'config', 'user.email', 'test@example.com');
+  git(repoDir, 'config', 'user.name', 'Test User');
+  fs.writeFileSync(path.join(repoDir, 'app.txt'), 'v1\n', 'utf8');
+  git(repoDir, 'add', 'app.txt');
+  git(repoDir, 'commit', '-m', 'Commit A');
+  const commitA = git(repoDir, 'rev-parse', 'HEAD');
+  return { repoDir, commitA };
+}
+
+function makeCommit(repoDir: string, file: string, content: string, message: string): string {
+  fs.writeFileSync(path.join(repoDir, file), content, 'utf8');
+  git(repoDir, 'add', file);
+  git(repoDir, 'commit', '-m', message);
+  return git(repoDir, 'rev-parse', 'HEAD');
+}
+
+function makeManifest(opts: {
+  repoRel?: string;
+  commit?: string;
+  includeSource?: boolean;
+  locale?: 'es' | 'en';
+  repName?: string;
+  docs?: Array<{ type: string; version?: string; status?: string }>;
+}): string {
+  const locale = opts.locale ?? 'es';
+  const repoRel = (opts.repoRel ?? '../..').replace(/\\/g, '/');
+  const repName = opts.repName ?? 'Carlos Ruiz';
+  const docs = opts.docs ?? [{ type: 'informe-verificacion', version: '1.0', status: 'draft' }];
+  const sourceBlock =
+    opts.includeSource === false
+      ? ''
+      : `  source:\n    repo: "${repoRel}"\n    commit: "${opts.commit ?? ''}"\n    branch: main\n`;
+  const docsLines = docs
+    .map(
+      (d) =>
+        `  - { type: ${d.type}, version: "${d.version ?? '1.0'}", status: ${d.status ?? 'draft'} }`,
+    )
+    .join('\n');
+
+  return `locale: ${locale}
+brand:
+  primaryColor: "#1F4E79"
+  font: Calibri
+delivery:
+  codePrefix: TEST
+  product:
+    name: "Sistema Demo"
+    version: "1.0"
+${sourceBlock}  client:
+    organization: "Cliente S.A."
+    representative:
+      name: "${repName}"
+      role: "Gerente"
+  approver:
+    name: "Ana Pérez"
+    role: "Directora"
+  provider:
+    name: "Equipo Dev"
+    members: ["Dev Uno"]
+  contacts:
+    - role: "Soporte"
+      name: "Luis Torres"
+      phone: "+51 999 000 111"
+      email: "soporte@example.com"
+  dates:
+    delivery: 2026-12-18
+  technicalDeliverables:
+    - name: "Código fuente"
+      detail: "Rama main"
+documents:
+${docsLines}
+`;
+}
+
+function writeResult(
+  pkgDir: string,
+  name: string,
+  commit: string,
+  dirty = false,
+): string {
+  const resultsDir = path.join(pkgDir, 'results');
+  fs.mkdirSync(resultsDir, { recursive: true });
+  const filePath = path.join(resultsDir, `${name}.json`);
+  fs.writeFileSync(
+    filePath,
+    JSON.stringify(
+      {
+        name,
+        sourceFile: 'junit.xml',
+        format: 'junit',
+        total: 10,
+        passed: 10,
+        failed: 0,
+        skipped: 0,
+        commit,
+        dirty,
+        importedAt: '2026-12-18T12:00:00.000Z',
+      },
+      null,
+      2,
+    ),
+    'utf8',
+  );
+  return filePath;
+}
+
+function writeFindings(pkgDir: string, yamlContent: string): string {
+  const fp = path.join(pkgDir, 'findings.yaml');
+  fs.writeFileSync(fp, yamlContent, 'utf8');
+  return fp;
+}
+
+async function buildPackage(pkgDir: string): Promise<void> {
+  const io = createCaptureIo();
+  const code = await runCli(['build', '--all', '--no-pdf', '--dir', pkgDir], { io: io.io });
+  expect(code, `build failed:\n${io.errors.join('\n')}`).toBe(0);
+}
+
+function bumpMtime(filePath: string, deltaSeconds = 5): void {
+  const stat = fs.statSync(filePath);
+  const newTime = new Date(stat.mtimeMs + deltaSeconds * 1000);
+  fs.utimesSync(filePath, newTime, newTime);
+}
+
+function parseJsonIssues(logs: string[]): CheckIssue[] {
+  const raw = logs.join('\n');
+  return JSON.parse(raw) as CheckIssue[];
+}
+
+const CLEAN_DOC_MD = `# Informe de verificación
+
+## 1. Resumen
+
+Sistema {{product.name}} versión {{product.version}}, commit {{source.commit}}.
+
+[[HALLAZGOS]]
+
+[[PRUEBAS]]
+`;
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop()!;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+describe('handover check', () => {
+  it('passes cleanly (0 errors, 0 warnings) for a consistent built package', async () => {
+    const { repoDir, commitA } = initGitRepo();
+    const pkgDir = path.join(repoDir, 'docs', 'handover');
+    const docDir = path.join(pkgDir, 'documents', 'informe-verificacion');
+    fs.mkdirSync(docDir, { recursive: true });
+    fs.writeFileSync(path.join(pkgDir, 'handover.yaml'), makeManifest({ commit: commitA }), 'utf8');
+    fs.writeFileSync(path.join(docDir, 'manual.md'), CLEAN_DOC_MD, 'utf8');
+    writeResult(pkgDir, 'backend', commitA.slice(0, 7), false); // short SHA matches full SHA
+    writeFindings(
+      pkgDir,
+      `- id: H-001
+  title: "Error corregido en commit entregado"
+  severity: high
+  where: "API"
+  found: { date: 2026-12-16, by: manual-usuario }
+  status: fixed
+  fix: { ref: "PR #1", commit: "${commitA.slice(0, 7)}" }
+`,
+    );
+
+    await buildPackage(pkgDir);
+
+    const io = createCaptureIo();
+    const code = await runCli(['check', '--final', '--dir', pkgDir], { io: io.io });
+    expect(code).toBe(0);
+    expect(io.errors).toHaveLength(0);
+    expect(io.warns).toHaveLength(0);
+    expect(io.logs).toContain('0 errores, 0 avisos');
+  });
+
+  it('Rule 1 & 2: detects missing commit, non-git repo, omitted source, and HEAD differing from delivered commit', async () => {
+    // Non-git repo
+    const nonGitDir = makeTempDir('handover-nongit-');
+    const docDir = path.join(nonGitDir, 'documents', 'informe-verificacion');
+    fs.mkdirSync(docDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(nonGitDir, 'handover.yaml'),
+      makeManifest({ repoRel: '.', commit: 'deadbeef' }),
+      'utf8',
+    );
+    fs.writeFileSync(path.join(docDir, 'manual.md'), CLEAN_DOC_MD, 'utf8');
+    await buildPackage(nonGitDir);
+
+    const nonGitIo = createCaptureIo();
+    expect(await runCli(['check', '--json', '--dir', nonGitDir], { io: nonGitIo.io })).toBe(1);
+    const nonGitIssues = parseJsonIssues(nonGitIo.logs);
+    expect(nonGitIssues.some((i) => i.code === 'source-repo-not-git' && i.level === 'error')).toBe(true);
+
+    // Omitted source
+    fs.writeFileSync(
+      path.join(nonGitDir, 'handover.yaml'),
+      makeManifest({ includeSource: false }),
+      'utf8',
+    );
+    const noSrcIo = createCaptureIo();
+    expect(await runCli(['check', '--json', '--dir', nonGitDir], { io: noSrcIo.io })).toBe(1);
+    expect(parseJsonIssues(noSrcIo.logs).some((i) => i.code === 'source-commit-missing')).toBe(true);
+
+    // Missing commit + HEAD differs warning
+    const { repoDir, commitA } = initGitRepo();
+    const commitB = makeCommit(repoDir, 'app.txt', 'v2\n', 'Commit B');
+    const pkgDir = path.join(repoDir, 'docs', 'handover');
+    const pkgDocDir = path.join(pkgDir, 'documents', 'informe-verificacion');
+    fs.mkdirSync(pkgDocDir, { recursive: true });
+    fs.writeFileSync(path.join(pkgDir, 'handover.yaml'), makeManifest({ commit: '0000000' }), 'utf8');
+    fs.writeFileSync(path.join(pkgDocDir, 'manual.md'), CLEAN_DOC_MD, 'utf8');
+    await buildPackage(pkgDir);
+
+    const badCommitIo = createCaptureIo();
+    expect(await runCli(['check', '--json', '--dir', pkgDir], { io: badCommitIo.io })).toBe(1);
+    expect(parseJsonIssues(badCommitIo.logs).some((i) => i.code === 'source-commit-not-found')).toBe(true);
+
+    // Deliver commitA while HEAD is commitB -> warning with both short SHAs, exit 0
+    fs.writeFileSync(path.join(pkgDir, 'handover.yaml'), makeManifest({ commit: commitA }), 'utf8');
+    await buildPackage(pkgDir);
+
+    const headIo = createCaptureIo();
+    expect(await runCli(['check', '--dir', pkgDir], { io: headIo.io })).toBe(0);
+    const warnText = headIo.warns.join('\n');
+    expect(warnText).toContain('head-differs-from-delivered');
+    expect(warnText).toContain(commitB.slice(0, 7));
+    expect(warnText).toContain(commitA.slice(0, 7));
+    expect(headIo.logs).toContain('0 errores, 1 avisos');
+  });
+
+  it('Rule 3 (spec §1 Lomas): errors when results were imported at commit A while manifest delivers commit B, or when dirty=true', async () => {
+    const { repoDir, commitA } = initGitRepo();
+    const commitB = makeCommit(repoDir, 'app.txt', 'v2\n', 'Commit B');
+
+    const pkgDir = path.join(repoDir, 'docs', 'handover');
+    const docDir = path.join(pkgDir, 'documents', 'informe-verificacion');
+    fs.mkdirSync(docDir, { recursive: true });
+    fs.writeFileSync(path.join(pkgDir, 'handover.yaml'), makeManifest({ commit: commitB }), 'utf8');
+    fs.writeFileSync(path.join(docDir, 'manual.md'), CLEAN_DOC_MD, 'utf8');
+
+    // Imported at commit A (stale) + dirty result + invalid JSON
+    writeResult(pkgDir, 'backend', commitA, false);
+    writeResult(pkgDir, 'e2e', commitB, true);
+    fs.writeFileSync(path.join(pkgDir, 'results', 'broken.json'), '{not-json', 'utf8');
+
+    await buildPackage(pkgDir).catch(() => {
+      // build may fail due to broken.json; check should still report it cleanly
+    });
+
+    const io = createCaptureIo();
+    expect(await runCli(['check', '--json', '--dir', pkgDir], { io: io.io })).toBe(1);
+    const issues = parseJsonIssues(io.logs);
+
+    expect(
+      issues.some(
+        (i) =>
+          i.code === 'result-commit-mismatch' &&
+          i.level === 'error' &&
+          i.file === 'results/backend.json' &&
+          i.message.includes(commitA.slice(0, 7)) &&
+          i.message.includes(commitB.slice(0, 7)),
+      ),
+    ).toBe(true);
+    expect(
+      issues.some(
+        (i) =>
+          i.code === 'result-dirty' &&
+          i.level === 'error' &&
+          i.file === 'results/e2e.json',
+      ),
+    ).toBe(true);
+    expect(
+      issues.some(
+        (i) => i.code === 'result-invalid' && i.file === 'results/broken.json',
+      ),
+    ).toBe(true);
+  });
+
+  it('Rule 4 (spec §1 GRUTA): errors when a fixed finding commit is on an unmerged branch, unknown, or missing', async () => {
+    const { repoDir, commitA } = initGitRepo();
+    const defaultBranch = git(repoDir, 'rev-parse', '--abbrev-ref', 'HEAD');
+
+    // Create fix commit on a side branch NOT merged into defaultBranch
+    git(repoDir, 'checkout', '-b', 'fix/unmerged');
+    const unmergedFix = makeCommit(repoDir, 'fix.txt', 'fixed\n', 'Fix on side branch');
+
+    // Switch back and advance delivered commit
+    git(repoDir, 'checkout', defaultBranch);
+    const deliveredCommit = makeCommit(repoDir, 'main.txt', 'delivered\n', 'Delivered commit');
+
+    const pkgDir = path.join(repoDir, 'docs', 'handover');
+    const docDir = path.join(pkgDir, 'documents', 'informe-verificacion');
+    fs.mkdirSync(docDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(pkgDir, 'handover.yaml'),
+      makeManifest({ commit: deliveredCommit }),
+      'utf8',
+    );
+    fs.writeFileSync(path.join(docDir, 'manual.md'), CLEAN_DOC_MD, 'utf8');
+
+    writeFindings(
+      pkgDir,
+      `- id: H-001
+  title: "En rama no fusionada"
+  severity: high
+  where: "App"
+  found: { date: 2026-12-16 }
+  status: fixed
+  fix: { ref: "PR #99", commit: "${unmergedFix}" }
+- id: H-002
+  title: "Ancestro válido"
+  severity: low
+  where: "App"
+  found: { date: 2026-12-16 }
+  status: fixed
+  fix: { ref: "PR #1", commit: "${commitA}" }
+- id: H-003
+  title: "Commit inexistente"
+  severity: medium
+  where: "App"
+  found: { date: 2026-12-16 }
+  status: fixed
+  fix: { ref: "PR #2", commit: "deadbeef1234" }
+`,
+    );
+    await buildPackage(pkgDir);
+
+    const io = createCaptureIo();
+    expect(await runCli(['check', '--json', '--dir', pkgDir], { io: io.io })).toBe(1);
+    const issues = parseJsonIssues(io.logs);
+
+    expect(
+      issues.some(
+        (i) =>
+          i.code === 'finding-fix-not-in-delivery' &&
+          i.level === 'error' &&
+          i.area === 'findings' &&
+          i.message.includes('H-001'),
+      ),
+    ).toBe(true);
+    expect(issues.some((i) => i.message.includes('H-002'))).toBe(false);
+    expect(
+      issues.some(
+        (i) =>
+          i.code === 'finding-fix-commit-unknown' &&
+          i.level === 'error' &&
+          i.message.includes('H-003'),
+      ),
+    ).toBe(true);
+
+    // Missing fix.commit on a fixed finding (caught even though loadFindings rejects it)
+    writeFindings(
+      pkgDir,
+      `- id: H-004
+  title: "Sin fix.commit"
+  severity: high
+  where: "App"
+  found: { date: 2026-12-16 }
+  status: fixed
+  fix: { ref: "PR #4" }
+`,
+    );
+    const missingIo = createCaptureIo();
+    expect(await runCli(['check', '--json', '--dir', pkgDir], { io: missingIo.io })).toBe(1);
+    const missingIssues = parseJsonIssues(missingIo.logs);
+    expect(
+      missingIssues.some(
+        (i) =>
+          i.code === 'finding-fix-commit-missing' &&
+          i.level === 'error' &&
+          i.area === 'findings' &&
+          i.file === 'findings.yaml' &&
+          i.message.includes('H-004'),
+      ),
+    ).toBe(true);
+  });
+
+  it('Rule 5: detects missing directory, never built output, and stale output after touching a source', async () => {
+    const { repoDir, commitA } = initGitRepo();
+    const pkgDir = path.join(repoDir, 'docs', 'handover');
+    const ivfDir = path.join(pkgDir, 'documents', 'informe-verificacion');
+    fs.mkdirSync(ivfDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(pkgDir, 'handover.yaml'),
+      makeManifest({
+        commit: commitA,
+        docs: [
+          { type: 'informe-verificacion', version: '1.0', status: 'draft' },
+          { type: 'acta-entrega', version: '1.0', status: 'draft' },
+        ],
+      }),
+      'utf8',
+    );
+    fs.writeFileSync(path.join(ivfDir, 'manual.md'), CLEAN_DOC_MD, 'utf8');
+
+    // Before build: ivf never built, acta-entrega dir missing
+    const beforeIo = createCaptureIo();
+    expect(await runCli(['check', '--json', '--dir', pkgDir], { io: beforeIo.io })).toBe(1);
+    const beforeIssues = parseJsonIssues(beforeIo.logs);
+    expect(beforeIssues.some((i) => i.code === 'doc-not-built' && i.area === 'informe-verificacion')).toBe(true);
+    expect(beforeIssues.some((i) => i.code === 'doc-dir-missing' && i.area === 'acta-entrega')).toBe(true);
+
+    // Create acta-entrega and build both
+    const aeDir = path.join(pkgDir, 'documents', 'acta-entrega');
+    fs.mkdirSync(aeDir, { recursive: true });
+    fs.writeFileSync(path.join(aeDir, 'manual.md'), '# Acta\n\n## 1. Resumen\n\nOk.\n', 'utf8');
+    await buildPackage(pkgDir);
+
+    // Touch markdown source -> stale
+    bumpMtime(path.join(ivfDir, 'manual.md'));
+    const staleMdIo = createCaptureIo();
+    expect(await runCli(['check', '--json', '--dir', pkgDir], { io: staleMdIo.io })).toBe(1);
+    expect(
+      parseJsonIssues(staleMdIo.logs).some(
+        (i) =>
+          i.code === 'doc-stale' &&
+          i.area === 'informe-verificacion' &&
+          i.message.includes('handover build informe-verificacion'),
+      ),
+    ).toBe(true);
+
+    // Rebuild, then touch handover.yaml -> both stale
+    await buildPackage(pkgDir);
+    bumpMtime(path.join(pkgDir, 'handover.yaml'));
+    const staleManifestIo = createCaptureIo();
+    expect(await runCli(['check', '--json', '--dir', pkgDir], { io: staleManifestIo.io })).toBe(1);
+    const staleIssues = parseJsonIssues(staleManifestIo.logs);
+    expect(staleIssues.some((i) => i.code === 'doc-stale' && i.area === 'informe-verificacion')).toBe(true);
+    expect(staleIssues.some((i) => i.code === 'doc-stale' && i.area === 'acta-entrega')).toBe(true);
+
+    // Verify stale output path matches current version filename
+    const pkg = loadPackage(pkgDir);
+    const outFile = getDocumentOutputFilename(pkg.documents[0], pkg.mode);
+    expect(staleIssues.some((i) => i.file?.endsWith(outFile))).toBe(true);
+  });
+
+  it('Rules 6, 9, 10: catches unresolved vars, unknown blocks, lint issues prefixed with doc type, and unknown H-0xx refs', async () => {
+    const { repoDir, commitA } = initGitRepo();
+    const pkgDir = path.join(repoDir, 'docs', 'handover');
+    const docDir = path.join(pkgDir, 'documents', 'informe-verificacion');
+    fs.mkdirSync(docDir, { recursive: true });
+    fs.writeFileSync(path.join(pkgDir, 'handover.yaml'), makeManifest({ commit: commitA }), 'utf8');
+    writeFindings(
+      pkgDir,
+      `- id: H-001
+  title: "Hallazgo real"
+  severity: low
+  where: "Web"
+  found: { date: 2026-12-16 }
+  status: open
+`,
+    );
+    fs.writeFileSync(
+      path.join(docDir, 'manual.md'),
+      [
+        '# Informe',
+        '',
+        '## 1. Resumen',
+        '',
+        'Variable rota: {{no.existe}}',
+        '[[BLOQUE_DESCONOCIDO]]',
+        'Hallazgo real H-001 e inexistente H-099.',
+        '```md',
+        'Ejemplo ignorado: H-088',
+        '```',
+        '<!-- Comentario ignorado: H-077 -->',
+        '![Falta](assets/nope.png)',
+      ].join('\n'),
+      'utf8',
+    );
+
+    const io = createCaptureIo();
+    expect(await runCli(['check', '--json', '--dir', pkgDir], { io: io.io })).toBe(1);
+    const issues = parseJsonIssues(io.logs);
+
+    expect(
+      issues.some((i) => i.code === 'unresolved-variable' && i.level === 'error' && i.line === 5),
+    ).toBe(true);
+    expect(
+      issues.some((i) => i.code === 'invalid-block' && i.level === 'error' && i.line === 6),
+    ).toBe(true);
+    expect(
+      issues.some(
+        (i) =>
+          i.code === 'unknown-finding-ref' &&
+          i.level === 'error' &&
+          i.line === 7 &&
+          i.message.includes('H-099'),
+      ),
+    ).toBe(true);
+    expect(issues.some((i) => i.message.includes('H-001') && i.code === 'unknown-finding-ref')).toBe(false);
+    expect(issues.some((i) => i.message.includes('H-088'))).toBe(false);
+    expect(issues.some((i) => i.message.includes('H-077'))).toBe(false);
+    expect(
+      issues.some(
+        (i) =>
+          i.code === 'missing-image' &&
+          i.level === 'error' &&
+          i.message.startsWith('[informe-verificacion] '),
+      ),
+    ).toBe(true);
+  });
+
+  it('Rules 7 & 8: elevates placeholders and open blockers to errors with --final, and errors without --final for final docs', async () => {
+    const { repoDir, commitA } = initGitRepo();
+    const pkgDir = path.join(repoDir, 'docs', 'handover');
+    const docDir = path.join(pkgDir, 'documents', 'informe-verificacion');
+    fs.mkdirSync(docDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(pkgDir, 'handover.yaml'),
+      makeManifest({ commit: commitA, repName: '<Representante>' }),
+      'utf8',
+    );
+    writeFindings(
+      pkgDir,
+      `- id: H-001
+  title: "Fallo crítico"
+  severity: blocker
+  where: "Login"
+  found: { date: 2026-12-16 }
+  status: open
+- id: H-002
+  title: "Detalle menor"
+  severity: high
+  where: "Perfil"
+  found: { date: 2026-12-16 }
+  status: open
+`,
+    );
+    fs.writeFileSync(
+      path.join(docDir, 'manual.md'),
+      '# Informe\n\n## 1. Resumen\n\nPendiente: [por confirmar], por confirmar, TODO, TBD, <valor>.\n',
+      'utf8',
+    );
+    await buildPackage(pkgDir);
+
+    // Draft doc without --final: all warnings, exit 0
+    const draftIo = createCaptureIo();
+    expect(await runCli(['check', '--json', '--dir', pkgDir], { io: draftIo.io })).toBe(0);
+    const draftIssues = parseJsonIssues(draftIo.logs);
+    expect(draftIssues.some((i) => i.code === 'manifest-placeholder' && i.level === 'warning')).toBe(true);
+    expect(draftIssues.some((i) => i.code === 'unresolved-marker' && i.level === 'warning')).toBe(true);
+    expect(draftIssues.some((i) => i.code === 'template-placeholder' && i.level === 'warning')).toBe(true);
+    expect(
+      draftIssues.some(
+        (i) => i.code === 'blocker-finding-open' && i.level === 'warning' && i.message.includes('H-001'),
+      ),
+    ).toBe(true);
+    expect(draftIssues.some((i) => i.code === 'blocker-finding-open' && i.message.includes('H-002'))).toBe(false);
+
+    // Draft doc WITH --final: all elevated to error, exit 1
+    const finalFlagIo = createCaptureIo();
+    expect(await runCli(['check', '--final', '--json', '--dir', pkgDir], { io: finalFlagIo.io })).toBe(1);
+    const finalFlagIssues = parseJsonIssues(finalFlagIo.logs);
+    expect(finalFlagIssues.some((i) => i.code === 'manifest-placeholder' && i.level === 'error')).toBe(true);
+    expect(finalFlagIssues.some((i) => i.code === 'unresolved-marker' && i.level === 'error')).toBe(true);
+    expect(finalFlagIssues.some((i) => i.code === 'template-placeholder' && i.level === 'error')).toBe(true);
+    expect(finalFlagIssues.some((i) => i.code === 'blocker-finding-open' && i.level === 'error')).toBe(true);
+
+    // Final doc WITHOUT --final: placeholders error, open blocker stays warning
+    fs.writeFileSync(
+      path.join(pkgDir, 'handover.yaml'),
+      makeManifest({
+        commit: commitA,
+        repName: '<Representante>',
+        docs: [{ type: 'informe-verificacion', version: '1.0', status: 'final' }],
+      }),
+      'utf8',
+    );
+    await buildPackage(pkgDir);
+
+    const finalDocIo = createCaptureIo();
+    expect(await runCli(['check', '--json', '--dir', pkgDir], { io: finalDocIo.io })).toBe(1);
+    const finalDocIssues = parseJsonIssues(finalDocIo.logs);
+    expect(finalDocIssues.some((i) => i.code === 'manifest-placeholder' && i.level === 'error')).toBe(true);
+    expect(finalDocIssues.some((i) => i.code === 'unresolved-marker' && i.level === 'error')).toBe(true);
+    expect(finalDocIssues.some((i) => i.code === 'template-placeholder' && i.level === 'error')).toBe(true);
+    expect(finalDocIssues.some((i) => i.code === 'blocker-finding-open' && i.level === 'warning')).toBe(true);
+  });
+
+  it('orders errors before warnings in human output, validates --json shape, and shows counts in status', async () => {
+    const { repoDir, commitA } = initGitRepo();
+    const pkgDir = path.join(repoDir, 'docs', 'handover');
+    const docDir = path.join(pkgDir, 'documents', 'informe-verificacion');
+    fs.mkdirSync(docDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(pkgDir, 'handover.yaml'),
+      makeManifest({ commit: commitA, repName: '<Por llenar>' }),
+      'utf8',
+    );
+    fs.writeFileSync(
+      path.join(docDir, 'manual.md'),
+      '# Informe\n\n## 1. Resumen\n\nRef rota H-999.\n',
+      'utf8',
+    );
+
+    const humanIo = createCaptureIo();
+    expect(await runCli(['check', '--dir', pkgDir], { io: humanIo.io })).toBe(1);
+    expect(humanIo.logs.at(-1)).toMatch(/^\d+ errores, \d+ avisos$/);
+    // Errors are printed to io.error; warnings to io.warn
+    expect(humanIo.errors.length).toBeGreaterThan(0);
+    expect(humanIo.warns.length).toBeGreaterThan(0);
+
+    const jsonIo = createCaptureIo();
+    expect(await runCli(['check', '--json', '--dir', pkgDir], { io: jsonIo.io })).toBe(1);
+    const parsed = parseJsonIssues(jsonIo.logs);
+    expect(Array.isArray(parsed)).toBe(true);
+    for (const item of parsed) {
+      expect(typeof item.code).toBe('string');
+      expect(item.level === 'error' || item.level === 'warning').toBe(true);
+      expect(typeof item.area).toBe('string');
+      expect(typeof item.message).toBe('string');
+      if (item.file !== undefined) expect(typeof item.file).toBe('string');
+      if (item.line !== undefined) expect(typeof item.line).toBe('number');
+    }
+
+    // handover status includes quick check counts line
+    const statusIo = createCaptureIo();
+    expect(await runCli(['status', '--dir', pkgDir], { io: statusIo.io })).toBe(0);
+    expect(statusIo.logs.some((l) => /Verificación: \d+ errores, \d+ avisos/.test(l))).toBe(true);
+  });
+});

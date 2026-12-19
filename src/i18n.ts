@@ -108,6 +108,27 @@ export interface BlocksStrings {
   };
 }
 
+export interface CheckStrings {
+  summary: (errors: number, warnings: number) => string;
+  clean: string;
+  sourceCommitMissingConfig: string;
+  sourceRepoNotGit: (repoDir: string) => string;
+  sourceCommitNotFound: (commit: string, repoDir: string) => string;
+  sourceHeadDiffers: (headShort: string, deliveredShort: string) => string;
+  resultInvalid: (details: string) => string;
+  resultCommitMismatch: (name: string, resultShort: string, deliveredShort: string) => string;
+  resultDirty: (name: string) => string;
+  findingFixCommitMissing: (id: string) => string;
+  findingFixCommitUnknown: (id: string, commit: string, repoDir: string) => string;
+  findingFixNotInDelivery: (id: string, fixCommit: string, deliveredShort: string) => string;
+  blockerFindingOpen: (id: string, title: string) => string;
+  docDirMissing: (type: string, relDir: string) => string;
+  docNotBuilt: (type: string, outFile: string) => string;
+  docStale: (type: string, outFile: string, newerSource: string) => string;
+  manifestPlaceholder: (fieldPath: string, placeholder: string) => string;
+  unknownFindingRef: (id: string) => string;
+}
+
 export interface CliStrings {
   errorsHeading: string;
   warningsHeading: string;
@@ -139,6 +160,7 @@ export interface CliStrings {
   resultsMissingSubcommand: string;
   resultsRequiresManifest: string;
   statusTitle: string;
+  statusCheck: (errors: number, warnings: number) => string;
   statusPackageTitle: (product: string, version: string, codePrefix: string) => string;
   statusPackageCommit: (commit: string) => string;
   statusFindingsSummary: (
@@ -219,6 +241,7 @@ export interface I18nStrings {
   findings: FindingsStrings;
   results: ResultsStrings;
   blocks: BlocksStrings;
+  check: CheckStrings;
   lint: LintStrings;
   recapture: RecaptureStrings;
   cli: CliStrings;
@@ -358,6 +381,42 @@ const STRINGS: Record<Locale, I18nStrings> = {
           `Argumento inválido en "${raw}". Use estado=abierto|corregido|todos.`,
       },
     },
+    check: {
+      summary: (errors, warnings) => `${errors} errores, ${warnings} avisos`,
+      clean: 'Paquete consistente: 0 errores, 0 avisos',
+      sourceCommitMissingConfig:
+        'Falta delivery.source.commit en handover.yaml. Defina delivery.source.repo y delivery.source.commit (entre comillas).',
+      sourceRepoNotGit: (repoDir) =>
+        `La ruta delivery.source.repo (${repoDir}) no es un repositorio Git válido. Verifique delivery.source.repo en handover.yaml.`,
+      sourceCommitNotFound: (commit, repoDir) =>
+        `El commit entregado "${commit}" no existe en el repositorio (${repoDir}). Verifique delivery.source.commit en handover.yaml.`,
+      sourceHeadDiffers: (headShort, deliveredShort) =>
+        `HEAD (${headShort}) difiere del commit entregado (${deliveredShort}). Cambie al commit entregado o actualice delivery.source.commit en handover.yaml.`,
+      resultInvalid: (details) =>
+        `Archivo de resultado inválido: ${details}. Vuelva a importarlo con "handover results import".`,
+      resultCommitMismatch: (name, resultShort, deliveredShort) =>
+        `El resultado "${name}" corresponde al commit ${resultShort}, distinto al entregado (${deliveredShort}). Reimportelo desde el commit entregado con "handover results import ${name} <archivo>".`,
+      resultDirty: (name) =>
+        `El resultado "${name}" fue importado con cambios sin confirmar (dirty=true). Confirme los cambios, vuelva a ejecutar las pruebas y reimporte con "handover results import ${name} <archivo>".`,
+      findingFixCommitMissing: (id) =>
+        `El hallazgo ${id} tiene status "fixed" pero no define fix.commit. Agregue fix.commit (entre comillas) en findings.yaml.`,
+      findingFixCommitUnknown: (id, commit, repoDir) =>
+        `El hallazgo ${id} referencia un commit inexistente "${commit}" en ${repoDir}. Corrija fix.commit en findings.yaml.`,
+      findingFixNotInDelivery: (id, fixCommit, deliveredShort) =>
+        `El hallazgo ${id} tiene fix.commit "${fixCommit}" que no es ancestro del commit entregado (${deliveredShort}): la corrección no está en la versión entregada. Fusione el cambio o actualice delivery.source.commit.`,
+      blockerFindingOpen: (id, title) =>
+        `Hallazgo bloqueante abierto: ${id} — "${title}". Corríjalo y actualice su estado y fix.commit en findings.yaml.`,
+      docDirMissing: (type, relDir) =>
+        `No existe el directorio del documento "${type}" (${relDir}). Ejecute "handover new ${type}" o quítelo de handover.yaml.`,
+      docNotBuilt: (type, outFile) =>
+        `El documento "${type}" aún no está compilado (${outFile}). Ejecute "handover build ${type}".`,
+      docStale: (type, outFile, newerSource) =>
+        `El documento "${type}" está desactualizado (${outFile} es anterior a ${newerSource}). Ejecute "handover build ${type}".`,
+      manifestPlaceholder: (fieldPath, placeholder) =>
+        `Marcador sin completar en ${fieldPath}: "${placeholder}". Reemplácelo con el valor real en handover.yaml.`,
+      unknownFindingRef: (id) =>
+        `Referencia a hallazgo inexistente "${id}". Agréguelo a findings.yaml o corrija el identificador en el texto.`,
+    },
     lint: {
       procedureBlocks: {
         who: { label: 'Quién', keywords: ['quien'] },
@@ -485,6 +544,7 @@ const STRINGS: Record<Locale, I18nStrings> = {
       resultsRequiresManifest:
         'El comando "results import" requiere handover.yaml. Ejecute "handover migrate" primero.',
       statusTitle: 'Estado del manual',
+      statusCheck: (errors, warnings) => `Verificación: ${errors} errores, ${warnings} avisos`,
       statusPackageTitle: (product, version, codePrefix) =>
         `Paquete de entrega: ${product} v${version} (${codePrefix})`,
       statusPackageCommit: (commit) => `Commit entregado: ${commit}`,
@@ -544,6 +604,7 @@ Comandos:
   recapture [<tipo>] [--dir docs/handover] [--only <glob>] [--role <id>] [--headed]
                                                             Ejecuta las recetas de captura
   results import <nombre> <archivo> [--dir docs/handover]   Importa resumen de pruebas (JUnit/Vitest/Jest/Playwright)
+  check [--final] [--json] [--dir docs/handover]            Verifica consistencia del paquete de entrega
   status [--dir docs/handover]                              Muestra el estado del paquete`,
     },
   },
@@ -660,6 +721,42 @@ Comandos:
         invalidFilterArg: (raw) =>
           `Invalid argument in "${raw}". Use status=open|fixed|all.`,
       },
+    },
+    check: {
+      summary: (errors, warnings) => `${errors} errors, ${warnings} warnings`,
+      clean: 'Package consistent: 0 errors, 0 warnings',
+      sourceCommitMissingConfig:
+        'Missing delivery.source.commit in handover.yaml. Set delivery.source.repo and delivery.source.commit (quoted).',
+      sourceRepoNotGit: (repoDir) =>
+        `Path delivery.source.repo (${repoDir}) is not a valid git repository. Check delivery.source.repo in handover.yaml.`,
+      sourceCommitNotFound: (commit, repoDir) =>
+        `Delivered commit "${commit}" does not exist in repository (${repoDir}). Check delivery.source.commit in handover.yaml.`,
+      sourceHeadDiffers: (headShort, deliveredShort) =>
+        `HEAD (${headShort}) differs from delivered commit (${deliveredShort}). Check out the delivered commit or update delivery.source.commit in handover.yaml.`,
+      resultInvalid: (details) =>
+        `Invalid test result file: ${details}. Re-import it with "handover results import".`,
+      resultCommitMismatch: (name, resultShort, deliveredShort) =>
+        `Result "${name}" was recorded at commit ${resultShort}, which differs from delivered commit (${deliveredShort}). Re-import it from the delivered commit with "handover results import ${name} <file>".`,
+      resultDirty: (name) =>
+        `Result "${name}" was imported with uncommitted changes (dirty=true). Commit changes, re-run tests, and re-import with "handover results import ${name} <file>".`,
+      findingFixCommitMissing: (id) =>
+        `Finding ${id} has status "fixed" but is missing fix.commit. Add fix.commit (quoted) in findings.yaml.`,
+      findingFixCommitUnknown: (id, commit, repoDir) =>
+        `Finding ${id} references unknown commit "${commit}" in ${repoDir}. Fix fix.commit in findings.yaml.`,
+      findingFixNotInDelivery: (id, fixCommit, deliveredShort) =>
+        `Finding ${id} has fix.commit "${fixCommit}" which is not an ancestor of delivered commit (${deliveredShort}): the fix is not in the delivered version. Merge the fix or update delivery.source.commit.`,
+      blockerFindingOpen: (id, title) =>
+        `Open blocker finding: ${id} — "${title}". Resolve it and update its status and fix.commit in findings.yaml.`,
+      docDirMissing: (type, relDir) =>
+        `Document directory for "${type}" is missing (${relDir}). Run "handover new ${type}" or remove it from handover.yaml.`,
+      docNotBuilt: (type, outFile) =>
+        `Document "${type}" has never been built (${outFile}). Run "handover build ${type}".`,
+      docStale: (type, outFile, newerSource) =>
+        `Document "${type}" is stale (${outFile} is older than ${newerSource}). Run "handover build ${type}".`,
+      manifestPlaceholder: (fieldPath, placeholder) =>
+        `Unfilled placeholder in ${fieldPath}: "${placeholder}". Replace it with the real value in handover.yaml.`,
+      unknownFindingRef: (id) =>
+        `Unknown finding reference "${id}". Add it to findings.yaml or fix the ID in the text.`,
     },
     lint: {
       procedureBlocks: {
@@ -788,6 +885,7 @@ Comandos:
       resultsRequiresManifest:
         'The "results import" command requires handover.yaml. Run "handover migrate" first.',
       statusTitle: 'Manual status',
+      statusCheck: (errors, warnings) => `Check: ${errors} errors, ${warnings} warnings`,
       statusPackageTitle: (product, version, codePrefix) =>
         `Delivery package: ${product} v${version} (${codePrefix})`,
       statusPackageCommit: (commit) => `Delivered commit: ${commit}`,
@@ -847,6 +945,7 @@ Commands:
   recapture [<type>] [--dir docs/handover] [--only <glob>] [--role <id>] [--headed]
                                                             Run Playwright capture recipes
   results import <name> <file> [--dir docs/handover]        Import test summary (JUnit/Vitest/Jest/Playwright)
+  check [--final] [--json] [--dir docs/handover]            Verify delivery package consistency
   status [--dir docs/handover]                              Show delivery package status summary`,
     },
   },

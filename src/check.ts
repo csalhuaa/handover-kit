@@ -1,0 +1,856 @@
+import { execFile } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { promisify } from 'node:util';
+import YAML, { isMap, isNode, isSeq, LineCounter } from 'yaml';
+import type { Locale } from './config.js';
+import { loadDocumentSource, prepareDocument } from './document.js';
+import { FINDINGS_FILENAME, FindingsError, loadFindings, type Finding } from './findings.js';
+import { getStrings } from './i18n.js';
+import { getDocumentOutputFilename, type LoadedPackage } from './manifest.js';
+import { findTemplatePlaceholdersOnLine, lintManual } from './manual/lint.js';
+import {
+  RESULTS_DIRNAME,
+  storedTestResultSchema,
+  type StoredTestResult,
+} from './results.js';
+
+const execFileAsync = promisify(execFile);
+const GIT_TIMEOUT_MS = 10_000;
+const FINDING_REF_RE = /\bH-\d{3,}\b/g;
+
+export type CheckIssueLevel = 'error' | 'warning';
+
+export interface CheckIssue {
+  code: string;
+  level: CheckIssueLevel;
+  area: string;
+  file?: string;
+  line?: number;
+  message: string;
+}
+
+export interface CheckResult {
+  issues: CheckIssue[];
+  errors: number;
+  warnings: number;
+}
+
+export interface CheckPackageOptions {
+  pkg: LoadedPackage;
+  final?: boolean;
+  pkgData?: {
+    findings: Finding[];
+    results: StoredTestResult[];
+  };
+}
+
+type GitRunResult =
+  | { ok: true; stdout: string }
+  | { ok: false; code?: number | string; stderr: string };
+
+function isSafeGitRef(ref: string): boolean {
+  const trimmed = ref.trim();
+  return trimmed.length > 0 && !trimmed.startsWith('-') && !/\s/.test(trimmed);
+}
+
+async function runGit(repoDir: string, args: string[]): Promise<GitRunResult> {
+  try {
+    const { stdout } = await execFileAsync('git', args, {
+      cwd: repoDir,
+      encoding: 'utf8',
+      timeout: GIT_TIMEOUT_MS,
+      windowsHide: true,
+    });
+    return { ok: true, stdout: stdout.trim() };
+  } catch (err) {
+    const e = err as { code?: number | string; stderr?: string; message?: string };
+    return {
+      ok: false,
+      code: e.code,
+      stderr: (e.stderr ?? e.message ?? String(err)).trim(),
+    };
+  }
+}
+
+async function resolveCommitSha(repoDir: string, ref: string): Promise<string | null> {
+  if (!isSafeGitRef(ref)) {
+    return null;
+  }
+  const res = await runGit(repoDir, ['rev-parse', '--verify', `${ref}^{commit}`]);
+  if (!res.ok || !res.stdout) {
+    return null;
+  }
+  return res.stdout.toLowerCase();
+}
+
+function getLineForPath(
+  doc: YAML.Document,
+  lineCounter: LineCounter,
+  yamlPath: Array<string | number>,
+): number | undefined {
+  for (let len = yamlPath.length; len >= 0; len--) {
+    const subPath = yamlPath.slice(0, len);
+    const node = subPath.length === 0 ? doc.contents : doc.getIn(subPath, true);
+    if (isNode(node) && node.range) {
+      return lineCounter.linePos(node.range[0]).line;
+    }
+  }
+  return undefined;
+}
+
+function parseYamlWithLines(filePath: string): { doc: YAML.Document; lineCounter: LineCounter } | null {
+  try {
+    const content = fs.readFileSync(filePath, 'utf8');
+    const lineCounter = new LineCounter();
+    const doc = YAML.parseDocument(content, { lineCounter });
+    return { doc, lineCounter };
+  } catch {
+    return null;
+  }
+}
+
+function inspectFindings(
+  pkgDir: string,
+  locale: Locale,
+): {
+  findings: Finding[];
+  loadFailed: boolean;
+  lineNumbers: Map<string, number>;
+  issues: CheckIssue[];
+} {
+  const findingsPath = path.join(pkgDir, FINDINGS_FILENAME);
+  if (!fs.existsSync(findingsPath)) {
+    return { findings: [], loadFailed: false, lineNumbers: new Map(), issues: [] };
+  }
+
+  const parsedYaml = parseYamlWithLines(findingsPath);
+  const lineNumbers = new Map<string, number>();
+  if (parsedYaml && isSeq(parsedYaml.doc.contents)) {
+    parsedYaml.doc.contents.items.forEach((item, idx) => {
+      if (isMap(item)) {
+        const id = item.get('id');
+        if (typeof id === 'string') {
+          const line = getLineForPath(parsedYaml.doc, parsedYaml.lineCounter, [idx, 'id']);
+          if (line !== undefined) {
+            lineNumbers.set(id, line);
+          }
+        }
+      }
+    });
+  }
+
+  try {
+    const findings = loadFindings(findingsPath, locale);
+    return { findings, loadFailed: false, lineNumbers, issues: [] };
+  } catch (err) {
+    const cStrings = getStrings(locale).check;
+    const issues: CheckIssue[] = [];
+    let foundSpecificMissingFixCommit = false;
+
+    if (parsedYaml && parsedYaml.doc.errors.length === 0 && isSeq(parsedYaml.doc.contents)) {
+      const rawItems = parsedYaml.doc.toJS();
+      if (Array.isArray(rawItems)) {
+        rawItems.forEach((rawItem, idx) => {
+          if (rawItem && typeof rawItem === 'object' && !Array.isArray(rawItem)) {
+            const obj = rawItem as Record<string, unknown>;
+            if (obj.status === 'fixed') {
+              const fix = obj.fix;
+              const hasCommit =
+                fix !== null &&
+                typeof fix === 'object' &&
+                !Array.isArray(fix) &&
+                typeof (fix as Record<string, unknown>).commit === 'string' &&
+                ((fix as Record<string, unknown>).commit as string).trim().length > 0;
+              if (!hasCommit) {
+                foundSpecificMissingFixCommit = true;
+                const id = typeof obj.id === 'string' ? obj.id : `#${idx + 1}`;
+                const line = getLineForPath(parsedYaml.doc, parsedYaml.lineCounter, [idx, 'fix']);
+                issues.push({
+                  code: 'finding-fix-commit-missing',
+                  level: 'error',
+                  area: 'findings',
+                  file: FINDINGS_FILENAME,
+                  ...(line !== undefined ? { line } : {}),
+                  message: cStrings.findingFixCommitMissing(id),
+                });
+              }
+            }
+          }
+        });
+      }
+    }
+
+    if (!foundSpecificMissingFixCommit) {
+      const msg = err instanceof FindingsError ? err.message : String(err);
+      issues.push({
+        code: 'findings-invalid',
+        level: 'error',
+        area: 'findings',
+        file: FINDINGS_FILENAME,
+        message: msg,
+      });
+    }
+
+    return { findings: [], loadFailed: true, lineNumbers, issues };
+  }
+}
+
+function inspectResults(
+  pkgDir: string,
+  locale: Locale,
+  preloaded?: StoredTestResult[],
+): { results: StoredTestResult[]; issues: CheckIssue[] } {
+  if (preloaded) {
+    return { results: preloaded, issues: [] };
+  }
+
+  const resultsDir = path.join(pkgDir, RESULTS_DIRNAME);
+  if (!fs.existsSync(resultsDir) || !fs.statSync(resultsDir).isDirectory()) {
+    return { results: [], issues: [] };
+  }
+
+  const cStrings = getStrings(locale).check;
+  const files = fs
+    .readdirSync(resultsDir, { withFileTypes: true })
+    .filter((e) => e.isFile() && e.name.toLowerCase().endsWith('.json'))
+    .map((e) => e.name)
+    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+
+  const results: StoredTestResult[] = [];
+  const issues: CheckIssue[] = [];
+
+  for (const name of files) {
+    const filePath = path.join(resultsDir, name);
+    const relFile = `${RESULTS_DIRNAME}/${name}`;
+    let raw: unknown;
+    try {
+      raw = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+    } catch (err) {
+      issues.push({
+        code: 'result-invalid',
+        level: 'error',
+        area: 'results',
+        file: relFile,
+        message: cStrings.resultInvalid(err instanceof Error ? err.message : String(err)),
+      });
+      continue;
+    }
+
+    const parsed = storedTestResultSchema.safeParse(raw);
+    if (!parsed.success) {
+      const details = parsed.error.issues
+        .map((i) => `${i.path.join('.') || '<root>'}: ${i.message}`)
+        .join('; ');
+      issues.push({
+        code: 'result-invalid',
+        level: 'error',
+        area: 'results',
+        file: relFile,
+        message: cStrings.resultInvalid(details),
+      });
+      continue;
+    }
+
+    results.push(parsed.data);
+  }
+
+  return { results, issues };
+}
+
+function listFilesRecursiveAbs(rootDir: string): string[] {
+  if (!fs.existsSync(rootDir) || !fs.statSync(rootDir).isDirectory()) {
+    return [];
+  }
+  const out: string[] = [];
+  for (const entry of fs.readdirSync(rootDir, { withFileTypes: true })) {
+    const full = path.join(rootDir, entry.name);
+    if (entry.isDirectory()) {
+      out.push(...listFilesRecursiveAbs(full));
+    } else if (entry.isFile()) {
+      out.push(full);
+    }
+  }
+  return out;
+}
+
+function findNewestSource(
+  pkg: LoadedPackage,
+  sourceAbsFiles: string[],
+  assetsDir: string,
+): { relPath: string; mtimeMs: number } | null {
+  const candidates: string[] = [...sourceAbsFiles, ...listFilesRecursiveAbs(assetsDir)];
+  if (fs.existsSync(pkg.configPath)) {
+    candidates.push(pkg.configPath);
+  }
+  const findingsPath = path.join(pkg.dir, FINDINGS_FILENAME);
+  if (fs.existsSync(findingsPath)) {
+    candidates.push(findingsPath);
+  }
+  const resultsDir = path.join(pkg.dir, RESULTS_DIRNAME);
+  if (fs.existsSync(resultsDir) && fs.statSync(resultsDir).isDirectory()) {
+    for (const entry of fs.readdirSync(resultsDir, { withFileTypes: true })) {
+      if (entry.isFile() && entry.name.toLowerCase().endsWith('.json')) {
+        candidates.push(path.join(resultsDir, entry.name));
+      }
+    }
+  }
+  if (pkg.config.brand.logo) {
+    const logoPath = path.resolve(pkg.dir, pkg.config.brand.logo);
+    if (fs.existsSync(logoPath)) {
+      candidates.push(logoPath);
+    }
+  }
+
+  let newest: { relPath: string; mtimeMs: number } | null = null;
+  for (const absPath of candidates) {
+    const stat = fs.statSync(absPath);
+    if (!newest || stat.mtimeMs > newest.mtimeMs) {
+      const relPath = path.relative(pkg.dir, absPath).replace(/\\/g, '/');
+      newest = { relPath, mtimeMs: stat.mtimeMs };
+    }
+  }
+  return newest;
+}
+
+function stripHtmlCommentsLine(line: string, state: { inComment: boolean }): string {
+  let out = '';
+  let idx = 0;
+  while (idx < line.length) {
+    if (state.inComment) {
+      const end = line.indexOf('-->', idx);
+      if (end === -1) {
+        return out;
+      }
+      state.inComment = false;
+      idx = end + 3;
+    } else {
+      const start = line.indexOf('<!--', idx);
+      if (start === -1) {
+        out += line.slice(idx);
+        break;
+      }
+      out += line.slice(idx, start);
+      state.inComment = true;
+      idx = start + 4;
+    }
+  }
+  return out;
+}
+
+function formatFieldPath(yamlPath: Array<string | number>): string {
+  let out = '';
+  for (const seg of yamlPath) {
+    if (typeof seg === 'number') {
+      out += `[${seg}]`;
+    } else {
+      out += out ? `.${seg}` : seg;
+    }
+  }
+  return out;
+}
+
+function collectManifestPlaceholders(
+  pkg: LoadedPackage,
+  level: CheckIssueLevel,
+): CheckIssue[] {
+  if (!pkg.manifest) {
+    return [];
+  }
+
+  const cStrings = getStrings(pkg.config.locale).check;
+  const parsedYaml = parseYamlWithLines(pkg.configPath);
+  const issues: CheckIssue[] = [];
+
+  const visit = (value: unknown, yamlPath: Array<string | number>) => {
+    if (typeof value === 'string') {
+      const matches = findTemplatePlaceholdersOnLine(value);
+      if (matches.length > 0) {
+        const line = parsedYaml
+          ? getLineForPath(parsedYaml.doc, parsedYaml.lineCounter, yamlPath)
+          : undefined;
+        const fieldPath = formatFieldPath(yamlPath);
+        for (const placeholder of matches) {
+          issues.push({
+            code: 'manifest-placeholder',
+            level,
+            area: 'delivery',
+            file: pkg.configFile,
+            ...(line !== undefined ? { line } : {}),
+            message: cStrings.manifestPlaceholder(fieldPath, placeholder),
+          });
+        }
+      }
+      return;
+    }
+
+    if (Array.isArray(value)) {
+      value.forEach((item, idx) => visit(item, [...yamlPath, idx]));
+      return;
+    }
+
+    if (value && typeof value === 'object') {
+      for (const [key, val] of Object.entries(value)) {
+        visit(val, [...yamlPath, key]);
+      }
+    }
+  };
+
+  visit(pkg.manifest.delivery, ['delivery']);
+  return issues;
+}
+
+export async function checkPackage(options: CheckPackageOptions): Promise<CheckResult> {
+  const { pkg, final = false } = options;
+  const locale = pkg.config.locale;
+  const strings = getStrings(locale);
+  const cStrings = strings.check;
+  const issues: CheckIssue[] = [];
+
+  const findingsState =
+    pkg.mode === 'manifest'
+      ? options.pkgData
+        ? {
+            findings: options.pkgData.findings,
+            loadFailed: false,
+            lineNumbers: (() => {
+              const map = new Map<string, number>();
+              const fp = path.join(pkg.dir, FINDINGS_FILENAME);
+              const parsedYaml = fs.existsSync(fp) ? parseYamlWithLines(fp) : null;
+              if (parsedYaml && isSeq(parsedYaml.doc.contents)) {
+                parsedYaml.doc.contents.items.forEach((item, idx) => {
+                  if (isMap(item)) {
+                    const id = item.get('id');
+                    if (typeof id === 'string') {
+                      const line = getLineForPath(parsedYaml.doc, parsedYaml.lineCounter, [
+                        idx,
+                        'id',
+                      ]);
+                      if (line !== undefined) map.set(id, line);
+                    }
+                  }
+                });
+              }
+              return map;
+            })(),
+            issues: [] as CheckIssue[],
+          }
+        : inspectFindings(pkg.dir, locale)
+      : { findings: [], loadFailed: false, lineNumbers: new Map<string, number>(), issues: [] as CheckIssue[] };
+
+  const resultsState =
+    pkg.mode === 'manifest'
+      ? inspectResults(pkg.dir, locale, options.pkgData?.results)
+      : { results: [], issues: [] as CheckIssue[] };
+
+  issues.push(...findingsState.issues, ...resultsState.issues);
+
+  let isGitRepo = false;
+  let repoDir = pkg.dir;
+  let deliveredFullSha: string | null = null;
+  let deliveredShortSha: string | null = null;
+
+  if (pkg.mode === 'manifest' && pkg.manifest) {
+    const source = pkg.manifest.delivery.source;
+    if (!source?.commit) {
+      issues.push({
+        code: 'source-commit-missing',
+        level: 'error',
+        area: 'source',
+        file: pkg.configFile,
+        message: cStrings.sourceCommitMissingConfig,
+      });
+    } else {
+      repoDir = path.resolve(pkg.dir, source.repo ?? '../..');
+      const dirExists = fs.existsSync(repoDir) && fs.statSync(repoDir).isDirectory();
+      if (!dirExists) {
+        issues.push({
+          code: 'source-repo-not-git',
+          level: 'error',
+          area: 'source',
+          file: pkg.configFile,
+          message: cStrings.sourceRepoNotGit(repoDir),
+        });
+      } else {
+        const inside = await runGit(repoDir, ['rev-parse', '--is-inside-work-tree']);
+        if (!inside.ok || inside.stdout !== 'true') {
+          issues.push({
+            code: 'source-repo-not-git',
+            level: 'error',
+            area: 'source',
+            file: pkg.configFile,
+            message: cStrings.sourceRepoNotGit(repoDir),
+          });
+        } else {
+          isGitRepo = true;
+          // Rule 1: delivery.source.commit exists in delivery.source.repo
+          const catOk =
+            isSafeGitRef(source.commit) &&
+            (await runGit(repoDir, ['cat-file', '-e', `${source.commit}^{commit}`])).ok;
+          if (!catOk) {
+            issues.push({
+              code: 'source-commit-not-found',
+              level: 'error',
+              area: 'source',
+              file: pkg.configFile,
+              message: cStrings.sourceCommitNotFound(source.commit, repoDir),
+            });
+          } else {
+            deliveredFullSha = await resolveCommitSha(repoDir, source.commit);
+            deliveredShortSha = deliveredFullSha ? deliveredFullSha.slice(0, 7) : source.commit.slice(0, 7);
+
+            // Rule 2: HEAD differs from delivered commit
+            const headRes = await runGit(repoDir, ['rev-parse', 'HEAD']);
+            if (headRes.ok && deliveredFullSha && headRes.stdout.toLowerCase() !== deliveredFullSha) {
+              issues.push({
+                code: 'head-differs-from-delivered',
+                level: 'warning',
+                area: 'source',
+                file: pkg.configFile,
+                message: cStrings.sourceHeadDiffers(headRes.stdout.slice(0, 7), deliveredShortSha),
+              });
+            }
+          }
+        }
+      }
+    }
+
+    // Rule 3: results/<name>.json commit match and dirty flag
+    for (const r of resultsState.results) {
+      const relFile = `${RESULTS_DIRNAME}/${r.name}.json`;
+      if (r.dirty) {
+        issues.push({
+          code: 'result-dirty',
+          level: 'error',
+          area: 'results',
+          file: relFile,
+          message: cStrings.resultDirty(r.name),
+        });
+      }
+
+      if (deliveredFullSha && deliveredShortSha) {
+        const resolvedResultSha = isGitRepo
+          ? (await resolveCommitSha(repoDir, r.commit)) ?? r.commit.toLowerCase()
+          : r.commit.toLowerCase();
+        if (resolvedResultSha !== deliveredFullSha) {
+          issues.push({
+            code: 'result-commit-mismatch',
+            level: 'error',
+            area: 'results',
+            file: relFile,
+            message: cStrings.resultCommitMismatch(
+              r.name,
+              r.commit.slice(0, 7),
+              deliveredShortSha,
+            ),
+          });
+        }
+      }
+    }
+
+    // Rule 4 & Rule 8: findings checks
+    for (const f of findingsState.findings) {
+      const line = findingsState.lineNumbers.get(f.id);
+
+      if (f.status === 'fixed') {
+        if (!f.fix?.commit) {
+          issues.push({
+            code: 'finding-fix-commit-missing',
+            level: 'error',
+            area: 'findings',
+            file: FINDINGS_FILENAME,
+            ...(line !== undefined ? { line } : {}),
+            message: cStrings.findingFixCommitMissing(f.id),
+          });
+        } else if (isGitRepo) {
+          const fixCommit = f.fix.commit;
+          const fixExists =
+            isSafeGitRef(fixCommit) &&
+            (await runGit(repoDir, ['cat-file', '-e', `${fixCommit}^{commit}`])).ok;
+          if (!fixExists) {
+            issues.push({
+              code: 'finding-fix-commit-unknown',
+              level: 'error',
+              area: 'findings',
+              file: FINDINGS_FILENAME,
+              ...(line !== undefined ? { line } : {}),
+              message: cStrings.findingFixCommitUnknown(f.id, fixCommit, repoDir),
+            });
+          } else if (deliveredFullSha && deliveredShortSha) {
+            const anc = await runGit(repoDir, [
+              'merge-base',
+              '--is-ancestor',
+              fixCommit,
+              deliveredFullSha,
+            ]);
+            if (!anc.ok) {
+              if (anc.code === 1) {
+                issues.push({
+                  code: 'finding-fix-not-in-delivery',
+                  level: 'error',
+                  area: 'findings',
+                  file: FINDINGS_FILENAME,
+                  ...(line !== undefined ? { line } : {}),
+                  message: cStrings.findingFixNotInDelivery(f.id, fixCommit, deliveredShortSha),
+                });
+              } else {
+                issues.push({
+                  code: 'finding-fix-commit-unknown',
+                  level: 'error',
+                  area: 'findings',
+                  file: FINDINGS_FILENAME,
+                  ...(line !== undefined ? { line } : {}),
+                  message: cStrings.findingFixCommitUnknown(f.id, fixCommit, repoDir),
+                });
+              }
+            }
+          }
+        }
+      }
+
+      if (f.status === 'open' && f.severity === 'blocker') {
+        issues.push({
+          code: 'blocker-finding-open',
+          level: final ? 'error' : 'warning',
+          area: 'findings',
+          file: FINDINGS_FILENAME,
+          ...(line !== undefined ? { line } : {}),
+          message: cStrings.blockerFindingOpen(f.id, f.title),
+        });
+      }
+    }
+
+    // Rule 7 (manifest part): <...> placeholders in delivery values
+    const hasFinalDoc = pkg.documents.some((d) => d.status === 'final');
+    issues.push(...collectManifestPlaceholders(pkg, final || hasFinalDoc ? 'error' : 'warning'));
+  }
+
+  const knownFindingIds = new Set(findingsState.findings.map((f) => f.id));
+
+  // Rules 5, 6, 7 (documents), 9, 10
+  for (const doc of pkg.documents) {
+    if (!fs.existsSync(doc.dir) || !fs.statSync(doc.dir).isDirectory()) {
+      issues.push({
+        code: 'doc-dir-missing',
+        level: 'error',
+        area: doc.type,
+        file: doc.relDir,
+        message: cStrings.docDirMissing(doc.type, doc.relDir),
+      });
+      continue;
+    }
+
+    const source = loadDocumentSource(doc.dir, doc.relDir);
+    const outFileName = getDocumentOutputFilename(doc, pkg.mode);
+    const outPath = path.join(doc.dir, 'dist', outFileName);
+    const relOutPath = `${doc.relDir}/dist/${outFileName}`;
+
+    // Rule 5: output exists and is newer than sources
+    if (!fs.existsSync(outPath)) {
+      issues.push({
+        code: 'doc-not-built',
+        level: 'error',
+        area: doc.type,
+        file: relOutPath,
+        message: cStrings.docNotBuilt(doc.type, outFileName),
+      });
+    } else {
+      const outMtime = fs.statSync(outPath).mtimeMs;
+      const sourceAbsFiles = source
+        ? source.files.map((rel) => path.join(pkg.dir, rel))
+        : [];
+      const newest = findNewestSource(pkg, sourceAbsFiles, path.join(doc.dir, 'assets'));
+      if (newest && newest.mtimeMs > outMtime) {
+        issues.push({
+          code: 'doc-stale',
+          level: 'error',
+          area: doc.type,
+          file: relOutPath,
+          message: cStrings.docStale(doc.type, outFileName, newest.relPath),
+        });
+      }
+    }
+
+    if (!source) {
+      issues.push({
+        code: 'doc-source-missing',
+        level: 'error',
+        area: doc.type,
+        file: doc.relDir,
+        message: strings.cli.manualNotFound(doc.dir),
+      });
+      continue;
+    }
+
+    // Rule 6: unresolved variables and unknown blocks (reuse build resolver without rendering)
+    const { resolvedMarkdown, parsed, varIssues, blockIssues } = prepareDocument(pkg, doc, source, {
+      findings: findingsState.findings,
+      results: resultsState.results,
+    });
+
+    for (const err of varIssues) {
+      issues.push({
+        code: err.code,
+        level: 'error',
+        area: doc.type,
+        file: err.file,
+        ...(err.line !== undefined ? { line: err.line } : {}),
+        message: err.message,
+      });
+    }
+
+    for (const err of blockIssues) {
+      issues.push({
+        code: err.code,
+        level: 'error',
+        area: doc.type,
+        file: err.file,
+        ...(err.line !== undefined ? { line: err.line } : {}),
+        message: err.message,
+      });
+    }
+
+    // Rule 9 + Rule 7 (document placeholders/markers elevated when final or doc.status === 'final')
+    const lintResult = await lintManual({
+      dir: pkg.dir,
+      config: pkg.config,
+      ast: parsed,
+      markdownText: resolvedMarkdown,
+      docRelDir: doc.relDir,
+      sourceMap: source.sourceMap,
+      configRelFile: pkg.configFile,
+      docType: doc.type,
+    });
+
+    for (const err of lintResult.errors) {
+      issues.push({
+        code: err.code,
+        level: 'error',
+        area: doc.type,
+        file: err.file,
+        ...(err.line !== undefined ? { line: err.line } : {}),
+        message: `[${doc.type}] ${err.message}`,
+      });
+    }
+
+    const elevatePlaceholders = final || doc.status === 'final';
+    for (const warn of lintResult.warnings) {
+      const isPlaceholder =
+        warn.code === 'unresolved-marker' || warn.code === 'template-placeholder';
+      issues.push({
+        code: warn.code,
+        level: isPlaceholder && elevatePlaceholders ? 'error' : 'warning',
+        area: doc.type,
+        file: warn.file,
+        ...(warn.line !== undefined ? { line: warn.line } : {}),
+        message: `[${doc.type}] ${warn.message}`,
+      });
+    }
+
+    // Rule 10: references matching /\bH-\d{3,}\b/ that do not exist in findings.yaml
+    if (!findingsState.loadFailed) {
+      const lines = resolvedMarkdown.split('\n');
+      const commentState = { inComment: false };
+      let codeFenceChar: string | null = null;
+      let codeFenceLen = 0;
+
+      for (let i = 0; i < lines.length; i++) {
+        const raw = lines[i];
+        const trimmed = raw.trim();
+        const fenceMatch = /^(`{3,}|~{3,})/.exec(trimmed);
+        if (fenceMatch) {
+          const marker = fenceMatch[1];
+          if (!codeFenceChar) {
+            codeFenceChar = marker[0];
+            codeFenceLen = marker.length;
+          } else if (
+            marker[0] === codeFenceChar &&
+            marker.length >= codeFenceLen &&
+            new RegExp(`^${codeFenceChar}{${codeFenceLen},}\\s*$`).test(trimmed)
+          ) {
+            codeFenceChar = null;
+            codeFenceLen = 0;
+          }
+          continue;
+        }
+        if (codeFenceChar) {
+          continue;
+        }
+
+        const withoutComments = stripHtmlCommentsLine(raw, commentState);
+        if (!withoutComments) {
+          continue;
+        }
+
+        FINDING_REF_RE.lastIndex = 0;
+        let m: RegExpExecArray | null;
+        while ((m = FINDING_REF_RE.exec(withoutComments)) !== null) {
+          const id = m[0];
+          if (!knownFindingIds.has(id)) {
+            const loc = source.mapLine(i + 1);
+            issues.push({
+              code: 'unknown-finding-ref',
+              level: 'error',
+              area: doc.type,
+              file: loc.file,
+              ...(loc.line !== undefined ? { line: loc.line } : {}),
+              message: cStrings.unknownFindingRef(id),
+            });
+          }
+        }
+      }
+    }
+  }
+
+  let errors = 0;
+  let warnings = 0;
+  for (const issue of issues) {
+    if (issue.level === 'error') {
+      errors++;
+    } else {
+      warnings++;
+    }
+  }
+
+  return { issues, errors, warnings };
+}
+
+export function groupCheckIssues(
+  result: CheckResult,
+  areaOrder: string[],
+): Array<{ area: string; issues: CheckIssue[] }> {
+  const byArea = new Map<string, CheckIssue[]>();
+  for (const issue of result.issues) {
+    const list = byArea.get(issue.area);
+    if (list) {
+      list.push(issue);
+    } else {
+      byArea.set(issue.area, [issue]);
+    }
+  }
+
+  const orderIndex = (area: string) => {
+    const idx = areaOrder.indexOf(area);
+    return idx === -1 ? areaOrder.length : idx;
+  };
+
+  const groups = [...byArea.entries()].map(([area, list]) => {
+    const sorted = [...list].sort((a, b) => {
+      if (a.level === b.level) return 0;
+      return a.level === 'error' ? -1 : 1;
+    });
+    const hasErrors = sorted.some((i) => i.level === 'error');
+    return { area, issues: sorted, hasErrors };
+  });
+
+  groups.sort((a, b) => {
+    if (a.hasErrors !== b.hasErrors) {
+      return a.hasErrors ? -1 : 1;
+    }
+    const diff = orderIndex(a.area) - orderIndex(b.area);
+    if (diff !== 0) return diff;
+    return a.area.localeCompare(b.area);
+  });
+
+  return groups.map(({ area, issues }) => ({ area, issues }));
+}
