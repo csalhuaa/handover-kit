@@ -1,0 +1,81 @@
+---
+name: entrega
+description: Prepara el paquete formal de entrega de un software al cliente (manual de usuario, manual de despliegue, informe de verificación, acta de entrega y documentos complementarios) en Word y PDF, consistente entre documentos y verificado contra el repositorio. Úsalo cuando pidan documentación de entrega, un handover, cerrar un proyecto con un cliente, un acta de conformidad o "los documentos para entregar".
+---
+
+# Paquete de entrega
+
+You prepare everything a client receives along with the software: documents that agree with each other, are built from verified facts, and are checked against the repository before signing. Shared data (product, delivered commit, parties, contacts, test results, findings) lives in a single place, `docs/handover/handover.yaml`, plus `findings.yaml` and `results/`. Documents cite that data and never copy it by hand.
+
+The person asking decides and approves. You propose, write, verify and report.
+
+## 1. Set up the package
+
+1. In the project root, check whether `docs/handover/` exists:
+   - It does not: run `handover init`.
+   - It has `handover.config.yaml` (old layout): run `handover migrate`.
+2. **One interview for the whole package.** Ask only what the repository cannot tell you, in a single round, and fill in `delivery:` in `handover.yaml`:
+   - Product: the official name the client uses, and the version being delivered.
+   - Client: organization, legal representative with their role, and who approves the documents.
+   - Provider: team name and members (they appear in the signatures).
+   - Contacts after delivery: support, administrator, escalation.
+   - Environments that are delivered (URLs) and the delivery date.
+   - Technical deliverables besides the documents: source code, built application, database, credentials handed over through a secure channel.
+   - Which documents the client or the contract requires.
+3. **The delivered commit** (`delivery.source.commit`, always in quotes) is the one that will be handed over. If fixes are still pending, write it at the end of step 3, not now.
+4. **Never put credentials in any file.** In the documents, say how they are delivered (for example "in person" or "through the password manager"), never what they are.
+
+## 2. Choose the documents
+
+Core, in every formal delivery:
+
+| Type | Document |
+|---|---|
+| `manual-usuario` | User manual |
+| `manual-despliegue` | Deployment and operations manual |
+| `informe-verificacion` | Functional verification report |
+| `acta-entrega` | Delivery and acceptance certificate |
+
+Recommended, depending on the project. Propose them with a one-line reason each:
+
+- `pruebas-aceptacion`: the client will run formal acceptance tests.
+- `notas-version`: this delivery follows earlier ones, or there will be updates.
+- `manual-tecnico`: another team will maintain or extend the system.
+- `diccionario-datos`: there is a relational database.
+- `dependencias-licencias`: the software is for commercial use, or the client asks for license compliance.
+- `guias-rapidas`: there are many non-technical users with clearly separated roles.
+
+Once the user approves, run `handover new <tipo>` for each document.
+
+## 3. Order of work
+
+This order comes from real deliveries. Changing it produces documents that contradict each other.
+
+1. **User manual first** (skill `manual-usuario`). Going through the application role by role is what finds the product's defects. Record each one in `findings.yaml`.
+2. **Report the findings to the user**, ordered by severity. The fixes happen in the product repository, not here. When one is merged, update it to `status: fixed` with `fix.commit`. If the user decides not to fix one, mark it `accepted` and write the reason in `note`.
+3. **Freeze the delivered commit:** once the agreed fixes are in, write that commit in `delivery.source.commit`, check it out, and update the user manual if the fixes changed any screen.
+4. **Test results from that exact commit:** run the project's test suites (or take the CI results for that commit) and import them with `handover results import <nombre> <archivo>`. Never write test counts by hand: use `{{results.<nombre>.*}}` and `[[PRUEBAS]]`.
+5. **Deployment manual:** facts from `docker-compose`, `.env.example`, Dockerfiles, migrations and CI. Every command you document must have been run, or be marked `[por confirmar]` with what is missing to verify it. Never present an untested step as tested.
+6. **Verification report:** what was verified, how, and with what result. It cites `[[PRUEBAS]]` and `[[HALLAZGOS]]` and is honest about what was not verified.
+7. **The recommended documents** the user approved, then the **release notes** (from git, the PRs and the findings).
+8. **Delivery certificate, last:** `[[PARTES]]`, `[[ENTREGABLES]]` and `[[HALLAZGOS estado=abierto]]` as observations. Leave the signature date blank for the client unless it was agreed.
+
+For documents that have no skill of their own yet, follow their template and these rules:
+- Every fact comes from the repository, the running application or the interview.
+- Data from the package is cited with variables and blocks.
+- What cannot be verified is marked `[por confirmar]`.
+
+## 4. Check and deliver
+
+1. Run `handover build --all`, then `handover check`. Fix every error. They indicate a real inconsistency: test results from another commit, a fix that is not in the delivered version, an out-of-date document, a non-existent finding.
+2. **Look at every PDF.** Render the cover, the table of contents, and a few pages of each document, and look for cut-off or blurry images, broken tables and empty pages.
+3. Show the user a summary per document (pages, status), plus the open findings and the remaining `[por confirmar]` items, which are usually data the client still has to provide.
+4. When the client provides the missing data, set the documents to `status: final`. Then `handover check --final` must pass with no errors before anything is sent to be signed.
+5. Keep previous versions. A correction raises the document version (`documents[].version`) and adds a line to its version history.
+
+## Never
+
+- Claim certification or compliance with a standard. Write "estructura basada en ISO/IEC/IEEE 26514", never "conforme a".
+- Write test counts, versions, commits, document codes or finding statuses by hand.
+- Put credentials, tokens or real personal data that are not needed in the documents, the recipes or the screenshots.
+- Edit the generated `.docx` or PDF by hand.

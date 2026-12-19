@@ -17,7 +17,7 @@ The person asking reviews and approves. You do the work: explore, capture, write
 
 ## 1. Set up and interview (short, before touching anything)
 
-1. Run `handover init` in the project root. It creates `docs/handover/` from the template. It never overwrites files.
+1. If `docs/handover/handover.yaml` does not exist, run `handover init` in the project root (or follow the `entrega` skill first). If the package exists but has no user manual, run `handover new manual-usuario`. It creates `docs/handover/documents/manual-usuario/` from the template. It never overwrites files.
 2. Ask only what the code cannot tell you, in a single round:
    - Who is the client or organization, and who prepares the manual?
    - Who are the readers, and what is their technical level?
@@ -25,7 +25,7 @@ The person asking reviews and approves. You do the work: explore, capture, write
    - Are there test data that look real, or must you create them?
    - What does the manual not cover? For example, installation or external systems.
    - What document code and version should it carry, and who approves it?
-3. Fill in the cover of `manual.md` (document code, version, date, audience, prepared by, approved by, status: replace every `<...>`) and `docs/handover/handover.config.yaml`: organization, author, `brand` (logo and primary color, if the client has them), `app.baseUrl`, `app.roles`.
+3. Fill in the cover of `manual.md` (document code, version, date, audience, prepared by, approved by, status: replace every `<...>`) and `docs/handover/handover.yaml` (shared delivery data lives in its `delivery:` section; fill it once for the whole package): organization, author, `brand` (logo and primary color, if the client has them), `app.baseUrl`, `app.roles`.
 4. Tell the user which environment variables to set for each role. Do not ask them to paste passwords into the chat.
 
 ## 2. Inventory from the code
@@ -40,7 +40,7 @@ Read routes, menus, role and permission guards, forms and validations. Write dow
 
 ## 3. Plan (approval required)
 
-Map every task to the template chapters (see `docs/handover/manual-usuario/manual.md`):
+Map every task to the template chapters (see `docs/handover/documents/manual-usuario/manual.md`):
 
 - **Chapter 3:** tasks common to everyone, written once.
 - **Chapter 4:** the core business workflow, if there is one.
@@ -55,7 +55,7 @@ For each task in the plan:
 1. Open the app and log in as the role: `playwright-cli -s=manual open <baseUrl>`, then fill and click with the roles and labels you see in `playwright-cli snapshot`. Set the window size from the config with `playwright-cli -s=manual resize 1366 800`. Use the same named session (`-s=manual`) in every command, so the browser stays open between shell calls. If your shell still loses it, chain the commands in one invocation. Delete the `.playwright-cli/` folder it leaves behind, or add it to `.gitignore`.
 2. **Do the task for real** in the app, so you can confirm every step and every message before writing them. Document only what you verified. Never invent features.
 3. Capture each screen the reader needs to recognize.
-   - Save it with `playwright-cli screenshot --filename docs/handover/manual-usuario/assets/<area>-<pantalla>.png`.
+   - Save it with `playwright-cli screenshot --filename docs/handover/documents/manual-usuario/assets/<area>-<pantalla>.png`.
    - Use names that describe what they show, such as `comun-login.png` or `jgp-calendario-mes.png`.
    - Crop to an element (`screenshot <target>`) for dropdowns, dialogs or banners.
 4. **Write the recipe right away** in `captures/<area>.capture.mjs`, then check it with `handover recapture --only <nombre>`. A screenshot whose recipe does not reproduce it is not finished. Shape (see `captures/ejemplo.capture.mjs.example`):
@@ -78,7 +78,7 @@ For each task in the plan:
    - Recreate the state of the screen in `before(page)` (open a modal, pick a tab, fill a field) with stable Playwright locators (`getByRole`, `getByLabel`, `getByText`).
    - Login: `captures/_login.capture.mjs` exports `async function login(page, { user, password })`, and the CLI passes it the credentials from the role's environment variables. If the app has no login, leave out `role` and this file.
    - Images that do not come from the app, such as diagrams, logos or a generated PDF, go in `captures/static.txt`.
-5. **Defects of the product:** if something does not work as the code or the interface promises, do not document it as correct. Record it in `docs/handover/HALLAZGOS.md` (number, description, where you saw it, severity, status) and tell the user. In real deliveries, documenting has found defects that had to be fixed before handing over.
+5. **Defects of the product:** if something does not work as the code or the interface promises, do not document it as correct. Record it in `docs/handover/findings.yaml` (`id: H-001`, `title`, `severity`, `where`, `found`, `status: open`) and tell the user. When it is fixed, set `status: fixed` and `fix: { ref, commit }`. Never copy findings into the text by hand: other documents cite them with `[[HALLAZGOS]]`. In real deliveries, documenting has found defects that had to be fixed before handing over.
 6. **Data in screenshots:** fictitious only. Cover anything sensitive (ID numbers, emails, tokens) with `mask`. Say in chapter 1 that the screenshots use test data.
 
 ## 5. Writing
@@ -115,6 +115,8 @@ Markdown format accepted by `handover build`:
 - **Code blocks:** fenced with ```. Use them for commands and literal messages.
 - A literal asterisk is `\*`, for example «Cantidad \*».
 - A page break is `<!-- salto -->`.
+- **Variables** from the manifest: `{{product.name}}`, `{{product.version}}`, `{{doc.code}}`, `{{approver.name}}`, `{{docs.manual-despliegue.code}}`… Use them instead of writing names, versions or codes by hand.
+- **The cover** is generated from the manifest if you do not write `**Clave:** valor` lines.
 
 Writing rules:
 
@@ -133,8 +135,8 @@ Writing rules:
 
 ## 6. Check and deliver
 
-1. Run `handover lint` and fix every error. Review each warning: broken references, non-consecutive numbering, missing blocks, orphan images, pending markers.
-2. Run `handover build` to produce the `.docx` and the PDF. The PDF uses Word if it is installed, otherwise LibreOffice.
+1. Run `handover lint manual-usuario` and fix every error. Review each warning: broken references, non-consecutive numbering, missing blocks, orphan images, pending markers.
+2. Run `handover build manual-usuario` to produce the `.docx` and the PDF. The PDF uses Word if it is installed, otherwise LibreOffice.
 3. **Look at the result.** Render several pages of the PDF to images and review the cover, the table of contents, a full procedure, a long table and the troubleshooting chapter. Look for cut-off or blurry images, tables broken across pages, empty pages, and headings left alone at the bottom of a page.
 4. Hand over the PDF and a summary to the user, then iterate on their review. Every change goes into `manual.md` or into a recipe, never by hand in the `.docx`.
 5. When the version is closed, update the version history and the metadata on the cover.
@@ -143,7 +145,7 @@ Writing rules:
 
 1. Run `handover recapture` and review the screenshots that changed or failed. A failed recipe usually means the screen changed: fix the recipe, then the text.
 2. Read the code changes since the last version (`git log` from the version date). Update the affected tasks and add the new ones following the plan in step 3.
-3. Run `handover lint --refs`, `handover build`, a visual check, and add a version history entry.
+3. Run `handover lint manual-usuario --refs`, `handover build manual-usuario`, a visual check, and add a version history entry.
 
 If the old manual is in another format, such as Word or Google Docs, migrate it to `manual.md` first, keeping the structure and content. Then apply the steps above.
 
