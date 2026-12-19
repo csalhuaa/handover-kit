@@ -43,17 +43,18 @@ describe('CLI commands', () => {
     const code1 = await runCli(['init', '--dir', dir], { io: first.io });
     expect(code1).toBe(0);
 
-    const configPath = path.join(dir, 'handover.config.yaml');
+    const configPath = path.join(dir, 'handover.yaml');
     const gitignorePath = path.join(dir, '.gitignore');
-    const manualPath = path.join(dir, 'manual-usuario', 'manual.md');
-    const assetsDir = path.join(dir, 'manual-usuario', 'assets');
-    const loginPath = path.join(dir, 'manual-usuario', 'captures', '_login.capture.mjs');
-    const examplePath = path.join(dir, 'manual-usuario', 'captures', 'ejemplo.capture.mjs.example');
-    const staticPath = path.join(dir, 'manual-usuario', 'captures', 'static.txt');
+    const manualPath = path.join(dir, 'documents', 'manual-usuario', 'manual.md');
+    const assetsDir = path.join(dir, 'documents', 'manual-usuario', 'assets');
+    const loginPath = path.join(dir, 'documents', 'manual-usuario', 'captures', '_login.capture.mjs');
+    const examplePath = path.join(dir, 'documents', 'manual-usuario', 'captures', 'ejemplo.capture.mjs.example');
+    const staticPath = path.join(dir, 'documents', 'manual-usuario', 'captures', 'static.txt');
 
     expect(fs.existsSync(configPath)).toBe(true);
+    expect(fs.readFileSync(configPath, 'utf8')).toMatch(/commit:\s+"<commit>"/);
     expect(fs.existsSync(gitignorePath)).toBe(true);
-    expect(fs.readFileSync(gitignorePath, 'utf8')).toContain('manual-usuario/dist/');
+    expect(fs.readFileSync(gitignorePath, 'utf8')).toContain('documents/*/dist/');
     expect(fs.existsSync(manualPath)).toBe(true);
     expect(fs.existsSync(assetsDir)).toBe(true);
     expect(fs.existsSync(loginPath)).toBe(true);
@@ -113,7 +114,7 @@ describe('CLI commands', () => {
 
     expect(code).toBe(0);
     expect(convertPdf).toHaveBeenCalledTimes(1);
-    expect(fs.existsSync(path.join(dir, 'manual-usuario', 'dist', 'manual.docx'))).toBe(true);
+    expect(fs.existsSync(path.join(dir, 'documents', 'manual-usuario', 'dist', 'manual.docx'))).toBe(true);
     expect(buildIo.logs.some((l) => l.includes('[PDF:libreoffice]') && l.includes('LibreOffice'))).toBe(true);
     // Localized Spanish message, not raw English from convert.ts
     expect(buildIo.logs.some((l) => l.includes('Aviso:'))).toBe(true);
@@ -125,7 +126,7 @@ describe('CLI commands', () => {
     expect(await runCli(['init', '--dir', dir], { io: initIo.io })).toBe(0);
 
     // Introduce a lint error (table without caption)
-    const manualPath = path.join(dir, 'manual-usuario', 'manual.md');
+    const manualPath = path.join(dir, 'documents', 'manual-usuario', 'manual.md');
     fs.appendFileSync(manualPath, '\n| A | B |\n|---|---|\n| 1 | 2 |\n', 'utf8');
 
     const convertPdf = vi.fn();
@@ -137,7 +138,7 @@ describe('CLI commands', () => {
 
     expect(code).toBe(1);
     expect(convertPdf).not.toHaveBeenCalled();
-    expect(fs.existsSync(path.join(dir, 'manual-usuario', 'dist', 'manual.docx'))).toBe(false);
+    expect(fs.existsSync(path.join(dir, 'documents', 'manual-usuario', 'dist', 'manual.docx'))).toBe(false);
     expect(buildIo.errors.some((e) => e.includes('table-missing-caption'))).toBe(true);
   });
 
@@ -145,7 +146,7 @@ describe('CLI commands', () => {
     const dir = makeTempDir();
     expect(await runCli(['init', '--dir', dir], { io: createCaptureIo().io })).toBe(0);
 
-    const manualPath = path.join(dir, 'manual-usuario', 'manual.md');
+    const manualPath = path.join(dir, 'documents', 'manual-usuario', 'manual.md');
     fs.appendFileSync(
       manualPath,
       '\n#### 3.1.2 Procedimiento incompleto\n\n**Pasos:**\n\n1. Haga clic en «Aceptar».\n',
@@ -156,7 +157,7 @@ describe('CLI commands', () => {
     const code = await runCli(['build', '--dir', dir, '--no-pdf'], { io: buildIo.io });
 
     expect(code).toBe(0);
-    expect(fs.existsSync(path.join(dir, 'manual-usuario', 'dist', 'manual.docx'))).toBe(true);
+    expect(fs.existsSync(path.join(dir, 'documents', 'manual-usuario', 'dist', 'manual.docx'))).toBe(true);
     expect(buildIo.warns.some((w) => w.includes('Avisos de lint:'))).toBe(true);
   });
 
@@ -164,7 +165,7 @@ describe('CLI commands', () => {
     const dir = makeTempDir();
     expect(await runCli(['init', '--dir', dir], { io: createCaptureIo().io })).toBe(0);
 
-    const manualPath = path.join(dir, 'manual-usuario', 'manual.md');
+    const manualPath = path.join(dir, 'documents', 'manual-usuario', 'manual.md');
     fs.appendFileSync(
       manualPath,
       '\nConsulte la sección 1.5, la tabla 1 y la tabla 99.\n',

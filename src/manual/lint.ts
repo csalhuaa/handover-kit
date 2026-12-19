@@ -1,7 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { ConfigError, handoverConfigSchema, loadConfig, type HandoverConfig, type Locale } from '../config.js';
+import type { SourceLocation } from '../document.js';
 import { getStrings, type MandatoryChapterDef, type ProcedureBlockKey } from '../i18n.js';
+import type { DocumentType } from '../manifest.js';
 import { listRecipeShots } from '../recapture/run.js';
 import { resolveFigureImagePath, type BlockNode, type ParsedManual } from './parse.js';
 
@@ -32,6 +34,14 @@ export interface LintManualOptions {
   config?: unknown;
   ast: ParsedManual;
   markdownText: string;
+  /** Document directory relative to dir (default: "manual-usuario"). */
+  docRelDir?: string;
+  /** Optional map from concatenated markdown line numbers to original file + line. */
+  sourceMap?: SourceLocation[];
+  /** Config filename reported in config/logo errors (default: "handover.config.yaml"). */
+  configRelFile?: string;
+  /** Document type; mandatory user-manual chapters are only checked for "manual-usuario". */
+  docType?: DocumentType;
 }
 
 export interface MandatoryChapterAnalysis {
@@ -311,7 +321,18 @@ function findTemplatePlaceholdersOnLine(lineWithoutCommentsOrCode: string): stri
 export async function lintManual(options: LintManualOptions): Promise<LintResult> {
   const { dir, ast, markdownText } = options;
   const configDir = path.resolve(dir);
-  const manualDir = path.join(configDir, 'manual-usuario');
+  const docRelDir = (options.docRelDir ?? 'manual-usuario').replace(/\\/g, '/').replace(/\/+$/, '');
+  const manualDir = path.join(configDir, docRelDir);
+  const configRelFile = options.configRelFile ?? CONFIG_REL_FILE;
+  const docType: DocumentType = options.docType ?? 'manual-usuario';
+  const defaultFile = options.sourceMap?.[0]?.file ?? (docRelDir === 'manual-usuario' ? MANUAL_REL_FILE : `${docRelDir}/manual.md`);
+  const loc = (line?: number): { file: string; line?: number } => {
+    if (options.sourceMap && line !== undefined) {
+      const mapped = options.sourceMap[line - 1];
+      if (mapped) return mapped;
+    }
+    return { file: defaultFile, line };
+  };
   const errors: Issue[] = [];
   const warnings: Issue[] = [];
 
@@ -338,7 +359,7 @@ export async function lintManual(options: LintManualOptions): Promise<LintResult
         .join('; ');
       errors.push({
         code: 'invalid-config',
-        file: CONFIG_REL_FILE,
+        file: configRelFile,
         message: getStrings(locale).lint.messages.invalidConfig(details),
       });
     }
@@ -350,7 +371,7 @@ export async function lintManual(options: LintManualOptions): Promise<LintResult
       const msg = err instanceof ConfigError ? err.message : String(err);
       errors.push({
         code: 'invalid-config',
-        file: CONFIG_REL_FILE,
+        file: configRelFile,
         message: getStrings(locale).lint.messages.invalidConfig(msg),
       });
     }
@@ -362,8 +383,7 @@ export async function lintManual(options: LintManualOptions): Promise<LintResult
   for (const problem of ast.problems) {
     warnings.push({
       code: 'parse-warning',
-      file: MANUAL_REL_FILE,
-      line: problem.line,
+      ...loc(problem.line),
       message: problem.message,
     });
   }
@@ -377,8 +397,8 @@ export async function lintManual(options: LintManualOptions): Promise<LintResult
     if (!fs.existsSync(logoResolved)) {
       errors.push({
         code: 'missing-image',
-        file: CONFIG_REL_FILE,
-        message: lintStrings.messages.missingLogo(validConfig.brand.logo),
+        file: configRelFile,
+        message: lintStrings.messages.missingLogo(validConfig.brand.logo, configRelFile),
       });
     }
   }
@@ -394,8 +414,7 @@ export async function lintManual(options: LintManualOptions): Promise<LintResult
       if (!fs.existsSync(resolved)) {
         errors.push({
           code: 'missing-image',
-          file: MANUAL_REL_FILE,
-          line: fig.line,
+          ...loc(fig.line),
           message: lintStrings.messages.missingImage(img.path),
         });
       }
@@ -407,8 +426,7 @@ export async function lintManual(options: LintManualOptions): Promise<LintResult
     if (block.type === 'table' && (!block.caption || !block.caption.trim())) {
       errors.push({
         code: 'table-missing-caption',
-        file: MANUAL_REL_FILE,
-        line: block.line,
+        ...loc(block.line),
         message: lintStrings.messages.tableMissingCaption(),
       });
     }
@@ -436,8 +454,7 @@ export async function lintManual(options: LintManualOptions): Promise<LintResult
     if (missingLabels.length > 0) {
       warnings.push({
         code: 'procedure-missing-block',
-        file: MANUAL_REL_FILE,
-        line: proc.line,
+        ...loc(proc.line),
         message: lintStrings.messages.procedureMissingBlocks(proc.heading, missingLabels),
       });
     }
@@ -451,7 +468,7 @@ export async function lintManual(options: LintManualOptions): Promise<LintResult
     if (!referencedPaths.has(normalizeFsPath(absAsset))) {
       warnings.push({
         code: 'orphan-image',
-        file: `manual-usuario/assets/${relAsset}`,
+        file: `${docRelDir}/assets/${relAsset}`,
         message: lintStrings.messages.orphanImage(relAsset),
       });
     }
@@ -468,7 +485,7 @@ export async function lintManual(options: LintManualOptions): Promise<LintResult
       const msg = err instanceof Error ? err.message : String(err);
       warnings.push({
         code: 'invalid-capture-recipe',
-        file: 'manual-usuario/captures',
+        file: `${docRelDir}/captures`,
         message: lintStrings.messages.invalidCaptureRecipe(msg),
       });
     }
@@ -485,8 +502,7 @@ export async function lintManual(options: LintManualOptions): Promise<LintResult
           if (!hasRecipe && !isStatic) {
             warnings.push({
               code: 'image-missing-recipe',
-              file: MANUAL_REL_FILE,
-              line: fig.line,
+              ...loc(fig.line),
               message: lintStrings.messages.imageMissingRecipe(img.path),
             });
           }
@@ -529,11 +545,13 @@ export async function lintManual(options: LintManualOptions): Promise<LintResult
     // Check duplicate
     const firstLine = seenHeadingNums.get(numStr);
     if (firstLine !== undefined) {
+      const firstLoc = options.sourceMap ? loc(firstLine) : undefined;
+      const firstRef =
+        firstLoc && firstLoc.line !== undefined ? `${firstLoc.file}:${firstLoc.line}` : firstLine;
       warnings.push({
         code: 'heading-numbering',
-        file: MANUAL_REL_FILE,
-        line: block.line,
-        message: lintStrings.messages.headingNumberingDuplicate(numStr, firstLine),
+        ...loc(block.line),
+        message: lintStrings.messages.headingNumberingDuplicate(numStr, firstRef),
       });
       continue;
     }
@@ -544,8 +562,7 @@ export async function lintManual(options: LintManualOptions): Promise<LintResult
     if (block.level === 3 && currentL2 !== undefined && parts.length >= 2 && String(parts[0]) !== currentL2) {
       warnings.push({
         code: 'heading-numbering',
-        file: MANUAL_REL_FILE,
-        line: block.line,
+        ...loc(block.line),
         message: lintStrings.messages.headingNumberingParentMismatch(numStr, currentL2),
       });
       parentMismatch = true;
@@ -553,16 +570,14 @@ export async function lintManual(options: LintManualOptions): Promise<LintResult
       if (currentL3 !== undefined && parts.length >= 3 && `${parts[0]}.${parts[1]}` !== currentL3) {
         warnings.push({
           code: 'heading-numbering',
-          file: MANUAL_REL_FILE,
-          line: block.line,
+          ...loc(block.line),
           message: lintStrings.messages.headingNumberingParentMismatch(numStr, currentL3),
         });
         parentMismatch = true;
       } else if (currentL3 === undefined && currentL2 !== undefined && parts.length >= 2 && String(parts[0]) !== currentL2) {
         warnings.push({
           code: 'heading-numbering',
-          file: MANUAL_REL_FILE,
-          line: block.line,
+          ...loc(block.line),
           message: lintStrings.messages.headingNumberingParentMismatch(numStr, currentL2),
         });
         parentMismatch = true;
@@ -579,8 +594,7 @@ export async function lintManual(options: LintManualOptions): Promise<LintResult
         const expectedNum = parentKey ? `${parentKey}.${expectedSeg}` : String(expectedSeg);
         warnings.push({
           code: 'heading-numbering',
-          file: MANUAL_REL_FILE,
-          line: block.line,
+          ...loc(block.line),
           message: lintStrings.messages.headingNumberingSkipped(numStr, expectedNum),
         });
       }
@@ -622,8 +636,7 @@ export async function lintManual(options: LintManualOptions): Promise<LintResult
     for (const marker of findUnresolvedMarkersOnLine(raw)) {
       warnings.push({
         code: 'unresolved-marker',
-        file: MANUAL_REL_FILE,
-        line: lineNum,
+        ...loc(lineNum),
         message: lintStrings.messages.unresolvedMarker(marker),
       });
     }
@@ -660,8 +673,7 @@ export async function lintManual(options: LintManualOptions): Promise<LintResult
     for (const placeholder of findTemplatePlaceholdersOnLine(withoutCode)) {
       warnings.push({
         code: 'template-placeholder',
-        file: MANUAL_REL_FILE,
-        line: lineNum,
+        ...loc(lineNum),
         message: lintStrings.messages.templatePlaceholder(placeholder),
       });
     }
@@ -697,8 +709,7 @@ export async function lintManual(options: LintManualOptions): Promise<LintResult
         } else {
           warnings.push({
             code: 'broken-reference',
-            file: MANUAL_REL_FILE,
-            line: lineNum,
+            ...loc(lineNum),
             message: lintStrings.messages.brokenReferenceTable(fullRef, captionedTables.length),
           });
         }
@@ -709,8 +720,7 @@ export async function lintManual(options: LintManualOptions): Promise<LintResult
         } else {
           warnings.push({
             code: 'broken-reference',
-            file: MANUAL_REL_FILE,
-            line: lineNum,
+            ...loc(lineNum),
             message: lintStrings.messages.brokenReferenceFigure(fullRef, figureBlocks.length),
           });
         }
@@ -721,16 +731,16 @@ export async function lintManual(options: LintManualOptions): Promise<LintResult
         } else {
           warnings.push({
             code: 'broken-reference',
-            file: MANUAL_REL_FILE,
-            line: lineNum,
+            ...loc(lineNum),
             message: lintStrings.messages.brokenReferenceSection(fullRef),
           });
         }
       }
 
+      const refLoc = loc(lineNum);
       references.push({
-        file: MANUAL_REL_FILE,
-        line: lineNum,
+        file: refLoc.file,
+        line: refLoc.line ?? lineNum,
         raw: fullRef,
         kind,
         number: numStr,
@@ -739,14 +749,16 @@ export async function lintManual(options: LintManualOptions): Promise<LintResult
     }
   }
 
-  // 10. Missing mandatory chapters
-  const chapterAnalysis = analyzeMandatoryChapters(ast, validConfig);
-  for (const missing of chapterAnalysis.missing) {
-    warnings.push({
-      code: 'missing-mandatory-chapter',
-      file: MANUAL_REL_FILE,
-      message: lintStrings.messages.missingMandatoryChapter(missing.label),
-    });
+  // 10. Missing mandatory chapters (specific to manual-usuario)
+  if (docType === 'manual-usuario') {
+    const chapterAnalysis = analyzeMandatoryChapters(ast, validConfig);
+    for (const missing of chapterAnalysis.missing) {
+      warnings.push({
+        code: 'missing-mandatory-chapter',
+        file: defaultFile,
+        message: lintStrings.messages.missingMandatoryChapter(missing.label),
+      });
+    }
   }
 
   return { errors, warnings, references };

@@ -1,12 +1,12 @@
 # Manual de Usuario
-# <Nombre del sistema>
+# {{product.name}}
 
-**Código del documento:** <código, ej. MAN-USU-001>
-**Versión del documento:** <versión, ej. 1.0>
-**Fecha:** <AAAA-MM-DD>
+**Código del documento:** {{doc.code}}
+**Versión del documento:** {{doc.version}}
+**Fecha:** {{dates.delivery}}
 **Dirigido a:** <público objetivo o roles>
-**Elaborado por:** <autor o equipo>
-**Revisado y aprobado por:** <nombre y cargo>
+**Elaborado por:** {{provider.name}}
+**Revisado y aprobado por:** {{approver.name}}
 **Estado:** <Borrador / En revisión / Aprobado>
 
 [[TOC]]

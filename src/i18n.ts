@@ -1,4 +1,5 @@
 import type { Locale } from './config.js';
+import type { DocumentStatus } from './manifest.js';
 import type { PdfConversionMethod } from './pdf/convert.js';
 
 export type CalloutKind = 'note' | 'important' | 'caution' | 'tip';
@@ -19,18 +20,19 @@ export interface LintStrings {
   messages: {
     invalidConfig: (details: string) => string;
     missingImage: (imgPath: string) => string;
-    missingLogo: (logoPath: string) => string;
+    missingLogo: (logoPath: string, configFile?: string) => string;
     tableMissingCaption: () => string;
     procedureMissingBlocks: (heading: string, missing: string[]) => string;
     orphanImage: (filename: string) => string;
     imageMissingRecipe: (imgPath: string) => string;
     invalidCaptureRecipe: (error: string) => string;
     unresolvedMarker: (marker: string) => string;
+    unresolvedVariable: (varPath: string) => string;
     templatePlaceholder: (placeholder: string) => string;
     brokenReferenceSection: (ref: string) => string;
     brokenReferenceTable: (ref: string, total: number) => string;
     brokenReferenceFigure: (ref: string, total: number) => string;
-    headingNumberingDuplicate: (num: string, firstLine: number) => string;
+    headingNumberingDuplicate: (num: string, firstLocation: number | string) => string;
     headingNumberingSkipped: (num: string, expected: string) => string;
     headingNumberingParentMismatch: (num: string, expectedParent: string) => string;
     missingMandatoryChapter: (chapterLabel: string) => string;
@@ -46,18 +48,29 @@ export interface CliStrings {
   lintSummary: (errors: number, warnings: number) => string;
   lintClean: string;
   manualNotFound: (manualPath: string) => string;
+  legacyDeprecationNotice: string;
   buildAbortedLint: (errors: number) => string;
+  buildAbortedVars: (errors: number) => string;
   buildWarningsCount: (warnings: number) => string;
+  buildNoDocuments: string;
+  buildSelectDocError: (types: string[]) => string;
+  buildOutWithAllError: string;
+  docNotInManifest: (type: string, available: string[]) => string;
+  invalidDocType: (type: string, valid: string[]) => string;
   buildSuccess: (
     outPath: string,
     counts: { chapters: number; figures: number; tables: number; callouts: number },
   ) => string;
   pdfResult: (method: PdfConversionMethod) => string;
-  recaptureMissingBaseUrl: string;
+  recaptureMissingBaseUrl: (configFile?: string) => string;
   recaptureNoShots: string;
   recaptureCaptured: (count: number) => string;
   recaptureFailed: (count: number) => string;
   statusTitle: string;
+  statusPackageTitle: (product: string, version: string, codePrefix: string) => string;
+  statusPackageCommit: (commit: string) => string;
+  statusDocHeader: (type: string, code: string, version: string, status: string) => string;
+  statusDocNoFiles: string;
   statusChapters: (present: number, mandatory: number, total: number) => string;
   statusProcedures: (count: number) => string;
   statusFigures: (count: number) => string;
@@ -69,6 +82,15 @@ export interface CliStrings {
   initCreated: (filePath: string) => string;
   initSkipped: (filePath: string) => string;
   initDone: (created: number, skipped: number) => string;
+  newMissingType: (valid: string[]) => string;
+  newRequiresManifest: string;
+  newManifestAdded: (type: string, manifestPath: string) => string;
+  newManifestExists: (type: string, manifestPath: string) => string;
+  newDone: (type: string, created: number, skipped: number) => string;
+  migrateNoLegacyConfig: (legacyPath: string) => string;
+  migrateTargetExists: (targetPath: string) => string;
+  migrateMoved: (from: string, to: string) => string;
+  migrateDone: (manifestPath: string) => string;
   optionRequiresArg: (opt: string) => string;
   unknownOption: (cmd: string, opt: string) => string;
   unknownCommand: (cmd: string) => string;
@@ -91,6 +113,19 @@ export interface I18nStrings {
   versionLabel: string;
   captionStyleName: string;
   fieldUpdateHint: string;
+  documentStatuses: Record<DocumentStatus, string>;
+  coverLabels: {
+    code: string;
+    version: string;
+    date: string;
+    audience: string;
+    preparedBy: string;
+    approvedBy: string;
+    status: string;
+    commit: string;
+  };
+  newSkeletonChapter: string;
+  newSkeletonBody: string;
   callouts: Record<CalloutKind, string>;
   lint: LintStrings;
   recapture: RecaptureStrings;
@@ -123,6 +158,23 @@ const STRINGS: Record<Locale, I18nStrings> = {
     versionLabel: 'versión',
     captionStyleName: 'Pie de figura',
     fieldUpdateHint: 'Clic derecho > Actualizar campos para ver el índice.',
+    documentStatuses: {
+      draft: 'Borrador',
+      review: 'En revisión',
+      final: 'Final',
+    },
+    coverLabels: {
+      code: 'Código del documento',
+      version: 'Versión del documento',
+      date: 'Fecha',
+      audience: 'Dirigido a',
+      preparedBy: 'Elaborado por',
+      approvedBy: 'Revisado y aprobado por',
+      status: 'Estado',
+      commit: 'Commit entregado',
+    },
+    newSkeletonChapter: 'Resumen',
+    newSkeletonBody: 'Complete el contenido de este documento.',
     callouts: {
       note: 'Nota',
       important: 'Importante',
@@ -171,20 +223,22 @@ const STRINGS: Record<Locale, I18nStrings> = {
         invalidConfig: (details) => `Configuración inválida: ${details}`,
         missingImage: (imgPath) =>
           `Imagen referenciada no existe: "${imgPath}". Verifique la ruta o ejecute "handover recapture".`,
-        missingLogo: (logoPath) =>
-          `El logo configurado no existe: "${logoPath}". Verifique brand.logo en handover.config.yaml.`,
+        missingLogo: (logoPath, configFile = 'handover.config.yaml') =>
+          `El logo configurado no existe: "${logoPath}". Verifique brand.logo en ${configFile}.`,
         tableMissingCaption: () =>
           'La tabla no tiene título. Agregue "Tabla: <título>" en la línea inmediatamente anterior.',
         procedureMissingBlocks: (heading, missing) =>
           `Al procedimiento "${heading}" le faltan bloques obligatorios: ${missing.join(', ')}.`,
         orphanImage: (filename) =>
-          `Imagen huérfana en assets/: "${filename}" no está referenciada en manual.md.`,
+          `Imagen huérfana en assets/: "${filename}" no está referenciada en el documento.`,
         imageMissingRecipe: (imgPath) =>
           `La imagen "${imgPath}" no tiene receta en captures/ ni está declarada en captures/static.txt.`,
         invalidCaptureRecipe: (error) =>
           `No se pudieron leer las recetas de captura en captures/: ${error}`,
         unresolvedMarker: (marker) =>
           `Marcador sin resolver encontrado: "${marker}". Complételo antes de entregar el manual.`,
+        unresolvedVariable: (varPath) =>
+          `Variable desconocida o sin valor: "{{${varPath}}}". Verifique handover.yaml.`,
         templatePlaceholder: (placeholder) =>
           `Marcador de plantilla sin completar: "${placeholder}". Reemplácelo con el valor real antes de entregar el manual.`,
         brokenReferenceSection: (ref) =>
@@ -193,8 +247,10 @@ const STRINGS: Record<Locale, I18nStrings> = {
           `Referencia rota: "${ref}" fuera de rango (el manual tiene ${total} tabla(s) con título).`,
         brokenReferenceFigure: (ref, total) =>
           `Referencia rota: "${ref}" fuera de rango (el manual tiene ${total} figura(s)).`,
-        headingNumberingDuplicate: (num, firstLine) =>
-          `Numeración de título duplicada: "${num}" ya apareció en la línea ${firstLine}.`,
+        headingNumberingDuplicate: (num, firstLocation) =>
+          typeof firstLocation === 'string'
+            ? `Numeración de título duplicada: "${num}" ya apareció en ${firstLocation}.`
+            : `Numeración de título duplicada: "${num}" ya apareció en la línea ${firstLocation}.`,
         headingNumberingSkipped: (num, expected) =>
           `Numeración de título no consecutiva: se encontró "${num}", se esperaba "${expected}".`,
         headingNumberingParentMismatch: (num, expectedParent) =>
@@ -218,20 +274,40 @@ const STRINGS: Record<Locale, I18nStrings> = {
       refUnresolved: '(no encontrada)',
       lintSummary: (errors, warnings) => `Resultado del lint: ${errors} errores, ${warnings} avisos.`,
       lintClean: 'Sin errores ni avisos.',
-      manualNotFound: (manualPath) =>
-        `No se encontró el manual en ${manualPath}. Ejecute "handover init" para crearlo.`,
+      manualNotFound: (docDir) =>
+        `No se encontraron archivos de documento en ${docDir}. Use archivos numerados (ej. 00-portada.md, 01-inicio.md), o un único index.md o manual.md.`,
+      legacyDeprecationNotice:
+        'Aviso: usando estructura antigua (handover.config.yaml + manual-usuario/). Ejecute "handover migrate" para migrar a handover.yaml.',
       buildAbortedLint: (errors) =>
         `Compilación cancelada: el lint encontró ${errors} error(es). Corríjalos antes de compilar.`,
+      buildAbortedVars: (errors) =>
+        `Compilación cancelada: se encontraron ${errors} variable(s) sin resolver.`,
       buildWarningsCount: (warnings) => `Avisos de lint: ${warnings}.`,
+      buildNoDocuments:
+        'El manifiesto no lista ningún documento. Agregue uno con "handover new <tipo>".',
+      buildSelectDocError: (types) =>
+        `Hay varios documentos en el paquete (${types.join(', ')}). Indique <tipo> o use --all.`,
+      buildOutWithAllError:
+        'No se puede usar --out junto con --all cuando hay varios documentos.',
+      docNotInManifest: (type, available) =>
+        `El documento "${type}" no está listado en handover.yaml. Disponibles: ${available.join(', ') || '(ninguno)'}.`,
+      invalidDocType: (type, valid) =>
+        `Tipo de documento desconocido: "${type}". Tipos válidos: ${valid.join(', ')}.`,
       buildSuccess: (outPath, { chapters, figures, tables, callouts }) =>
         `Generado ${outPath} (${chapters} capítulos, ${figures} figuras, ${tables} tablas, ${callouts} avisos)`,
       pdfResult: (method) => `[PDF:${method}] ${PDF_MESSAGES.es[method]}`,
-      recaptureMissingBaseUrl:
-        'Falta app.baseUrl en handover.config.yaml. Defina la URL base de la aplicación antes de ejecutar recapture.',
+      recaptureMissingBaseUrl: (configFile = 'handover.yaml') =>
+        `Falta app.baseUrl en ${configFile}. Defina la URL base de la aplicación antes de ejecutar recapture.`,
       recaptureNoShots: 'No se encontraron recetas de captura que coincidan con los filtros.',
       recaptureCaptured: (count) => `Capturadas (${count}):`,
       recaptureFailed: (count) => `Fallidas (${count}):`,
       statusTitle: 'Estado del manual',
+      statusPackageTitle: (product, version, codePrefix) =>
+        `Paquete de entrega: ${product} v${version} (${codePrefix})`,
+      statusPackageCommit: (commit) => `Commit entregado: ${commit}`,
+      statusDocHeader: (type, code, version, status) =>
+        `${type} [${code}] v${version} — ${status}`,
+      statusDocNoFiles: 'Sin archivos .md todavía',
       statusChapters: (present, mandatory, total) =>
         `Capítulos obligatorios: ${present}/${mandatory} (${total} capítulos totales)`,
       statusProcedures: (count) => `Procedimientos: ${count}`,
@@ -245,18 +321,38 @@ const STRINGS: Record<Locale, I18nStrings> = {
       initSkipped: (filePath) => `Omitido (ya existe): ${filePath}`,
       initDone: (created, skipped) =>
         `Inicialización completada: ${created} archivo(s) creado(s), ${skipped} omitido(s).`,
+      newMissingType: (valid) =>
+        `Indique el tipo de documento: handover new <tipo>. Tipos válidos: ${valid.join(', ')}.`,
+      newRequiresManifest:
+        'El comando "new" requiere handover.yaml. Ejecute "handover migrate" primero.',
+      newManifestAdded: (type, manifestPath) =>
+        `Agregado "${type}" a ${manifestPath}.`,
+      newManifestExists: (type, manifestPath) =>
+        `"${type}" ya está listado en ${manifestPath}.`,
+      newDone: (type, created, skipped) =>
+        `Documento "${type}" listo: ${created} archivo(s) creado(s), ${skipped} omitido(s).`,
+      migrateNoLegacyConfig: (legacyPath) =>
+        `No se encontró configuración antigua en ${legacyPath}.`,
+      migrateTargetExists: (targetPath) =>
+        `Migración cancelada: el destino ya existe (${targetPath}).`,
+      migrateMoved: (from, to) => `Movido: ${from} -> ${to}`,
+      migrateDone: (manifestPath) =>
+        `Migración completada. Revise los campos <...> de delivery en ${manifestPath}.`,
       optionRequiresArg: (opt) => `La opción ${opt} requiere un valor.`,
       unknownOption: (cmd, opt) => `Opción desconocida para ${cmd}: ${opt}`,
       unknownCommand: (cmd) => `Comando desconocido: "${cmd}".`,
       usage: `Uso: handover <comando> [opciones]
 
 Comandos:
-  init [--dir docs/handover]                                Crea config y plantilla inicial
-  lint [--dir docs/handover] [--refs]                       Valida manual, imágenes y estructura
-  build [--dir docs/handover] [--out <ruta>] [--no-pdf]     Compila manual.md a Word (.docx) y PDF
-  recapture [--dir docs/handover] [--only <glob>] [--role <id>] [--headed]
+  init [--dir docs/handover]                                Crea handover.yaml y plantilla inicial
+  new <tipo> [--dir docs/handover]                          Crea documents/<tipo>/ y lo agrega al manifiesto
+  migrate [--dir docs/handover]                             Migra handover.config.yaml y manual-usuario/ a handover.yaml
+  lint [<tipo>] [--dir docs/handover] [--refs]              Valida documento(s), variables, imágenes y estructura
+  build [<tipo>] [--all] [--dir docs/handover] [--out <ruta>] [--no-pdf]
+                                                            Compila documento(s) a Word (.docx) y PDF
+  recapture [<tipo>] [--dir docs/handover] [--only <glob>] [--role <id>] [--headed]
                                                             Ejecuta las recetas de captura
-  status [--dir docs/handover]                              Muestra el estado del manual`,
+  status [--dir docs/handover]                              Muestra el estado del paquete`,
     },
   },
   en: {
@@ -269,6 +365,23 @@ Comandos:
     versionLabel: 'version',
     captionStyleName: 'Figure Caption',
     fieldUpdateHint: 'Right-click > Update Field to view the index.',
+    documentStatuses: {
+      draft: 'Draft',
+      review: 'In review',
+      final: 'Final',
+    },
+    coverLabels: {
+      code: 'Document code',
+      version: 'Document version',
+      date: 'Date',
+      audience: 'Audience',
+      preparedBy: 'Prepared by',
+      approvedBy: 'Reviewed and approved by',
+      status: 'Status',
+      commit: 'Delivered commit',
+    },
+    newSkeletonChapter: 'Summary',
+    newSkeletonBody: 'Complete the content of this document.',
     callouts: {
       note: 'Note',
       important: 'Important',
@@ -317,20 +430,22 @@ Comandos:
         invalidConfig: (details) => `Invalid configuration: ${details}`,
         missingImage: (imgPath) =>
           `Referenced image does not exist: "${imgPath}". Check the path or run "handover recapture".`,
-        missingLogo: (logoPath) =>
-          `Configured logo does not exist: "${logoPath}". Check brand.logo in handover.config.yaml.`,
+        missingLogo: (logoPath, configFile = 'handover.config.yaml') =>
+          `Configured logo does not exist: "${logoPath}". Check brand.logo in ${configFile}.`,
         tableMissingCaption: () =>
           'Table is missing a caption. Add "Table: <title>" on the line immediately above it.',
         procedureMissingBlocks: (heading, missing) =>
           `Procedure "${heading}" is missing required blocks: ${missing.join(', ')}.`,
         orphanImage: (filename) =>
-          `Orphan image in assets/: "${filename}" is not referenced in manual.md.`,
+          `Orphan image in assets/: "${filename}" is not referenced in the document.`,
         imageMissingRecipe: (imgPath) =>
           `Image "${imgPath}" has no capture recipe in captures/ and is not listed in captures/static.txt.`,
         invalidCaptureRecipe: (error) =>
           `Could not load capture recipes from captures/: ${error}`,
         unresolvedMarker: (marker) =>
           `Unresolved marker found: "${marker}". Resolve it before delivering the manual.`,
+        unresolvedVariable: (varPath) =>
+          `Unknown or empty variable: "{{${varPath}}}". Check handover.yaml.`,
         templatePlaceholder: (placeholder) =>
           `Unfilled template placeholder: "${placeholder}". Replace it with the real value before delivering the manual.`,
         brokenReferenceSection: (ref) =>
@@ -339,8 +454,10 @@ Comandos:
           `Broken reference: "${ref}" is out of range (the manual has ${total} captioned table(s)).`,
         brokenReferenceFigure: (ref, total) =>
           `Broken reference: "${ref}" is out of range (the manual has ${total} figure(s)).`,
-        headingNumberingDuplicate: (num, firstLine) =>
-          `Duplicate heading number: "${num}" already appeared on line ${firstLine}.`,
+        headingNumberingDuplicate: (num, firstLocation) =>
+          typeof firstLocation === 'string'
+            ? `Duplicate heading number: "${num}" already appeared at ${firstLocation}.`
+            : `Duplicate heading number: "${num}" already appeared on line ${firstLocation}.`,
         headingNumberingSkipped: (num, expected) =>
           `Non-consecutive heading number: found "${num}", expected "${expected}".`,
         headingNumberingParentMismatch: (num, expectedParent) =>
@@ -364,20 +481,40 @@ Comandos:
       refUnresolved: '(not found)',
       lintSummary: (errors, warnings) => `Lint result: ${errors} errors, ${warnings} warnings.`,
       lintClean: 'No errors or warnings.',
-      manualNotFound: (manualPath) =>
-        `Manual not found at ${manualPath}. Run "handover init" to create it.`,
+      manualNotFound: (docDir) =>
+        `No document files found in ${docDir}. Use numbered files (e.g. 00-cover.md, 01-intro.md), or a single index.md or manual.md.`,
+      legacyDeprecationNotice:
+        'Warning: using legacy layout (handover.config.yaml + manual-usuario/). Run "handover migrate" to move to handover.yaml.',
       buildAbortedLint: (errors) =>
         `Build aborted: lint found ${errors} error(s). Fix them before building.`,
+      buildAbortedVars: (errors) =>
+        `Build aborted: found ${errors} unresolved variable(s).`,
       buildWarningsCount: (warnings) => `Lint warnings: ${warnings}.`,
+      buildNoDocuments:
+        'The manifest lists no documents. Add one with "handover new <type>".',
+      buildSelectDocError: (types) =>
+        `Multiple documents exist in the package (${types.join(', ')}). Specify <type> or use --all.`,
+      buildOutWithAllError:
+        'Cannot use --out together with --all when building multiple documents.',
+      docNotInManifest: (type, available) =>
+        `Document "${type}" is not listed in handover.yaml. Available: ${available.join(', ') || '(none)'}.`,
+      invalidDocType: (type, valid) =>
+        `Unknown document type: "${type}". Valid types: ${valid.join(', ')}.`,
       buildSuccess: (outPath, { chapters, figures, tables, callouts }) =>
         `Built ${outPath} (${chapters} chapters, ${figures} figures, ${tables} tables, ${callouts} callouts)`,
       pdfResult: (method) => `[PDF:${method}] ${PDF_MESSAGES.en[method]}`,
-      recaptureMissingBaseUrl:
-        'Missing app.baseUrl in handover.config.yaml. Set the application base URL before running recapture.',
+      recaptureMissingBaseUrl: (configFile = 'handover.yaml') =>
+        `Missing app.baseUrl in ${configFile}. Set the application base URL before running recapture.`,
       recaptureNoShots: 'No capture recipes matched the provided filters.',
       recaptureCaptured: (count) => `Captured (${count}):`,
       recaptureFailed: (count) => `Failed (${count}):`,
       statusTitle: 'Manual status',
+      statusPackageTitle: (product, version, codePrefix) =>
+        `Delivery package: ${product} v${version} (${codePrefix})`,
+      statusPackageCommit: (commit) => `Delivered commit: ${commit}`,
+      statusDocHeader: (type, code, version, status) =>
+        `${type} [${code}] v${version} — ${status}`,
+      statusDocNoFiles: 'No .md files yet',
       statusChapters: (present, mandatory, total) =>
         `Mandatory chapters: ${present}/${mandatory} (${total} total chapters)`,
       statusProcedures: (count) => `Procedures: ${count}`,
@@ -391,18 +528,38 @@ Comandos:
       initSkipped: (filePath) => `Skipped (already exists): ${filePath}`,
       initDone: (created, skipped) =>
         `Initialization complete: ${created} file(s) created, ${skipped} skipped.`,
+      newMissingType: (valid) =>
+        `Specify a document type: handover new <type>. Valid types: ${valid.join(', ')}.`,
+      newRequiresManifest:
+        'The "new" command requires handover.yaml. Run "handover migrate" first.',
+      newManifestAdded: (type, manifestPath) =>
+        `Added "${type}" to ${manifestPath}.`,
+      newManifestExists: (type, manifestPath) =>
+        `"${type}" is already listed in ${manifestPath}.`,
+      newDone: (type, created, skipped) =>
+        `Document "${type}" ready: ${created} file(s) created, ${skipped} skipped.`,
+      migrateNoLegacyConfig: (legacyPath) =>
+        `Legacy config not found at ${legacyPath}.`,
+      migrateTargetExists: (targetPath) =>
+        `Migration aborted: target already exists (${targetPath}).`,
+      migrateMoved: (from, to) => `Moved: ${from} -> ${to}`,
+      migrateDone: (manifestPath) =>
+        `Migration complete. Review the <...> delivery fields in ${manifestPath}.`,
       optionRequiresArg: (opt) => `Option ${opt} requires a value.`,
       unknownOption: (cmd, opt) => `Unknown option for ${cmd}: ${opt}`,
       unknownCommand: (cmd) => `Unknown command: "${cmd}".`,
       usage: `Usage: handover <command> [options]
 
 Commands:
-  init [--dir docs/handover]                                Create config and starter template
-  lint [--dir docs/handover] [--refs]                       Validate manual, images, and structure
-  build [--dir docs/handover] [--out <path>] [--no-pdf]     Compile manual.md to Word (.docx) and PDF
-  recapture [--dir docs/handover] [--only <glob>] [--role <id>] [--headed]
+  init [--dir docs/handover]                                Create handover.yaml and starter template
+  new <type> [--dir docs/handover]                          Create documents/<type>/ and add it to the manifest
+  migrate [--dir docs/handover]                             Migrate handover.config.yaml and manual-usuario/ to handover.yaml
+  lint [<type>] [--dir docs/handover] [--refs]              Validate document(s), variables, images, and structure
+  build [<type>] [--all] [--dir docs/handover] [--out <path>] [--no-pdf]
+                                                            Compile document(s) to Word (.docx) and PDF
+  recapture [<type>] [--dir docs/handover] [--only <glob>] [--role <id>] [--headed]
                                                             Run Playwright capture recipes
-  status [--dir docs/handover]                              Show manual status summary`,
+  status [--dir docs/handover]                              Show delivery package status summary`,
     },
   },
 };

@@ -42,7 +42,7 @@ const viewportSchema = z.object({
   height: z.number().int().positive().default(800),
 });
 
-const brandSchema = z.object({
+export const brandSchema = z.object({
   primaryColor: z
     .string()
     .regex(HEX_COLOR_RE, 'Must be a 6-digit hex color like #1F3A5F')
@@ -51,7 +51,7 @@ const brandSchema = z.object({
   font: z.string().min(1).default('Calibri'),
 });
 
-const appSchema = z.object({
+export const appSchema = z.object({
   baseUrl: z.string().url().optional(),
   viewport: viewportSchema.default({ width: 1366, height: 800 }),
   roles: z.array(roleSchema).default([]),

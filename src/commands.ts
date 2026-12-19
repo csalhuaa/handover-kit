@@ -2,7 +2,28 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ConfigError, loadConfig, type HandoverConfig, type Locale } from './config.js';
+import {
+  applyGeneratedCover,
+  buildVariableContext,
+  listDocumentMarkdownFiles,
+  loadDocumentSource,
+  resolveVariables,
+  type DocumentSource,
+} from './document.js';
 import { getStrings } from './i18n.js';
+import {
+  addDocumentToManifest,
+  buildManifestYamlFromLegacy,
+  DEFAULT_MANIFEST_YAML,
+  DOCUMENT_CATALOG,
+  DOCUMENT_TYPES,
+  isDocumentType,
+  LEGACY_CONFIG_FILENAME,
+  loadPackage,
+  MANIFEST_FILENAME,
+  type LoadedPackage,
+  type ResolvedDocument,
+} from './manifest.js';
 import {
   analyzeMandatoryChapters,
   countProcedures,
@@ -36,29 +57,9 @@ const DEFAULT_IO: CliIo = {
 
 const DEFAULT_DIR = 'docs/handover';
 
-const DEFAULT_CONFIG_YAML = `# Configuración de handover-kit
-locale: es                    # es | en: textos del documento («Figura», «Tabla», «Página», «Contenido»)
-organization: "Nombre de la organización"
-author: "Equipo de entrega"
-brand:
-  primaryColor: "#1F3A5F"     # títulos y encabezados de tabla (hex de 6 dígitos)
-  # logo: assets/logo.png     # opcional; ruta relativa a docs/handover/
-  font: Calibri
-app:
-  baseUrl: http://localhost:3000
-  viewport:
-    width: 1366
-    height: 800
-  roles:                      # credenciales SOLO por variables de entorno, nunca en este archivo
-    - id: admin
-      name: Administrador
-      userEnv: HANDOVER_ADMIN_USER
-      passwordEnv: HANDOVER_ADMIN_PASSWORD
-`;
-
 const EXAMPLE_LOGIN_RECIPE = `// Receta especial de inicio de sesión para handover recapture.
 // Firma requerida: export async function login(page, { user, password })
-// Las credenciales llegan desde las variables de entorno definidas en handover.config.yaml.
+// Las credenciales llegan desde las variables de entorno definidas en handover.yaml.
 // Si la aplicación no requiere inicio de sesión (recetas sin "role", o rol sin userEnv/passwordEnv),
 // este archivo no es necesario.
 export async function login(page, { user, password }) {
@@ -74,7 +75,7 @@ const EXAMPLE_CAPTURE_RECIPE = `// Ejemplo de receta de captura para handover re
 // Este archivo termina en .example, por lo que handover recapture y lint lo ignoran.
 // Copie o renombre este archivo a "<modulo>.capture.mjs" para activarlo.
 //
-// Si usa "role" y ese rol define userEnv y passwordEnv en handover.config.yaml,
+// Si usa "role" y ese rol define userEnv y passwordEnv en handover.yaml,
 // handover recapture ejecuta primero login(page, { user, password }) desde _login.capture.mjs.
 // Si la aplicación no tiene login, omita "role" (o defina un rol sin userEnv/passwordEnv).
 export default {
@@ -82,7 +83,7 @@ export default {
   role: 'admin',
   shots: [
     {
-      // Nombre del archivo de salida: manual-usuario/assets/admin-panel.png
+      // Nombre del archivo de salida: documents/manual-usuario/assets/admin-panel.png
       name: 'admin-panel',
       // Ruta relativa a app.baseUrl
       path: '/dashboard',
@@ -107,7 +108,7 @@ export default {
 };
 `;
 
-const HANDOVER_GITIGNORE = `manual-usuario/dist/
+const HANDOVER_GITIGNORE = `documents/*/dist/
 `;
 
 const EXAMPLE_STATIC_TXT = `# Lista de imágenes estáticas (diagramas, logos, etc.) que no tienen receta en captures/.
@@ -116,12 +117,16 @@ const EXAMPLE_STATIC_TXT = `# Lista de imágenes estáticas (diagramas, logos, e
 # diagrama-flujo.png
 `;
 
+function resolveTemplateDir(type: string): string {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  return path.resolve(here, '..', 'templates', type);
+}
+
 function resolveTemplateManualPath(override?: string): string {
   if (override) {
     return path.resolve(override);
   }
-  const here = path.dirname(fileURLToPath(import.meta.url));
-  return path.resolve(here, '..', 'templates', 'manual-usuario', 'manual.md');
+  return path.join(resolveTemplateDir('manual-usuario'), 'manual.md');
 }
 
 function formatIssue(issue: Issue): string {
@@ -180,11 +185,47 @@ function parseDirOnlyArgs(
   return { dir, help };
 }
 
+function parseNewArgs(
+  args: string[],
+  locale: Locale,
+): { type?: string; dir: string; help: boolean } {
+  const cli = getStrings(locale).cli;
+  let dir = DEFAULT_DIR;
+  let type: string | undefined;
+  let help = false;
+
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === '--dir') {
+      const next = args[i + 1];
+      if (!next || next.startsWith('--')) {
+        throw new Error(cli.optionRequiresArg('--dir'));
+      }
+      dir = next;
+      i++;
+    } else if (arg.startsWith('--dir=')) {
+      dir = arg.slice('--dir='.length);
+    } else if (arg === '--help' || arg === '-h') {
+      help = true;
+    } else if (arg.startsWith('-')) {
+      throw new Error(cli.unknownOption('new', arg));
+    } else if (!type) {
+      type = arg;
+    } else {
+      throw new Error(cli.unknownOption('new', arg));
+    }
+  }
+
+  return { type, dir, help };
+}
+
 function parseBuildArgs(
   args: string[],
   locale: Locale,
-): { dir: string; out?: string; noPdf: boolean; help: boolean } {
+): { type?: string; all: boolean; dir: string; out?: string; noPdf: boolean; help: boolean } {
   const cli = getStrings(locale).cli;
+  let type: string | undefined;
+  let all = false;
   let dir = DEFAULT_DIR;
   let out: string | undefined;
   let noPdf = false;
@@ -210,23 +251,67 @@ function parseBuildArgs(
       i++;
     } else if (arg.startsWith('--out=')) {
       out = arg.slice('--out='.length);
+    } else if (arg === '--all') {
+      all = true;
     } else if (arg === '--no-pdf') {
       noPdf = true;
     } else if (arg === '--help' || arg === '-h') {
       help = true;
+    } else if (arg.startsWith('-')) {
+      throw new Error(cli.unknownOption('build', arg));
+    } else if (!type) {
+      type = arg;
     } else {
       throw new Error(cli.unknownOption('build', arg));
     }
   }
 
-  return { dir, out, noPdf, help };
+  return { type, all, dir, out, noPdf, help };
+}
+
+function parseLintArgs(
+  args: string[],
+  locale: Locale,
+): { type?: string; dir: string; refs: boolean; help: boolean } {
+  const cli = getStrings(locale).cli;
+  let type: string | undefined;
+  let dir = DEFAULT_DIR;
+  let refs = false;
+  let help = false;
+
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === '--dir') {
+      const next = args[i + 1];
+      if (!next || next.startsWith('--')) {
+        throw new Error(cli.optionRequiresArg('--dir'));
+      }
+      dir = next;
+      i++;
+    } else if (arg.startsWith('--dir=')) {
+      dir = arg.slice('--dir='.length);
+    } else if (arg === '--refs') {
+      refs = true;
+    } else if (arg === '--help' || arg === '-h') {
+      help = true;
+    } else if (arg.startsWith('-')) {
+      throw new Error(cli.unknownOption('lint', arg));
+    } else if (!type) {
+      type = arg;
+    } else {
+      throw new Error(cli.unknownOption('lint', arg));
+    }
+  }
+
+  return { type, dir, refs, help };
 }
 
 function parseRecaptureArgs(
   args: string[],
   locale: Locale,
-): { dir: string; only?: string; role?: string; headed: boolean; help: boolean } {
+): { type?: string; dir: string; only?: string; role?: string; headed: boolean; help: boolean } {
   const cli = getStrings(locale).cli;
+  let type: string | undefined;
   let dir = DEFAULT_DIR;
   let only: string | undefined;
   let role: string | undefined;
@@ -266,21 +351,76 @@ function parseRecaptureArgs(
       headed = true;
     } else if (arg === '--help' || arg === '-h') {
       help = true;
+    } else if (arg.startsWith('-')) {
+      throw new Error(cli.unknownOption('recapture', arg));
+    } else if (!type) {
+      type = arg;
     } else {
       throw new Error(cli.unknownOption('recapture', arg));
     }
   }
 
-  return { dir, only, role, headed, help };
+  return { type, dir, only, role, headed, help };
 }
 
 function detectLocaleFromDir(configDir: string): Locale {
   try {
-    const cfg = loadConfig(path.join(configDir, 'handover.config.yaml'));
-    return cfg.locale;
+    return loadPackage(configDir).config.locale;
   } catch {
     return 'es';
   }
+}
+
+function warnIfLegacy(pkg: LoadedPackage, io: CliIo): void {
+  if (pkg.mode === 'legacy') {
+    io.warn(getStrings(pkg.config.locale).cli.legacyDeprecationNotice);
+  }
+}
+
+function copyDirNoOverwrite(
+  srcDir: string,
+  destDir: string,
+  cli: ReturnType<typeof getStrings>['cli'],
+  io: CliIo,
+): { created: number; skipped: number } {
+  let created = 0;
+  let skipped = 0;
+  fs.mkdirSync(destDir, { recursive: true });
+
+  for (const entry of fs.readdirSync(srcDir, { withFileTypes: true })) {
+    const srcPath = path.join(srcDir, entry.name);
+    const destPath = path.join(destDir, entry.name);
+    if (entry.isDirectory()) {
+      const sub = copyDirNoOverwrite(srcPath, destPath, cli, io);
+      created += sub.created;
+      skipped += sub.skipped;
+    } else if (entry.isFile()) {
+      if (fs.existsSync(destPath)) {
+        io.log(cli.initSkipped(destPath));
+        skipped++;
+      } else {
+        fs.copyFileSync(srcPath, destPath);
+        io.log(cli.initCreated(destPath));
+        created++;
+      }
+    }
+  }
+
+  return { created, skipped };
+}
+
+function buildMinimalSkeleton(type: keyof typeof DOCUMENT_CATALOG, locale: Locale): string {
+  const strings = getStrings(locale);
+  const title = DOCUMENT_CATALOG[type].titles[locale];
+  return `# ${title}
+# {{product.name}}
+
+[[TOC]]
+
+## 1. ${strings.newSkeletonChapter}
+
+${strings.newSkeletonBody}
+`;
 }
 
 export async function runInit(args: string[], deps: CliDeps = {}): Promise<number> {
@@ -295,7 +435,7 @@ export async function runInit(args: string[], deps: CliDeps = {}): Promise<numbe
   const locale = detectLocaleFromDir(configDir);
   const cli = getStrings(locale).cli;
 
-  const manualDir = path.join(configDir, 'manual-usuario');
+  const manualDir = path.join(configDir, 'documents', 'manual-usuario');
   const assetsDir = path.join(manualDir, 'assets');
   const capturesDir = path.join(manualDir, 'captures');
 
@@ -306,7 +446,7 @@ export async function runInit(args: string[], deps: CliDeps = {}): Promise<numbe
   const templateContent = fs.readFileSync(templateManualPath, 'utf8');
 
   const filesToWrite: Array<{ target: string; content: string }> = [
-    { target: path.join(configDir, 'handover.config.yaml'), content: DEFAULT_CONFIG_YAML },
+    { target: path.join(configDir, MANIFEST_FILENAME), content: DEFAULT_MANIFEST_YAML },
     { target: path.join(configDir, '.gitignore'), content: HANDOVER_GITIGNORE },
     { target: path.join(manualDir, 'manual.md'), content: templateContent },
     { target: path.join(capturesDir, '_login.capture.mjs'), content: EXAMPLE_LOGIN_RECIPE },
@@ -333,198 +473,438 @@ export async function runInit(args: string[], deps: CliDeps = {}): Promise<numbe
   return 0;
 }
 
-function parseLintArgs(
-  args: string[],
-  locale: Locale,
-): { dir: string; refs: boolean; help: boolean } {
-  const cli = getStrings(locale).cli;
-  let dir = DEFAULT_DIR;
-  let refs = false;
-  let help = false;
-
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i];
-    if (arg === '--dir') {
-      const next = args[i + 1];
-      if (!next || next.startsWith('--')) {
-        throw new Error(cli.optionRequiresArg('--dir'));
-      }
-      dir = next;
-      i++;
-    } else if (arg.startsWith('--dir=')) {
-      dir = arg.slice('--dir='.length);
-    } else if (arg === '--refs') {
-      refs = true;
-    } else if (arg === '--help' || arg === '-h') {
-      help = true;
-    } else {
-      throw new Error(cli.unknownOption('lint', arg));
-    }
-  }
-
-  return { dir, refs, help };
-}
-
-export async function runLint(args: string[], deps: CliDeps = {}): Promise<number> {
+export async function runNew(args: string[], deps: CliDeps = {}): Promise<number> {
   const io = deps.io ?? DEFAULT_IO;
-  const { dir, refs, help } = parseLintArgs(args, 'es');
+  const { type, dir, help } = parseNewArgs(args, 'es');
   if (help) {
     io.log(getStrings('es').cli.usage);
     return 0;
   }
 
   const configDir = path.resolve(dir);
-  const configPath = path.join(configDir, 'handover.config.yaml');
-  const manualDir = path.join(configDir, 'manual-usuario');
-  const manualPath = path.join(manualDir, 'manual.md');
+  const locale = detectLocaleFromDir(configDir);
+  const cli = getStrings(locale).cli;
 
+  if (!type) {
+    io.error(cli.newMissingType([...DOCUMENT_TYPES]));
+    return 1;
+  }
+
+  if (!isDocumentType(type)) {
+    io.error(cli.invalidDocType(type, [...DOCUMENT_TYPES]));
+    return 1;
+  }
+
+  const pkg = loadPackage(configDir);
+  if (pkg.mode !== 'manifest') {
+    io.error(getStrings(pkg.config.locale).cli.newRequiresManifest);
+    return 1;
+  }
+
+  const pkgCli = getStrings(pkg.config.locale).cli;
+  const docDir = path.join(configDir, 'documents', type);
+  const assetsDir = path.join(docDir, 'assets');
+  fs.mkdirSync(assetsDir, { recursive: true });
+
+  let created = 0;
+  let skipped = 0;
+
+  const templateDir = resolveTemplateDir(type);
+  if (fs.existsSync(templateDir) && fs.statSync(templateDir).isDirectory()) {
+    const res = copyDirNoOverwrite(templateDir, docDir, pkgCli, io);
+    created += res.created;
+    skipped += res.skipped;
+  } else {
+    const existingMd = listDocumentMarkdownFiles(docDir);
+    const targetMd = path.join(docDir, 'manual.md');
+    if (existingMd.length > 0 || fs.existsSync(targetMd)) {
+      io.log(pkgCli.initSkipped(targetMd));
+      skipped++;
+    } else {
+      fs.writeFileSync(targetMd, buildMinimalSkeleton(type, pkg.config.locale), 'utf8');
+      io.log(pkgCli.initCreated(targetMd));
+      created++;
+    }
+  }
+
+  const added = addDocumentToManifest(pkg.configPath, {
+    type,
+    version: '1.0',
+    status: 'draft',
+  });
+  if (added) {
+    io.log(pkgCli.newManifestAdded(type, pkg.configPath));
+  } else {
+    io.log(pkgCli.newManifestExists(type, pkg.configPath));
+  }
+
+  io.log(pkgCli.newDone(type, created, skipped));
+  return 0;
+}
+
+export async function runMigrate(args: string[], deps: CliDeps = {}): Promise<number> {
+  const io = deps.io ?? DEFAULT_IO;
+  const { dir, help } = parseDirOnlyArgs('migrate', args, 'es');
+  if (help) {
+    io.log(getStrings('es').cli.usage);
+    return 0;
+  }
+
+  const configDir = path.resolve(dir);
+  const legacyConfigPath = path.join(configDir, LEGACY_CONFIG_FILENAME);
+  const legacyManualDir = path.join(configDir, 'manual-usuario');
+  const manifestPath = path.join(configDir, MANIFEST_FILENAME);
+  const targetDocumentsDir = path.join(configDir, 'documents');
+  const targetManualDir = path.join(targetDocumentsDir, 'manual-usuario');
+
+  if (!fs.existsSync(legacyConfigPath)) {
+    io.error(getStrings('es').cli.migrateNoLegacyConfig(legacyConfigPath));
+    return 1;
+  }
+
+  const config = loadConfig(legacyConfigPath);
+  const cli = getStrings(config.locale).cli;
+
+  if (fs.existsSync(manifestPath)) {
+    io.error(cli.migrateTargetExists(manifestPath));
+    return 1;
+  }
+
+  if (fs.existsSync(legacyManualDir) && fs.existsSync(targetManualDir)) {
+    io.error(cli.migrateTargetExists(targetManualDir));
+    return 1;
+  }
+
+  const manifestYaml = buildManifestYamlFromLegacy(config);
+  fs.writeFileSync(manifestPath, manifestYaml, 'utf8');
+  fs.unlinkSync(legacyConfigPath);
+  io.log(cli.migrateMoved(legacyConfigPath, manifestPath));
+
+  if (fs.existsSync(legacyManualDir)) {
+    fs.mkdirSync(targetDocumentsDir, { recursive: true });
+    fs.renameSync(legacyManualDir, targetManualDir);
+    io.log(cli.migrateMoved(legacyManualDir, targetManualDir));
+  }
+
+  io.log(cli.migrateDone(manifestPath));
+  return 0;
+}
+
+function selectDocumentsForBuild(
+  pkg: LoadedPackage,
+  type: string | undefined,
+  all: boolean,
+  out: string | undefined,
+  io: CliIo,
+): ResolvedDocument[] | null {
+  const cli = getStrings(pkg.config.locale).cli;
+
+  if (all) {
+    if (pkg.documents.length === 0) {
+      io.error(cli.buildNoDocuments);
+      return null;
+    }
+    if (out && pkg.documents.length > 1) {
+      io.error(cli.buildOutWithAllError);
+      return null;
+    }
+    return pkg.documents;
+  }
+
+  if (type) {
+    const found = pkg.documents.find((d) => d.type === type);
+    if (!found) {
+      io.error(cli.docNotInManifest(type, pkg.documents.map((d) => d.type)));
+      return null;
+    }
+    return [found];
+  }
+
+  if (pkg.documents.length === 0) {
+    io.error(cli.buildNoDocuments);
+    return null;
+  }
+
+  if (pkg.documents.length > 1) {
+    io.error(cli.buildSelectDocError(pkg.documents.map((d) => d.type)));
+    return null;
+  }
+
+  return [pkg.documents[0]];
+}
+
+function prepareDocument(
+  pkg: LoadedPackage,
+  doc: ResolvedDocument,
+  source: DocumentSource,
+) {
+  const locale = pkg.config.locale;
+  const context = buildVariableContext(pkg, doc);
+  const { markdown: resolvedMarkdown, errors: varErrors } = resolveVariables(source, context, locale);
+  const parsed = parseManual(resolvedMarkdown);
+  applyGeneratedCover(parsed, pkg, doc);
+  const varIssues: Issue[] = varErrors.map((err) => ({
+    code: 'unresolved-variable',
+    file: err.file,
+    line: err.line,
+    message: err.message,
+  }));
+  return { resolvedMarkdown, parsed, varIssues };
+}
+
+export async function runLint(args: string[], deps: CliDeps = {}): Promise<number> {
+  const io = deps.io ?? DEFAULT_IO;
+  const { type, dir, refs, help } = parseLintArgs(args, 'es');
+  if (help) {
+    io.log(getStrings('es').cli.usage);
+    return 0;
+  }
+
+  const configDir = path.resolve(dir);
+
+  let pkg: LoadedPackage | undefined;
   let config: HandoverConfig | undefined;
   let locale: Locale = 'es';
   try {
-    config = loadConfig(configPath);
+    pkg = loadPackage(configDir);
+    config = pkg.config;
     locale = config.locale;
+    warnIfLegacy(pkg, io);
   } catch {
+    pkg = undefined;
     config = undefined;
   }
 
   const cli = getStrings(locale).cli;
 
-  if (!fs.existsSync(manualPath)) {
-    io.error(cli.manualNotFound(manualPath));
+  if (!pkg) {
+    const manualDir = path.join(configDir, 'manual-usuario');
+    const source = loadDocumentSource(manualDir, 'manual-usuario');
+    if (!source) {
+      io.error(cli.manualNotFound(manualDir));
+      return 1;
+    }
+    const parsed = parseManual(source.markdown);
+    const result = await lintManual({
+      dir: configDir,
+      config: undefined,
+      ast: parsed,
+      markdownText: source.markdown,
+      docRelDir: 'manual-usuario',
+      sourceMap: source.sourceMap,
+      configRelFile: fs.existsSync(path.join(configDir, MANIFEST_FILENAME))
+        ? MANIFEST_FILENAME
+        : LEGACY_CONFIG_FILENAME,
+    });
+    printGroupedIssues(result.errors, result.warnings, locale, io);
+    io.log(cli.lintSummary(result.errors.length, result.warnings.length));
+    return result.errors.length > 0 ? 1 : 0;
+  }
+
+  let targets: ResolvedDocument[];
+  if (type) {
+    const found = pkg.documents.find((d) => d.type === type);
+    if (!found) {
+      io.error(cli.docNotInManifest(type, pkg.documents.map((d) => d.type)));
+      return 1;
+    }
+    targets = [found];
+  } else {
+    targets = pkg.documents;
+  }
+
+  if (targets.length === 0) {
+    io.error(cli.buildNoDocuments);
     return 1;
   }
 
-  const markdown = fs.readFileSync(manualPath, 'utf8');
-  const parsed = parseManual(markdown);
-  const result = await lintManual({
-    dir: configDir,
-    config,
-    ast: parsed,
-    markdownText: markdown,
-  });
+  let totalErrors = 0;
+  let totalWarnings = 0;
 
-  if (result.errors.length === 0 && result.warnings.length === 0) {
-    io.log(cli.lintClean);
-  } else {
-    printGroupedIssues(result.errors, result.warnings, locale, io);
-    io.log(cli.lintSummary(result.errors.length, result.warnings.length));
-  }
+  for (const doc of targets) {
+    const source = loadDocumentSource(doc.dir, doc.relDir);
+    if (!source) {
+      io.error(cli.manualNotFound(doc.dir));
+      totalErrors++;
+      continue;
+    }
 
-  if (refs) {
-    if (result.references.length === 0) {
-      io.log(cli.refsNone);
+    const { resolvedMarkdown, parsed, varIssues } = prepareDocument(pkg, doc, source);
+    const result = await lintManual({
+      dir: configDir,
+      config,
+      ast: parsed,
+      markdownText: resolvedMarkdown,
+      docRelDir: doc.relDir,
+      sourceMap: source.sourceMap,
+      configRelFile: pkg.configFile,
+      docType: doc.type,
+    });
+
+    const errors = [...varIssues, ...result.errors];
+    const warnings = result.warnings;
+    totalErrors += errors.length;
+    totalWarnings += warnings.length;
+
+    if (targets.length > 1) {
+      io.log(cli.statusDocHeader(doc.type, doc.code, doc.version, getStrings(locale).documentStatuses[doc.status]));
+    }
+
+    if (errors.length === 0 && warnings.length === 0) {
+      io.log(cli.lintClean);
     } else {
-      io.log(`${cli.refsHeading} (${result.references.length}):`);
-      for (const ref of result.references) {
-        const resolved = ref.target ?? cli.refUnresolved;
-        io.log(`  ${ref.file}:${ref.line}  ${ref.raw} -> ${resolved}`);
+      printGroupedIssues(errors, warnings, locale, io);
+      io.log(cli.lintSummary(errors.length, warnings.length));
+    }
+
+    if (refs) {
+      if (result.references.length === 0) {
+        io.log(cli.refsNone);
+      } else {
+        io.log(`${cli.refsHeading} (${result.references.length}):`);
+        for (const ref of result.references) {
+          const resolved = ref.target ?? cli.refUnresolved;
+          io.log(`  ${ref.file}:${ref.line}  ${ref.raw} -> ${resolved}`);
+        }
       }
     }
   }
 
-  return result.errors.length > 0 ? 1 : 0;
+  return totalErrors > 0 ? 1 : 0;
 }
 
 export async function runBuild(args: string[], deps: CliDeps = {}): Promise<number> {
   const io = deps.io ?? DEFAULT_IO;
-  const { dir, out, noPdf, help } = parseBuildArgs(args, 'es');
+  const { type, all, dir, out, noPdf, help } = parseBuildArgs(args, 'es');
   if (help) {
     io.log(getStrings('es').cli.usage);
     return 0;
   }
 
   const configDir = path.resolve(dir);
-  const configPath = path.join(configDir, 'handover.config.yaml');
-  const manualDir = path.join(configDir, 'manual-usuario');
-  const manualPath = path.join(manualDir, 'manual.md');
-  const outPath = out
-    ? path.resolve(out)
-    : path.join(manualDir, 'dist', 'manual.docx');
+  const pkg = loadPackage(configDir);
+  warnIfLegacy(pkg, io);
 
-  const config = loadConfig(configPath);
-  const cli = getStrings(config.locale).cli;
-
-  if (!fs.existsSync(manualPath)) {
-    io.error(cli.manualNotFound(manualPath));
+  const cli = getStrings(pkg.config.locale).cli;
+  const targets = selectDocumentsForBuild(pkg, type, all, out, io);
+  if (!targets) {
     return 1;
   }
 
-  const markdown = fs.readFileSync(manualPath, 'utf8');
-  const parsed = parseManual(markdown);
+  let failed = false;
 
-  const lintResult = await lintManual({
-    dir: configDir,
-    config,
-    ast: parsed,
-    markdownText: markdown,
-  });
+  for (const doc of targets) {
+    const source = loadDocumentSource(doc.dir, doc.relDir);
+    if (!source) {
+      io.error(cli.manualNotFound(doc.dir));
+      failed = true;
+      continue;
+    }
 
-  if (lintResult.errors.length > 0) {
-    printGroupedIssues(lintResult.errors, [], config.locale, io);
-    io.error(cli.buildAbortedLint(lintResult.errors.length));
-    return 1;
+    const { resolvedMarkdown, parsed, varIssues } = prepareDocument(pkg, doc, source);
+
+    if (varIssues.length > 0) {
+      printGroupedIssues(varIssues, [], pkg.config.locale, io);
+      io.error(cli.buildAbortedVars(varIssues.length));
+      failed = true;
+      continue;
+    }
+
+    const lintResult = await lintManual({
+      dir: configDir,
+      config: pkg.config,
+      ast: parsed,
+      markdownText: resolvedMarkdown,
+      docRelDir: doc.relDir,
+      sourceMap: source.sourceMap,
+      configRelFile: pkg.configFile,
+      docType: doc.type,
+    });
+
+    if (lintResult.errors.length > 0) {
+      printGroupedIssues(lintResult.errors, [], pkg.config.locale, io);
+      io.error(cli.buildAbortedLint(lintResult.errors.length));
+      failed = true;
+      continue;
+    }
+
+    if (lintResult.warnings.length > 0) {
+      io.warn(cli.buildWarningsCount(lintResult.warnings.length));
+    }
+
+    const outPath = out
+      ? path.resolve(out)
+      : path.join(doc.dir, 'dist', 'manual.docx');
+
+    const buffer = await renderDocx({
+      manual: parsed,
+      config: pkg.config,
+      manualDir: doc.dir,
+      configDir,
+    });
+
+    fs.mkdirSync(path.dirname(outPath), { recursive: true });
+    fs.writeFileSync(outPath, buffer);
+
+    io.log(cli.buildSuccess(outPath, parsed.counts));
+
+    if (!noPdf) {
+      const pdfPath = /\.docx$/i.test(outPath)
+        ? outPath.replace(/\.docx$/i, '.pdf')
+        : `${outPath}.pdf`;
+      const convertPdf = deps.convertPdf ?? ((d, p) => convertDocxToPdf(d, p));
+      const pdfResult = await convertPdf(outPath, pdfPath);
+      io.log(cli.pdfResult(pdfResult.method));
+    }
   }
 
-  if (lintResult.warnings.length > 0) {
-    io.warn(cli.buildWarningsCount(lintResult.warnings.length));
-  }
-
-  const buffer = await renderDocx({
-    manual: parsed,
-    config,
-    manualDir,
-    configDir,
-  });
-
-  fs.mkdirSync(path.dirname(outPath), { recursive: true });
-  fs.writeFileSync(outPath, buffer);
-
-  io.log(cli.buildSuccess(outPath, parsed.counts));
-
-  if (!noPdf) {
-    const pdfPath = /\.docx$/i.test(outPath)
-      ? outPath.replace(/\.docx$/i, '.pdf')
-      : `${outPath}.pdf`;
-    const convertPdf = deps.convertPdf ?? ((d, p) => convertDocxToPdf(d, p));
-    const pdfResult = await convertPdf(outPath, pdfPath);
-    io.log(cli.pdfResult(pdfResult.method));
-  }
-
-  return 0;
+  return failed ? 1 : 0;
 }
 
 export async function runRecaptureCommand(args: string[], deps: CliDeps = {}): Promise<number> {
   const io = deps.io ?? DEFAULT_IO;
-  const { dir, only, role, headed, help } = parseRecaptureArgs(args, 'es');
+  const { type, dir, only, role, headed, help } = parseRecaptureArgs(args, 'es');
   if (help) {
     io.log(getStrings('es').cli.usage);
     return 0;
   }
 
   const configDir = path.resolve(dir);
-  const configPath = path.join(configDir, 'handover.config.yaml');
-  const manualDir = path.join(configDir, 'manual-usuario');
+  const pkg = loadPackage(configDir);
+  warnIfLegacy(pkg, io);
 
-  const config = loadConfig(configPath);
-  const cli = getStrings(config.locale).cli;
+  const cli = getStrings(pkg.config.locale).cli;
+  const docType = type ?? 'manual-usuario';
 
-  if (!config.app.baseUrl) {
-    io.error(cli.recaptureMissingBaseUrl);
+  if (!pkg.config.app.baseUrl) {
+    io.error(cli.recaptureMissingBaseUrl(pkg.configFile));
     return 1;
+  }
+
+  let docDir: string;
+  if (pkg.mode === 'legacy') {
+    docDir = path.join(configDir, 'manual-usuario');
+  } else {
+    const found = pkg.documents.find((d) => d.type === docType);
+    if (!found) {
+      io.error(cli.docNotInManifest(docType, pkg.documents.map((d) => d.type)));
+      return 1;
+    }
+    docDir = found.dir;
   }
 
   const recaptureFn = deps.recapture ?? runRecapture;
   const result = await recaptureFn({
-    manualDir,
+    manualDir: docDir,
     app: {
-      baseUrl: config.app.baseUrl,
-      viewport: config.app.viewport,
-      roles: config.app.roles,
+      baseUrl: pkg.config.app.baseUrl,
+      viewport: pkg.config.app.viewport,
+      roles: pkg.config.app.roles,
     },
     only,
     role,
     headless: !headed,
-    locale: config.locale,
+    locale: pkg.config.locale,
   });
 
   if (result.captured.length === 0 && result.failed.length === 0) {
@@ -559,56 +939,128 @@ export async function runStatus(args: string[], deps: CliDeps = {}): Promise<num
   }
 
   const configDir = path.resolve(dir);
-  const configPath = path.join(configDir, 'handover.config.yaml');
-  const manualDir = path.join(configDir, 'manual-usuario');
-  const manualPath = path.join(manualDir, 'manual.md');
+  const pkg = loadPackage(configDir);
+  warnIfLegacy(pkg, io);
 
-  const config = loadConfig(configPath);
-  const cli = getStrings(config.locale).cli;
+  const strings = getStrings(pkg.config.locale);
+  const cli = strings.cli;
 
-  if (!fs.existsSync(manualPath)) {
-    io.error(cli.manualNotFound(manualPath));
-    return 1;
-  }
-
-  const markdown = fs.readFileSync(manualPath, 'utf8');
-  const parsed = parseManual(markdown);
-  const lintResult = await lintManual({
-    dir: configDir,
-    config,
-    ast: parsed,
-    markdownText: markdown,
-  });
-
-  const chapters = analyzeMandatoryChapters(parsed, config);
-  const proceduresCount = countProcedures(parsed, config.locale);
-
-  let recipesCount = 0;
-  const capturesDir = path.join(manualDir, 'captures');
-  if (fs.existsSync(capturesDir) && fs.statSync(capturesDir).isDirectory()) {
-    try {
-      const shots = await listRecipeShots(manualDir, config.locale);
-      recipesCount = shots.length;
-    } catch {
-      recipesCount = 0;
+  if (pkg.mode === 'legacy') {
+    const doc = pkg.documents[0];
+    const source = loadDocumentSource(doc.dir, doc.relDir);
+    if (!source) {
+      io.error(cli.manualNotFound(doc.dir));
+      return 1;
     }
+
+    const parsed = parseManual(source.markdown);
+    const lintResult = await lintManual({
+      dir: configDir,
+      config: pkg.config,
+      ast: parsed,
+      markdownText: source.markdown,
+      docRelDir: doc.relDir,
+      sourceMap: source.sourceMap,
+      configRelFile: pkg.configFile,
+      docType: doc.type,
+    });
+
+    const chapters = analyzeMandatoryChapters(parsed, pkg.config);
+    const proceduresCount = countProcedures(parsed, pkg.config.locale);
+
+    let recipesCount = 0;
+    const capturesDir = path.join(doc.dir, 'captures');
+    if (fs.existsSync(capturesDir) && fs.statSync(capturesDir).isDirectory()) {
+      try {
+        const shots = await listRecipeShots(doc.dir, pkg.config.locale);
+        recipesCount = shots.length;
+      } catch {
+        recipesCount = 0;
+      }
+    }
+
+    const docxPath = path.join(doc.dir, 'dist', 'manual.docx');
+    let lastBuildDate: string | null = null;
+    if (fs.existsSync(docxPath)) {
+      lastBuildDate = fs.statSync(docxPath).mtime.toISOString();
+    }
+
+    io.log(cli.statusTitle);
+    io.log(`  ${cli.statusChapters(chapters.present.length, chapters.required.length, parsed.counts.chapters)}`);
+    io.log(`  ${cli.statusProcedures(proceduresCount)}`);
+    io.log(`  ${cli.statusFigures(parsed.counts.figures)}`);
+    io.log(`  ${cli.statusTables(parsed.counts.tables)}`);
+    io.log(`  ${cli.statusCallouts(parsed.counts.callouts)}`);
+    io.log(`  ${cli.statusLint(lintResult.errors.length, lintResult.warnings.length)}`);
+    io.log(`  ${cli.statusRecipes(recipesCount)}`);
+    io.log(`  ${cli.statusLastBuild(lastBuildDate)}`);
+    return 0;
   }
 
-  const docxPath = path.join(manualDir, 'dist', 'manual.docx');
-  let lastBuildDate: string | null = null;
-  if (fs.existsSync(docxPath)) {
-    lastBuildDate = fs.statSync(docxPath).mtime.toISOString();
+  const manifest = pkg.manifest!;
+  io.log(
+    cli.statusPackageTitle(
+      manifest.delivery.product.name,
+      manifest.delivery.product.version,
+      manifest.delivery.codePrefix,
+    ),
+  );
+  if (manifest.delivery.source?.commit) {
+    io.log(`  ${cli.statusPackageCommit(manifest.delivery.source.commit)}`);
   }
 
-  io.log(cli.statusTitle);
-  io.log(`  ${cli.statusChapters(chapters.present.length, chapters.required.length, parsed.counts.chapters)}`);
-  io.log(`  ${cli.statusProcedures(proceduresCount)}`);
-  io.log(`  ${cli.statusFigures(parsed.counts.figures)}`);
-  io.log(`  ${cli.statusTables(parsed.counts.tables)}`);
-  io.log(`  ${cli.statusCallouts(parsed.counts.callouts)}`);
-  io.log(`  ${cli.statusLint(lintResult.errors.length, lintResult.warnings.length)}`);
-  io.log(`  ${cli.statusRecipes(recipesCount)}`);
-  io.log(`  ${cli.statusLastBuild(lastBuildDate)}`);
+  for (const doc of pkg.documents) {
+    const statusLabel = strings.documentStatuses[doc.status];
+    io.log('');
+    io.log(cli.statusDocHeader(doc.type, doc.code, doc.version, statusLabel));
+
+    const docxPath = path.join(doc.dir, 'dist', 'manual.docx');
+    const lastBuildDate = fs.existsSync(docxPath)
+      ? fs.statSync(docxPath).mtime.toISOString()
+      : null;
+
+    const source = loadDocumentSource(doc.dir, doc.relDir);
+    if (!source) {
+      io.log(`  ${cli.statusDocNoFiles}`);
+      io.log(`  ${cli.statusLastBuild(lastBuildDate)}`);
+      continue;
+    }
+
+    const { resolvedMarkdown, parsed, varIssues } = prepareDocument(pkg, doc, source);
+    const lintResult = await lintManual({
+      dir: configDir,
+      config: pkg.config,
+      ast: parsed,
+      markdownText: resolvedMarkdown,
+      docRelDir: doc.relDir,
+      sourceMap: source.sourceMap,
+      configRelFile: pkg.configFile,
+      docType: doc.type,
+    });
+
+    if (doc.type === 'manual-usuario') {
+      const chapters = analyzeMandatoryChapters(parsed, pkg.config);
+      io.log(`  ${cli.statusChapters(chapters.present.length, chapters.required.length, parsed.counts.chapters)}`);
+    }
+    io.log(`  ${cli.statusProcedures(countProcedures(parsed, pkg.config.locale))}`);
+    io.log(`  ${cli.statusFigures(parsed.counts.figures)}`);
+    io.log(`  ${cli.statusTables(parsed.counts.tables)}`);
+    io.log(`  ${cli.statusCallouts(parsed.counts.callouts)}`);
+    io.log(`  ${cli.statusLint(varIssues.length + lintResult.errors.length, lintResult.warnings.length)}`);
+
+    let recipesCount = 0;
+    const capturesDir = path.join(doc.dir, 'captures');
+    if (fs.existsSync(capturesDir) && fs.statSync(capturesDir).isDirectory()) {
+      try {
+        const shots = await listRecipeShots(doc.dir, pkg.config.locale);
+        recipesCount = shots.length;
+      } catch {
+        recipesCount = 0;
+      }
+    }
+    io.log(`  ${cli.statusRecipes(recipesCount)}`);
+    io.log(`  ${cli.statusLastBuild(lastBuildDate)}`);
+  }
 
   return 0;
 }
@@ -627,6 +1079,10 @@ export async function runCli(argv: string[], deps: CliDeps = {}): Promise<number
     switch (command) {
       case 'init':
         return await runInit(rest, deps);
+      case 'new':
+        return await runNew(rest, deps);
+      case 'migrate':
+        return await runMigrate(rest, deps);
       case 'lint':
         return await runLint(rest, deps);
       case 'build':
