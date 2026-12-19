@@ -9,6 +9,15 @@ import {
 } from './check.js';
 import { ConfigError, loadConfig, type HandoverConfig, type Locale } from './config.js';
 import {
+  DEPENDENCIES_REL_PATH,
+  extractDependencies,
+  loadDependenciesData,
+  loadDependenciesNotes,
+  summarizeDependencies,
+  type DependenciesData,
+  type DependenciesNotes,
+} from './dependencies.js';
+import {
   listDocumentMarkdownFiles,
   loadDocumentSource,
   prepareDocument,
@@ -425,6 +434,68 @@ function parseResultsArgs(
   };
 }
 
+function parseExtractArgs(
+  args: string[],
+  locale: Locale,
+): { subcommand?: string; dir: string; spdx?: string; cyclonedx?: string; help: boolean } {
+  const cli = getStrings(locale).cli;
+  let dir = DEFAULT_DIR;
+  let spdx: string | undefined;
+  let cyclonedx: string | undefined;
+  let help = false;
+  const positional: string[] = [];
+
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === '--dir') {
+      const next = args[i + 1];
+      if (!next || next.startsWith('--')) {
+        throw new Error(cli.optionRequiresArg('--dir'));
+      }
+      dir = next;
+      i++;
+    } else if (arg.startsWith('--dir=')) {
+      dir = arg.slice('--dir='.length);
+    } else if (arg === '--spdx') {
+      const next = args[i + 1];
+      if (!next || next.startsWith('--')) {
+        throw new Error(cli.optionRequiresArg('--spdx'));
+      }
+      spdx = next;
+      i++;
+    } else if (arg.startsWith('--spdx=')) {
+      spdx = arg.slice('--spdx='.length);
+    } else if (arg === '--cyclonedx') {
+      const next = args[i + 1];
+      if (!next || next.startsWith('--')) {
+        throw new Error(cli.optionRequiresArg('--cyclonedx'));
+      }
+      cyclonedx = next;
+      i++;
+    } else if (arg.startsWith('--cyclonedx=')) {
+      cyclonedx = arg.slice('--cyclonedx='.length);
+    } else if (arg === '--help' || arg === '-h') {
+      help = true;
+    } else if (arg.startsWith('-')) {
+      throw new Error(cli.unknownOption('extract', arg));
+    } else {
+      positional.push(arg);
+    }
+  }
+
+  if (positional.length > 1) {
+    throw new Error(cli.unknownOption('extract', positional[1]));
+  }
+
+  return {
+    subcommand: positional[0],
+    dir,
+    spdx,
+    cyclonedx,
+    help,
+  };
+}
+
 function parseCheckArgs(
   args: string[],
   locale: Locale,
@@ -808,13 +879,22 @@ function selectDocumentsForBuild(
 function loadPackageData(pkg: LoadedPackage): {
   findings: Finding[];
   results: StoredTestResult[];
+  dependencies: DependenciesData | null;
+  dependencyNotes: DependenciesNotes;
 } {
   if (pkg.mode !== 'manifest') {
-    return { findings: [], results: [] };
+    return {
+      findings: [],
+      results: [],
+      dependencies: null,
+      dependencyNotes: { purposes: {}, exceptions: {} },
+    };
   }
   const findings = loadFindings(path.join(pkg.dir, FINDINGS_FILENAME), pkg.config.locale);
   const results = loadAllResults(pkg.dir, pkg.config.locale);
-  return { findings, results };
+  const dependencies = loadDependenciesData(pkg.dir, pkg.config.locale);
+  const dependencyNotes = loadDependenciesNotes(pkg.dir, pkg.config.locale);
+  return { findings, results, dependencies, dependencyNotes };
 }
 
 export async function runLint(args: string[], deps: CliDeps = {}): Promise<number> {
@@ -1228,6 +1308,22 @@ export async function runStatus(args: string[], deps: CliDeps = {}): Promise<num
     }
   }
 
+  if (!pkgData.dependencies) {
+    io.log(`  ${cli.statusDataNone}`);
+  } else {
+    io.log(`  ${cli.statusDataHeading}`);
+    const depSummary = summarizeDependencies(pkgData.dependencies);
+    io.log(
+      `  ${cli.statusDataDependenciesLine(
+        DEPENDENCIES_REL_PATH,
+        depSummary,
+        pkgData.dependencies.commit.slice(0, 7),
+        formatResultDate(pkgData.dependencies.extractedAt, pkg.config.locale),
+        pkgData.dependencies.dirty,
+      )}`,
+    );
+  }
+
   for (const doc of pkg.documents) {
     const statusLabel = strings.documentStatuses[doc.status];
     io.log('');
@@ -1338,6 +1434,70 @@ export async function runResults(args: string[], deps: CliDeps = {}): Promise<nu
   return 0;
 }
 
+export async function runExtract(args: string[], deps: CliDeps = {}): Promise<number> {
+  const io = deps.io ?? DEFAULT_IO;
+  const { subcommand, dir, spdx, cyclonedx, help } = parseExtractArgs(args, 'es');
+  if (help) {
+    io.log(getStrings('es').cli.usage);
+    return 0;
+  }
+
+  const configDir = path.resolve(dir);
+  const locale = detectLocaleFromDir(configDir);
+  const cli = getStrings(locale).cli;
+
+  if (subcommand !== 'dependencies') {
+    io.error(cli.extractMissingSubcommand);
+    return 1;
+  }
+
+  const pkg = loadPackage(configDir);
+  if (pkg.mode !== 'manifest' || !pkg.manifest) {
+    io.error(getStrings(pkg.config.locale).cli.extractRequiresManifest);
+    return 1;
+  }
+
+  const dStrings = getStrings(pkg.config.locale).dependencies;
+  const repoRel = pkg.manifest.delivery.source?.repo ?? '../..';
+  const repoDir = path.resolve(configDir, repoRel);
+  const res = extractDependencies({
+    packageDir: configDir,
+    repoDir,
+    locale: pkg.config.locale,
+    spdxPath: spdx,
+    cyclonedxPath: cyclonedx,
+    productName: pkg.manifest.delivery.product.name,
+    productVersion: pkg.manifest.delivery.product.version,
+    excludeWorkspaces: pkg.manifest.dependencies?.exclude,
+  });
+
+  if (res.summary.excludedWorkspaces.length > 0) {
+    io.warn(dStrings.excludedWorkspacesNotice(res.summary.excludedWorkspaces));
+  }
+  if (res.summary.nodeModulesMissing) {
+    io.warn(dStrings.nodeModulesMissingNotice);
+  }
+  if (res.summary.unknownLicenses.length > 0) {
+    io.warn(dStrings.unknownLicensesNotice(res.summary.unknownLicenses));
+  }
+
+  io.log(
+    dStrings.extracted(
+      res.outPath,
+      res.summary,
+      res.data.commit.slice(0, 7),
+      res.data.dirty,
+    ),
+  );
+  if (res.spdxOutPath) {
+    io.log(dStrings.exportedSpdx(res.spdxOutPath));
+  }
+  if (res.cyclonedxOutPath) {
+    io.log(dStrings.exportedCycloneDx(res.cyclonedxOutPath));
+  }
+  return 0;
+}
+
 function formatCheckIssueLine(issue: CheckIssue): string {
   const loc =
     issue.file !== undefined
@@ -1375,6 +1535,7 @@ export async function runCheck(args: string[], deps: CliDeps = {}): Promise<numb
     'delivery',
     'findings',
     'results',
+    'dependencies',
     ...pkg.documents.map((d) => d.type),
   ];
   const displayedResult = verbose
@@ -1426,6 +1587,8 @@ export async function runCli(argv: string[], deps: CliDeps = {}): Promise<number
         return await runRecaptureCommand(rest, deps);
       case 'results':
         return await runResults(rest, deps);
+      case 'extract':
+        return await runExtract(rest, deps);
       case 'check':
         return await runCheck(rest, deps);
       case 'status':

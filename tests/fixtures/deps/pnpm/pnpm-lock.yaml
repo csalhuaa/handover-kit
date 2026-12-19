@@ -1,0 +1,58 @@
+lockfileVersion: '9.0'
+
+importers:
+  .:
+    devDependencies:
+      vitest:
+        specifier: ^2.0.0
+        version: 2.0.0
+  apps/api:
+    dependencies:
+      '@acme/shared':
+        specifier: workspace:*
+        version: link:../../packages/shared
+      express:
+        specifier: ^4.19.0
+        version: 4.19.2
+      apache-lib:
+        specifier: ^1.0.0
+        version: 1.0.0
+    devDependencies:
+      shared-util:
+        specifier: ^1.0.0
+        version: 1.0.0
+  packages/shared:
+    dependencies:
+      legacy-bsd:
+        specifier: ^1.0.0
+        version: 1.0.0
+
+packages:
+  express@4.19.2:
+    resolution: { integrity: sha512-fake }
+  shared-util@1.0.0:
+    resolution: { integrity: sha512-fake }
+  apache-lib@1.0.0:
+    resolution: { integrity: sha512-fake }
+  legacy-bsd@1.0.0:
+    resolution: { integrity: sha512-fake }
+  file-only@1.0.0:
+    resolution: { integrity: sha512-fake }
+  gpl-dep@1.0.0:
+    resolution: { integrity: sha512-fake }
+  vitest@2.0.0:
+    resolution: { integrity: sha512-fake }
+
+snapshots:
+  express@4.19.2:
+    dependencies:
+      shared-util: 1.0.0
+      file-only: 1.0.0
+  shared-util@1.0.0: {}
+  apache-lib@1.0.0:
+    dependencies:
+      gpl-dep: 1.0.0
+  legacy-bsd@1.0.0: {}
+  file-only@1.0.0: {}
+  gpl-dep@1.0.0: {}
+  vitest@2.0.0: {}

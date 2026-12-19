@@ -1,8 +1,8 @@
-import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import type { Locale } from './config.js';
+import { GitRepoError, readGitInfo as readRepoGitInfo } from './git.js';
 import { getStrings } from './i18n.js';
 
 export const RESULTS_DIRNAME = 'results';
@@ -414,47 +414,13 @@ export function readGitInfo(
   locale: Locale = 'es',
   excludeDir?: string,
 ): { commit: string; dirty: boolean; dirtyFiles?: string[] } {
-  const resolvedRepo = path.resolve(repoDir);
   try {
-    const commit = execFileSync('git', ['rev-parse', 'HEAD'], {
-      cwd: resolvedRepo,
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
-    }).trim();
-    const statusArgs = ['status', '--porcelain', '--', '.'];
-    if (excludeDir) {
-      const topLevel = execFileSync('git', ['rev-parse', '--show-toplevel'], {
-        cwd: resolvedRepo,
-        encoding: 'utf8',
-        stdio: ['ignore', 'pipe', 'pipe'],
-      }).trim();
-      const rel = path.relative(topLevel, path.resolve(excludeDir)).replace(/\\/g, '/').replace(/\/+$/, '');
-      if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) {
-        const relFromRepo = path
-          .relative(resolvedRepo, path.resolve(topLevel, rel))
-          .replace(/\\/g, '/')
-          .replace(/\/+$/, '');
-        if (relFromRepo && !relFromRepo.startsWith('..') && !path.isAbsolute(relFromRepo)) {
-          statusArgs.push(`:(exclude)${relFromRepo}`);
-        }
-      }
-    }
-    const porcelain = execFileSync('git', statusArgs, {
-      cwd: resolvedRepo,
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    const rawLines = porcelain.split(/\r?\n/).filter((line) => line.length > 0);
-    const dirty = rawLines.length > 0;
-    const dirtyFiles = dirty ? rawLines.slice(0, 20).map((line) => line.slice(3).trim()) : undefined;
-    return {
-      commit,
-      dirty,
-      ...(dirtyFiles ? { dirtyFiles } : {}),
-    };
+    return readRepoGitInfo(repoDir, locale, excludeDir);
   } catch (err) {
-    const details = err instanceof Error ? err.message : String(err);
-    throw new ResultsError(getStrings(locale).results.gitRepoError(resolvedRepo, details));
+    if (err instanceof GitRepoError) {
+      throw new ResultsError(err.message);
+    }
+    throw err;
   }
 }
 

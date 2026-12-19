@@ -136,6 +136,21 @@ export function getDocumentOutputFilename(
 export const documentTypeSchema = z.enum(DOCUMENT_TYPES);
 export const documentStatusSchema = z.enum(['draft', 'review', 'final']);
 
+export const DEFAULT_ATTENTION_LICENSES = [
+  'GPL-2.0-only',
+  'GPL-2.0-or-later',
+  'GPL-3.0-only',
+  'GPL-3.0-or-later',
+  'AGPL-3.0-only',
+  'AGPL-3.0-or-later',
+  'SSPL-1.0',
+] as const;
+
+export const dependenciesConfigSchema = z.object({
+  attention: z.array(z.string().min(1)).default([...DEFAULT_ATTENTION_LICENSES]),
+  exclude: z.array(z.string().min(1)).default([]),
+});
+
 export type DocumentStatus = z.infer<typeof documentStatusSchema>;
 
 const stringOrDateSchema = z.union([
@@ -235,6 +250,7 @@ export function createManifestSchema(locale: Locale) {
         roles: [],
       }),
       delivery: createDeliverySchema(locale),
+      dependencies: dependenciesConfigSchema.optional(),
       documents: z.array(documentEntrySchema).default([]),
     })
     .superRefine((manifest, ctx) => {

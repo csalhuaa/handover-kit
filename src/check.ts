@@ -5,6 +5,20 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import YAML, { isMap, isNode, isSeq, LineCounter } from 'yaml';
 import type { Locale } from './config.js';
+import {
+  DATA_DIRNAME,
+  DEPENDENCIES_FILENAME,
+  DEPENDENCIES_NOTES_FILENAME,
+  DEPENDENCIES_NOTES_REL_PATH,
+  DEPENDENCIES_REL_PATH,
+  dependenciesDataSchema,
+  dependenciesNotesSchema,
+  isAttentionLicense,
+  isSkippedOptional,
+  NOTES_DIRNAME,
+  type DependenciesData,
+  type DependenciesNotes,
+} from './dependencies.js';
 import { loadDocumentSource, prepareDocument, type DocumentSource } from './document.js';
 import {
   createFindingSchema,
@@ -14,7 +28,12 @@ import {
   type Finding,
 } from './findings.js';
 import { getStrings } from './i18n.js';
-import { getDocumentOutputFilename, type LoadedPackage, type ResolvedDocument } from './manifest.js';
+import {
+  DEFAULT_ATTENTION_LICENSES,
+  getDocumentOutputFilename,
+  type LoadedPackage,
+  type ResolvedDocument,
+} from './manifest.js';
 import {
   findTemplatePlaceholdersOnLine,
   findUnresolvedMarkersOnLine,
@@ -54,6 +73,8 @@ export interface CheckPackageOptions {
   pkgData?: {
     findings: Finding[];
     results: StoredTestResult[];
+    dependencies?: DependenciesData | null;
+    dependencyNotes?: DependenciesNotes;
   };
 }
 
@@ -323,6 +344,97 @@ function inspectResults(
   return { results, issues };
 }
 
+function inspectDependencies(
+  pkgDir: string,
+  locale: Locale,
+  preloadedData?: DependenciesData | null,
+  preloadedNotes?: DependenciesNotes,
+): { data: DependenciesData | null; notes: DependenciesNotes; issues: CheckIssue[] } {
+  const cStrings = getStrings(locale).check;
+  const issues: CheckIssue[] = [];
+
+  let data: DependenciesData | null = null;
+  if (preloadedData !== undefined) {
+    data = preloadedData;
+  } else {
+    const dataPath = path.join(pkgDir, DATA_DIRNAME, DEPENDENCIES_FILENAME);
+    if (fs.existsSync(dataPath)) {
+      let raw: unknown;
+      try {
+        raw = JSON.parse(fs.readFileSync(dataPath, 'utf8'));
+        const parsed = dependenciesDataSchema.safeParse(raw);
+        if (!parsed.success) {
+          const details = parsed.error.issues
+            .map((i) => `${i.path.join('.') || '<root>'}: ${i.message}`)
+            .join('; ');
+          issues.push({
+            code: 'data-invalid',
+            level: 'error',
+            area: 'dependencies',
+            file: DEPENDENCIES_REL_PATH,
+            message: cStrings.dataInvalid(DEPENDENCIES_REL_PATH, details),
+          });
+        } else {
+          data = parsed.data;
+        }
+      } catch (err) {
+        issues.push({
+          code: 'data-invalid',
+          level: 'error',
+          area: 'dependencies',
+          file: DEPENDENCIES_REL_PATH,
+          message: cStrings.dataInvalid(
+            DEPENDENCIES_REL_PATH,
+            err instanceof Error ? err.message : String(err),
+          ),
+        });
+      }
+    }
+  }
+
+  let notes: DependenciesNotes = { purposes: {}, exceptions: {} };
+  if (preloadedNotes !== undefined) {
+    notes = preloadedNotes;
+  } else {
+    const notesPath = path.join(pkgDir, NOTES_DIRNAME, DEPENDENCIES_NOTES_FILENAME);
+    if (fs.existsSync(notesPath)) {
+      try {
+        const content = fs.readFileSync(notesPath, 'utf8');
+        if (content.trim()) {
+          const raw = YAML.parse(content);
+          if (raw !== null && raw !== undefined) {
+            const parsed = dependenciesNotesSchema.safeParse(raw);
+            if (!parsed.success) {
+              const details = parsed.error.issues
+                .map((i) => `${i.path.join('.') || '<root>'}: ${i.message}`)
+                .join('; ');
+              issues.push({
+                code: 'deps-notes-invalid',
+                level: 'error',
+                area: 'dependencies',
+                file: DEPENDENCIES_NOTES_REL_PATH,
+                message: cStrings.depsNotesInvalid(details),
+              });
+            } else {
+              notes = parsed.data;
+            }
+          }
+        }
+      } catch (err) {
+        issues.push({
+          code: 'deps-notes-invalid',
+          level: 'error',
+          area: 'dependencies',
+          file: DEPENDENCIES_NOTES_REL_PATH,
+          message: cStrings.depsNotesInvalid(err instanceof Error ? err.message : String(err)),
+        });
+      }
+    }
+  }
+
+  return { data, notes, issues };
+}
+
 function listFilesRecursiveAbs(rootDir: string): string[] {
   if (!fs.existsSync(rootDir) || !fs.statSync(rootDir).isDirectory()) {
     return [];
@@ -387,6 +499,8 @@ export function collectDocumentInputs(
   }
   addFile(pkg.configPath);
   addFile(path.join(pkg.dir, FINDINGS_FILENAME));
+  addFile(path.join(pkg.dir, DATA_DIRNAME, DEPENDENCIES_FILENAME));
+  addFile(path.join(pkg.dir, NOTES_DIRNAME, DEPENDENCIES_NOTES_FILENAME));
 
   const resultsDir = path.join(pkg.dir, RESULTS_DIRNAME);
   if (fs.existsSync(resultsDir) && fs.statSync(resultsDir).isDirectory()) {
@@ -479,6 +593,14 @@ function findNewestSource(
   const findingsPath = path.join(pkg.dir, FINDINGS_FILENAME);
   if (fs.existsSync(findingsPath)) {
     candidates.push(findingsPath);
+  }
+  const depsDataPath = path.join(pkg.dir, DATA_DIRNAME, DEPENDENCIES_FILENAME);
+  if (fs.existsSync(depsDataPath)) {
+    candidates.push(depsDataPath);
+  }
+  const depsNotesPath = path.join(pkg.dir, NOTES_DIRNAME, DEPENDENCIES_NOTES_FILENAME);
+  if (fs.existsSync(depsNotesPath)) {
+    candidates.push(depsNotesPath);
   }
   const resultsDir = path.join(pkg.dir, RESULTS_DIRNAME);
   if (fs.existsSync(resultsDir) && fs.statSync(resultsDir).isDirectory()) {
@@ -691,7 +813,17 @@ export async function checkPackage(options: CheckPackageOptions): Promise<CheckR
       ? inspectResults(pkg.dir, locale, options.pkgData?.results)
       : { results: [], issues: [] as CheckIssue[] };
 
-  issues.push(...findingsState.issues, ...resultsState.issues);
+  const depsState =
+    pkg.mode === 'manifest'
+      ? inspectDependencies(
+          pkg.dir,
+          locale,
+          options.pkgData?.dependencies,
+          options.pkgData?.dependencyNotes,
+        )
+      : { data: null, notes: { purposes: {}, exceptions: {} }, issues: [] as CheckIssue[] };
+
+  issues.push(...findingsState.issues, ...resultsState.issues, ...depsState.issues);
 
   let isGitRepo = false;
   let repoDir = pkg.dir;
@@ -791,6 +923,74 @@ export async function checkPackage(options: CheckPackageOptions): Promise<CheckR
               r.commit.slice(0, 7),
               deliveredShortSha,
             ),
+          });
+        }
+      }
+    }
+
+    // Rule 3b: data/dependencies.json commit/dirty, purposes, attention licenses, NOASSERTION
+    if (depsState.data) {
+      const d = depsState.data;
+      if (d.dirty) {
+        issues.push({
+          code: 'data-dirty',
+          level: 'error',
+          area: 'dependencies',
+          file: DEPENDENCIES_REL_PATH,
+          message: cStrings.dataDirty(DEPENDENCIES_REL_PATH, d.dirtyFiles),
+        });
+      }
+
+      if (deliveredFullSha && deliveredShortSha) {
+        const resolvedDataSha = isGitRepo
+          ? (await resolveCommitSha(repoDir, d.commit)) ?? d.commit.toLowerCase()
+          : d.commit.toLowerCase();
+        if (resolvedDataSha !== deliveredFullSha) {
+          issues.push({
+            code: 'data-commit-mismatch',
+            level: 'error',
+            area: 'dependencies',
+            file: DEPENDENCIES_REL_PATH,
+            message: cStrings.dataCommitMismatch(
+              DEPENDENCIES_REL_PATH,
+              d.commit.slice(0, 7),
+              deliveredShortSha,
+            ),
+          });
+        }
+      }
+
+      const attentionList = pkg.manifest.dependencies?.attention ?? DEFAULT_ATTENTION_LICENSES;
+      for (const dep of d.packages) {
+        if (dep.dev || isSkippedOptional(dep)) continue;
+        if (dep.direct && !depsState.notes.purposes[dep.name]?.trim()) {
+          issues.push({
+            code: 'deps-missing-purpose',
+            level: 'warning',
+            area: 'dependencies',
+            file: DEPENDENCIES_NOTES_REL_PATH,
+            message: cStrings.depsMissingPurpose(dep.name, dep.version),
+          });
+        }
+        if (
+          isAttentionLicense(dep.license, attentionList) &&
+          !depsState.notes.exceptions[dep.name]?.trim()
+        ) {
+          issues.push({
+            code: 'deps-attention-license',
+            level: final ? 'error' : 'warning',
+            area: 'dependencies',
+            file: DEPENDENCIES_NOTES_REL_PATH,
+            message: cStrings.depsAttentionLicense(dep.name, dep.version, dep.license),
+          });
+        }
+        if (dep.license === 'NOASSERTION') {
+          issues.push({
+            code: 'deps-noassertion',
+            level: 'warning',
+            area: 'dependencies',
+            file: DEPENDENCIES_REL_PATH,
+            message: cStrings.depsNoAssertion(dep.name, dep.version),
           });
         }
       }
@@ -897,6 +1097,8 @@ export async function checkPackage(options: CheckPackageOptions): Promise<CheckR
       ? prepareDocument(pkg, doc, source, {
           findings: findingsState.findings,
           results: resultsState.results,
+          dependencies: depsState.data,
+          dependencyNotes: depsState.notes,
         })
       : null;
 

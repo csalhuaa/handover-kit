@@ -253,7 +253,6 @@ documents:
     const noTemplateTypes = [
       'manual-tecnico',
       'diccionario-datos',
-      'dependencias-licencias',
     ] as const;
 
     const withTemplateTypes = [
@@ -262,6 +261,7 @@ documents:
       'acta-entrega',
       'pruebas-aceptacion',
       'notas-version',
+      'dependencias-licencias',
       'guias-rapidas',
     ] as const;
 

@@ -1,0 +1,40 @@
+---
+name: dependencias-licencias
+description: Prepara el inventario de dependencias y licencias de un software (resumen por licencia, dependencias directas con su propósito, licencias que exigen atención, obligaciones de atribución) y los SBOM en SPDX y CycloneDX, extraídos del commit entregado. Úsalo cuando pidan un inventario de licencias, un SBOM, cumplimiento de licencias de terceros o la lista de dependencias para un cliente.
+---
+
+# Dependencies and licenses inventory
+
+The client needs to know what third-party software they receive and under which conditions they can use it, modify it and sell it. The machine extracts the list; you explain it. This document is technical information, never legal advice.
+
+It is part of the delivery package (skill `entrega`).
+
+## 1. Extract
+
+1. Check out the delivered commit with the dependencies installed. The licenses are read from each installed package, so without the installation they come out as `NOASSERTION`. Use the project's own command, for example `pnpm install --frozen-lockfile`.
+2. If a part of the repository is not delivered or not analyzed (for example a mobile app outside the scope), exclude it in `handover.yaml` with `dependencies.exclude`, and say so in the document.
+3. `handover extract dependencies --spdx sbom.spdx.json --cyclonedx sbom.cdx.json`. Both SBOM files are delivered along with the document, and are listed among the technical deliverables of the acta.
+
+## 2. Explain
+
+- In `notes/dependencies.yaml`, write the **purpose** of every direct production dependency in a short line ("PostgreSQL driver", "PDF generation"). Take it from where the code uses the package, not from the package's description.
+- **Licenses that require attention** (copyleft by default; the list is in `dependencies.attention`): for each one, find how it is used (linked, a separate tool, development only) and write the justification in `exceptions`. If it cannot be justified, record it in `findings.yaml` and tell the user. It is a decision for the client, not for you.
+- **`NOASSERTION` in production:** look for the license in the package's repository, write what you found and where in the notes, and never guess it.
+
+## 3. Write and check
+
+1. `handover new dependencias-licencias`. The tables come from `[[DEPENDENCIAS resumen]]` and `[[DEPENDENCIAS directas]]`. Your prose is limited to:
+   - the method;
+   - the obligations: keep notices, attribute fonts and assets, distribute the license texts;
+   - the observations on licenses that require attention.
+2. `handover check`:
+   - the extraction comes from the delivered commit without uncommitted changes;
+   - no direct dependency is left without a purpose;
+   - no license that requires attention is left without a justification.
+3. Look at the PDF. Long package names must not break the tables.
+
+## Never
+
+- Present the inventory as a legal opinion, or state that the software "complies" with a license.
+- Guess or "fix" a license by hand in the document; correct the notes and extract again.
+- Leave out dependencies because they are many: the full list is in the SBOM, and the document summarizes it.

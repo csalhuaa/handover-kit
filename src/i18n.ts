@@ -88,6 +88,22 @@ export interface ResultsStrings {
   ) => string;
 }
 
+export interface DependenciesStrings {
+  invalidDataFile: (filePath: string, details: string) => string;
+  invalidNotesFile: (filePath: string, details: string) => string;
+  extracted: (
+    outPath: string,
+    counts: { total: number; directProd: number; allProd: number; dev: number; noAssertion: number; skippedOptional?: number },
+    commit: string,
+    dirty: boolean,
+  ) => string;
+  exportedSpdx: (filePath: string) => string;
+  exportedCycloneDx: (filePath: string) => string;
+  nodeModulesMissingNotice: string;
+  excludedWorkspacesNotice: (workspaces: string[]) => string;
+  unknownLicensesNotice: (licenses: string[]) => string;
+}
+
 export interface BlocksStrings {
   captions: {
     deliverables: string;
@@ -99,6 +115,10 @@ export interface BlocksStrings {
     contacts: string;
     environments: string;
     parties: string;
+    depsSummary: string;
+    depsSummaryExcluded: (excluded: string[]) => string;
+    depsDirect: string;
+    depsByLicense: (licenses: string) => string;
   };
   headers: {
     deliverables: [string, string, string, string];
@@ -109,13 +129,25 @@ export interface BlocksStrings {
     contacts: [string, string, string, string];
     environments: [string, string, string];
     parties: [string, string, string, string, string];
+    depsSummary: [string, string, string];
+    depsDirect: [string, string, string, string, string];
+    depsByLicense: [string, string, string, string, string, string];
   };
+  depsTotalLabel: string;
+  depsSkippedOptionalFootnote: (count: number) => string;
+  depsKindDirectProd: string;
+  depsKindTransitiveProd: string;
+  depsKindDirectDev: string;
+    emptyBlock: string;
+  depsKindTransitiveDev: string;
   defaultClientRole: string;
   defaultProviderRole: string;
   errors: {
     unknownBlock: (raw: string) => string;
     unexpectedArgs: (name: string, args: string) => string;
     invalidFilterArg: (raw: string) => string;
+    invalidDepsArg: (raw: string) => string;
+    missingDepsData: string;
   };
 }
 
@@ -129,6 +161,13 @@ export interface CheckStrings {
   resultInvalid: (details: string) => string;
   resultCommitMismatch: (name: string, resultShort: string, deliveredShort: string) => string;
   resultDirty: (name: string, dirtyFiles?: string[]) => string;
+  dataInvalid: (relFile: string, details: string) => string;
+  dataCommitMismatch: (relFile: string, dataShort: string, deliveredShort: string) => string;
+  dataDirty: (relFile: string, dirtyFiles?: string[]) => string;
+  depsNotesInvalid: (details: string) => string;
+  depsMissingPurpose: (pkgName: string, version: string) => string;
+  depsAttentionLicense: (pkgName: string, version: string, license: string) => string;
+  depsNoAssertion: (pkgName: string, version: string) => string;
   findingFixCommitMissing: (id: string) => string;
   findingFixCommitUnknown: (id: string, commit: string, repoDir: string) => string;
   findingFixNotInDelivery: (id: string, fixCommit: string, deliveredShort: string) => string;
@@ -170,6 +209,8 @@ export interface CliStrings {
   recaptureFailed: (count: number) => string;
   resultsMissingSubcommand: string;
   resultsRequiresManifest: string;
+  extractMissingSubcommand: string;
+  extractRequiresManifest: string;
   statusTitle: string;
   statusCheck: (errors: number, warnings: number) => string;
   statusPackageTitle: (product: string, version: string, codePrefix: string) => string;
@@ -186,6 +227,15 @@ export interface CliStrings {
     name: string,
     format: string,
     counts: { total: number; passed: number; failed: number; skipped: number },
+    commit: string,
+    date: string,
+    dirty: boolean,
+  ) => string;
+  statusDataHeading: string;
+  statusDataNone: string;
+  statusDataDependenciesLine: (
+    relFile: string,
+    counts: { total: number; directProd: number; allProd: number; dev: number; noAssertion: number },
     commit: string,
     date: string,
     dirty: boolean,
@@ -255,6 +305,7 @@ export interface I18nStrings {
   manifest: ManifestStrings;
   findings: FindingsStrings;
   results: ResultsStrings;
+  dependencies: DependenciesStrings;
   blocks: BlocksStrings;
   check: CheckStrings;
   lint: LintStrings;
@@ -383,6 +434,24 @@ const STRINGS: Record<Locale, I18nStrings> = {
       imported: (name, format, outPath, { total, passed, failed, skipped }, commit, dirty) =>
         `Importado "${name}" (${format}) -> ${outPath} (${total} total, ${passed} aprobadas, ${failed} fallidas, ${skipped} omitidas · commit ${commit}${dirty ? ' · cambios sin confirmar' : ''})`,
     },
+    dependencies: {
+      invalidDataFile: (filePath, details) =>
+        `Archivo de datos de dependencias inválido (${filePath}): ${details}`,
+      invalidNotesFile: (filePath, details) =>
+        `Archivo de notas de dependencias inválido (${filePath}): ${details}`,
+      extracted: (outPath, { total, directProd, allProd, dev, noAssertion, skippedOptional }, commit, dirty) => {
+        const skippedPart = skippedOptional ? `, ${skippedOptional} opcionales omitidos` : '';
+        return `Extraídas dependencias -> ${outPath} (${directProd} directas prod, ${allProd} prod totales, ${dev} dev, ${total} total, ${noAssertion} NOASSERTION${skippedPart} · commit ${commit}${dirty ? ' · cambios sin confirmar' : ''})`;
+      },
+      exportedSpdx: (filePath) => `Exportado SPDX 2.3 -> ${filePath}`,
+      exportedCycloneDx: (filePath) => `Exportado CycloneDX 1.5 -> ${filePath}`,
+      nodeModulesMissingNotice:
+        'Aviso: no se encontró node_modules; se extrajo el grafo con licencia NOASSERTION. Instale las dependencias primero para leer las licencias.',
+      excludedWorkspacesNotice: (workspaces) =>
+        `Aviso: workspaces excluidos: ${workspaces.join(', ')}.`,
+      unknownLicensesNotice: (licenses) =>
+        `Aviso: se encontraron cadenas de licencia no reconocidas como SPDX estándar (se conservaron tal cual): ${licenses.join(', ')}.`,
+    },
     blocks: {
       captions: {
         deliverables: 'Entregables',
@@ -394,6 +463,11 @@ const STRINGS: Record<Locale, I18nStrings> = {
         contacts: 'Contactos',
         environments: 'Entornos',
         parties: 'Partes y firmas',
+        depsSummary: 'Resumen de dependencias por licencia',
+        depsSummaryExcluded: (excluded) =>
+          `Resumen de dependencias por licencia (excluidos: ${excluded.join(', ')})`,
+        depsDirect: 'Dependencias directas',
+        depsByLicense: (licenses) => `Dependencias con licencia: ${licenses}`,
       },
       headers: {
         deliverables: ['#', 'Código', 'Entregable', 'Detalle / Versión'],
@@ -404,16 +478,31 @@ const STRINGS: Record<Locale, I18nStrings> = {
         contacts: ['Rol', 'Nombre', 'Teléfono', 'Correo'],
         environments: ['Entorno', 'Dirección', 'Observaciones'],
         parties: ['Parte', 'Rol', 'Nombre', 'Firma', 'Fecha'],
+        depsSummary: ['Licencia', 'Directas', 'Total'],
+        depsDirect: ['Paquete', 'Versión', 'Licencia', 'Workspaces', 'Propósito'],
+        depsByLicense: ['Paquete', 'Versión', 'Licencia', 'Tipo', 'Workspaces', 'Justificación'],
       },
+      depsTotalLabel: 'Total',
+      depsSkippedOptionalFootnote: (count) =>
+        `Nota: se omitieron ${count} paquete(s) opcional(es) no instalados en esta plataforma (p. ej., binarios de otro sistema operativo o arquitectura).`,
+      depsKindDirectProd: 'Directa (prod)',
+      depsKindTransitiveProd: 'Transitiva (prod)',
+      depsKindDirectDev: 'Directa (dev)',
+      emptyBlock: 'Sin registros',
+      depsKindTransitiveDev: 'Transitiva (dev)',
       defaultClientRole: 'Representante del cliente',
       defaultProviderRole: 'Proveedor',
       errors: {
         unknownBlock: (raw) =>
-          `Bloque desconocido: "${raw}". Bloques válidos: [[ENTREGABLES]], [[DOCUMENTOS]], [[HALLAZGOS]], [[PRUEBAS]], [[CONTACTOS]], [[ENTORNOS]], [[PARTES]].`,
+          `Bloque desconocido: "${raw}". Bloques válidos: [[ENTREGABLES]], [[DOCUMENTOS]], [[HALLAZGOS]], [[PRUEBAS]], [[CONTACTOS]], [[ENTORNOS]], [[PARTES]], [[DEPENDENCIAS]].`,
         unexpectedArgs: (name, args) =>
           `El bloque [[${name}]] no acepta argumentos (se recibió "${args}").`,
         invalidFilterArg: (raw) =>
           `Argumento inválido en "${raw}". Use estado=abierto|corregido|todos.`,
+        invalidDepsArg: (raw) =>
+          `Argumento inválido en "${raw}". Use resumen, directas o licencias=A,B (opcional: dev=si).`,
+        missingDepsData:
+          'No existe data/dependencies.json. Ejecute "handover extract dependencies" antes de compilar este bloque.',
       },
     },
     check: {
@@ -436,6 +525,23 @@ const STRINGS: Record<Locale, I18nStrings> = {
           dirtyFiles && dirtyFiles.length > 0 ? `: ${dirtyFiles.join(', ')}` : '';
         return `El resultado "${name}" fue importado con cambios sin confirmar (dirty=true)${filesPart}. Confirme los cambios, vuelva a ejecutar las pruebas y reimporte con "handover results import ${name} <archivo>".`;
       },
+      dataInvalid: (relFile, details) =>
+        `Archivo de datos inválido (${relFile}): ${details}. Vuelva a generarlo con "handover extract dependencies".`,
+      dataCommitMismatch: (relFile, dataShort, deliveredShort) =>
+        `El archivo "${relFile}" corresponde al commit ${dataShort}, distinto al entregado (${deliveredShort}). Vuelva a extraerlo desde el commit entregado con "handover extract dependencies".`,
+      dataDirty: (relFile, dirtyFiles) => {
+        const filesPart =
+          dirtyFiles && dirtyFiles.length > 0 ? `: ${dirtyFiles.join(', ')}` : '';
+        return `El archivo "${relFile}" fue extraído con cambios sin confirmar (dirty=true)${filesPart}. Confirme los cambios y vuelva a ejecutar "handover extract dependencies".`;
+      },
+      depsNotesInvalid: (details) =>
+        `Archivo notes/dependencies.yaml inválido: ${details}.`,
+      depsMissingPurpose: (pkgName, version) =>
+        `La dependencia directa de producción "${pkgName}" (${version}) no tiene propósito en notes/dependencies.yaml.`,
+      depsAttentionLicense: (pkgName, version, license) =>
+        `La dependencia "${pkgName}" (${version}) tiene licencia de atención "${license}" sin justificación en notes/dependencies.yaml.`,
+      depsNoAssertion: (pkgName, version) =>
+        `La dependencia de producción "${pkgName}" (${version}) tiene licencia indeterminada (NOASSERTION).`,
       findingFixCommitMissing: (id) =>
         `El hallazgo ${id} tiene status "fixed" pero no define fix.commit. Agregue fix.commit (entre comillas) en findings.yaml.`,
       findingFixCommitUnknown: (id, commit, repoDir) =>
@@ -591,6 +697,10 @@ const STRINGS: Record<Locale, I18nStrings> = {
         'Uso: handover results import <nombre> <archivo> [--dir docs/handover]',
       resultsRequiresManifest:
         'El comando "results import" requiere handover.yaml. Ejecute "handover migrate" primero.',
+      extractMissingSubcommand:
+        'Uso: handover extract dependencies [--dir docs/handover] [--spdx <archivo>] [--cyclonedx <archivo>]',
+      extractRequiresManifest:
+        'El comando "extract" requiere handover.yaml. Ejecute "handover migrate" primero.',
       statusTitle: 'Estado del manual',
       statusCheck: (errors, warnings) => `Verificación: ${errors} errores, ${warnings} avisos`,
       statusPackageTitle: (product, version, codePrefix) =>
@@ -603,6 +713,10 @@ const STRINGS: Record<Locale, I18nStrings> = {
       statusResultsNone: 'Resultados de pruebas: ninguno',
       statusResultLine: (name, format, { total, passed, failed, skipped }, commit, date, dirty) =>
         `  - ${name} (${format}): ${total} total (${passed} aprobadas, ${failed} fallidas, ${skipped} omitidas) · ${commit} · ${date}${dirty ? ' · cambios sin confirmar' : ''}`,
+      statusDataHeading: 'Datos extraídos:',
+      statusDataNone: 'Datos extraídos: ninguno',
+      statusDataDependenciesLine: (relFile, { total, directProd, allProd, dev, noAssertion }, commit, date, dirty) =>
+        `  - ${relFile} (dependencies): ${directProd} directas prod, ${allProd} prod, ${dev} dev, ${total} total, ${noAssertion} NOASSERTION · ${commit} · ${date}${dirty ? ' · cambios sin confirmar' : ''}`,
       statusDocHeader: (type, code, version, status) =>
         `${type} [${code}] v${version} — ${status}`,
       statusDocNoFiles: 'Sin archivos .md todavía',
@@ -654,6 +768,8 @@ Comandos:
   recapture [<tipo>] [--dir docs/handover] [--only <glob>] [--role <id>] [--headed]
                                                             Ejecuta las recetas de captura
   results import <nombre> <archivo> [--dir docs/handover]   Importa resumen de pruebas (JUnit/Vitest/Jest/Playwright)
+  extract dependencies [--dir docs/handover] [--spdx <archivo>] [--cyclonedx <archivo>]
+                                                            Extrae dependencias y licencias (npm/pnpm/yarn)
   check [--final] [--json] [--verbose] [--dir docs/handover]
                                                             Verifica consistencia del paquete de entrega
   status [--dir docs/handover]                              Muestra el estado del paquete`,
@@ -760,6 +876,24 @@ Comandos:
       imported: (name, format, outPath, { total, passed, failed, skipped }, commit, dirty) =>
         `Imported "${name}" (${format}) -> ${outPath} (${total} total, ${passed} passed, ${failed} failed, ${skipped} skipped · commit ${commit}${dirty ? ' · dirty' : ''})`,
     },
+    dependencies: {
+      invalidDataFile: (filePath, details) =>
+        `Invalid dependencies data file (${filePath}): ${details}`,
+      invalidNotesFile: (filePath, details) =>
+        `Invalid dependencies notes file (${filePath}): ${details}`,
+      extracted: (outPath, { total, directProd, allProd, dev, noAssertion, skippedOptional }, commit, dirty) => {
+        const skippedPart = skippedOptional ? `, ${skippedOptional} optional skipped` : '';
+        return `Extracted dependencies -> ${outPath} (${directProd} direct prod, ${allProd} total prod, ${dev} dev, ${total} total, ${noAssertion} NOASSERTION${skippedPart} · commit ${commit}${dirty ? ' · dirty' : ''})`;
+      },
+      exportedSpdx: (filePath) => `Exported SPDX 2.3 -> ${filePath}`,
+      exportedCycloneDx: (filePath) => `Exported CycloneDX 1.5 -> ${filePath}`,
+      nodeModulesMissingNotice:
+        'Notice: node_modules not found; extracted graph with NOASSERTION licenses. Install dependencies first to read licenses.',
+      excludedWorkspacesNotice: (workspaces) =>
+        `Notice: excluded workspaces: ${workspaces.join(', ')}.`,
+      unknownLicensesNotice: (licenses) =>
+        `Notice: found non-standard SPDX license strings (kept as written): ${licenses.join(', ')}.`,
+    },
     blocks: {
       captions: {
         deliverables: 'Deliverables',
@@ -771,6 +905,11 @@ Comandos:
         contacts: 'Contacts',
         environments: 'Environments',
         parties: 'Parties and signatures',
+        depsSummary: 'Dependencies summary by license',
+        depsSummaryExcluded: (excluded) =>
+          `Dependencies summary by license (excluded: ${excluded.join(', ')})`,
+        depsDirect: 'Direct dependencies',
+        depsByLicense: (licenses) => `Dependencies with license: ${licenses}`,
       },
       headers: {
         deliverables: ['#', 'Code', 'Deliverable', 'Detail / Version'],
@@ -781,16 +920,31 @@ Comandos:
         contacts: ['Role', 'Name', 'Phone', 'Email'],
         environments: ['Environment', 'URL', 'Notes'],
         parties: ['Party', 'Role', 'Name', 'Signature', 'Date'],
+        depsSummary: ['License', 'Direct', 'Total'],
+        depsDirect: ['Package', 'Version', 'License', 'Workspaces', 'Purpose'],
+        depsByLicense: ['Package', 'Version', 'License', 'Kind', 'Workspaces', 'Justification'],
       },
+      depsTotalLabel: 'Total',
+      depsSkippedOptionalFootnote: (count) =>
+        `Note: ${count} optional package(s) not installed on this platform were omitted (e.g., binaries for another OS or architecture).`,
+      depsKindDirectProd: 'Direct (prod)',
+      depsKindTransitiveProd: 'Transitive (prod)',
+      depsKindDirectDev: 'Direct (dev)',
+      emptyBlock: 'No entries',
+      depsKindTransitiveDev: 'Transitive (dev)',
       defaultClientRole: 'Client representative',
       defaultProviderRole: 'Provider',
       errors: {
         unknownBlock: (raw) =>
-          `Unknown block: "${raw}". Valid blocks: [[DELIVERABLES]], [[DOCUMENTS]], [[FINDINGS]], [[TESTS]], [[CONTACTS]], [[ENVIRONMENTS]], [[PARTIES]].`,
+          `Unknown block: "${raw}". Valid blocks: [[DELIVERABLES]], [[DOCUMENTS]], [[FINDINGS]], [[TESTS]], [[CONTACTS]], [[ENVIRONMENTS]], [[PARTIES]], [[DEPENDENCIES]].`,
         unexpectedArgs: (name, args) =>
           `Block [[${name}]] does not accept arguments (got "${args}").`,
         invalidFilterArg: (raw) =>
           `Invalid argument in "${raw}". Use status=open|fixed|all.`,
+        invalidDepsArg: (raw) =>
+          `Invalid argument in "${raw}". Use summary, direct, or licenses=A,B (optional: dev=yes).`,
+        missingDepsData:
+          'data/dependencies.json does not exist. Run "handover extract dependencies" before building this block.',
       },
     },
     check: {
@@ -813,6 +967,23 @@ Comandos:
           dirtyFiles && dirtyFiles.length > 0 ? `: ${dirtyFiles.join(', ')}` : '';
         return `Result "${name}" was imported with uncommitted changes (dirty=true)${filesPart}. Commit changes, re-run tests, and re-import with "handover results import ${name} <file>".`;
       },
+      dataInvalid: (relFile, details) =>
+        `Invalid data file (${relFile}): ${details}. Re-run "handover extract dependencies".`,
+      dataCommitMismatch: (relFile, dataShort, deliveredShort) =>
+        `File "${relFile}" was extracted at commit ${dataShort}, which differs from delivered commit (${deliveredShort}). Re-extract it from the delivered commit with "handover extract dependencies".`,
+      dataDirty: (relFile, dirtyFiles) => {
+        const filesPart =
+          dirtyFiles && dirtyFiles.length > 0 ? `: ${dirtyFiles.join(', ')}` : '';
+        return `File "${relFile}" was extracted with uncommitted changes (dirty=true)${filesPart}. Commit changes and re-run "handover extract dependencies".`;
+      },
+      depsNotesInvalid: (details) =>
+        `Invalid notes/dependencies.yaml file: ${details}.`,
+      depsMissingPurpose: (pkgName, version) =>
+        `Direct production dependency "${pkgName}" (${version}) is missing a purpose in notes/dependencies.yaml.`,
+      depsAttentionLicense: (pkgName, version, license) =>
+        `Dependency "${pkgName}" (${version}) uses attention license "${license}" without justification in notes/dependencies.yaml.`,
+      depsNoAssertion: (pkgName, version) =>
+        `Production dependency "${pkgName}" (${version}) has an undetermined license (NOASSERTION).`,
       findingFixCommitMissing: (id) =>
         `Finding ${id} has status "fixed" but is missing fix.commit. Add fix.commit (quoted) in findings.yaml.`,
       findingFixCommitUnknown: (id, commit, repoDir) =>
@@ -968,6 +1139,10 @@ Comandos:
         'Usage: handover results import <name> <file> [--dir docs/handover]',
       resultsRequiresManifest:
         'The "results import" command requires handover.yaml. Run "handover migrate" first.',
+      extractMissingSubcommand:
+        'Usage: handover extract dependencies [--dir docs/handover] [--spdx <file>] [--cyclonedx <file>]',
+      extractRequiresManifest:
+        'The "extract" command requires handover.yaml. Run "handover migrate" first.',
       statusTitle: 'Manual status',
       statusCheck: (errors, warnings) => `Check: ${errors} errors, ${warnings} warnings`,
       statusPackageTitle: (product, version, codePrefix) =>
@@ -980,6 +1155,10 @@ Comandos:
       statusResultsNone: 'Test results: none',
       statusResultLine: (name, format, { total, passed, failed, skipped }, commit, date, dirty) =>
         `  - ${name} (${format}): ${total} total (${passed} passed, ${failed} failed, ${skipped} skipped) · ${commit} · ${date}${dirty ? ' · dirty' : ''}`,
+      statusDataHeading: 'Extracted data:',
+      statusDataNone: 'Extracted data: none',
+      statusDataDependenciesLine: (relFile, { total, directProd, allProd, dev, noAssertion }, commit, date, dirty) =>
+        `  - ${relFile} (dependencies): ${directProd} direct prod, ${allProd} prod, ${dev} dev, ${total} total, ${noAssertion} NOASSERTION · ${commit} · ${date}${dirty ? ' · dirty' : ''}`,
       statusDocHeader: (type, code, version, status) =>
         `${type} [${code}] v${version} — ${status}`,
       statusDocNoFiles: 'No .md files yet',
@@ -1031,6 +1210,8 @@ Commands:
   recapture [<type>] [--dir docs/handover] [--only <glob>] [--role <id>] [--headed]
                                                             Run Playwright capture recipes
   results import <name> <file> [--dir docs/handover]        Import test summary (JUnit/Vitest/Jest/Playwright)
+  extract dependencies [--dir docs/handover] [--spdx <file>] [--cyclonedx <file>]
+                                                            Extract dependencies and licenses (npm/pnpm/yarn)
   check [--final] [--json] [--verbose] [--dir docs/handover]
                                                             Verify delivery package consistency
   status [--dir docs/handover]                              Show delivery package status summary`,

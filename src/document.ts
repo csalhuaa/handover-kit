@@ -1,6 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Locale } from './config.js';
+import {
+  isSkippedOptional,
+  licenseMatchesAny,
+  type DependenciesData,
+  type DependenciesNotes,
+} from './dependencies.js';
 import { summarizeFindings, type Finding } from './findings.js';
 import { getStrings } from './i18n.js';
 import type { DeliveryConfig, LoadedPackage, ResolvedDocument } from './manifest.js';
@@ -145,6 +151,8 @@ export interface VariableContext {
   >;
   rawFindings?: Finding[];
   rawResults?: StoredTestResult[];
+  dependencies?: DependenciesData;
+  dependencyNotes?: DependenciesNotes;
 }
 
 export function buildVariableContext(
@@ -152,6 +160,8 @@ export function buildVariableContext(
   doc: ResolvedDocument,
   findings: Finding[] = [],
   results: StoredTestResult[] = [],
+  dependencies?: DependenciesData,
+  dependencyNotes?: DependenciesNotes,
 ): VariableContext {
   const locale = pkg.config.locale;
   const docsMap: Record<string, { code: string; version: string; title: string }> = {};
@@ -201,6 +211,8 @@ export function buildVariableContext(
     results: resultsMap,
     rawFindings: findings,
     rawResults: results,
+    dependencies,
+    dependencyNotes,
   };
 }
 
@@ -510,6 +522,64 @@ function parseFindingsFilter(args: string | undefined): 'all' | 'open' | 'fixed'
   return null;
 }
 
+function parseDepsBlockArgs(
+  rawArgs: string | undefined,
+):
+  | { kind: 'summary'; includeDev: boolean }
+  | { kind: 'direct'; includeDev: boolean }
+  | { kind: 'licenses'; licenses: string[]; includeDev: boolean }
+  | null {
+  if (!rawArgs || !rawArgs.trim()) {
+    return null;
+  }
+  const parts = rawArgs.trim().split(/\s+/);
+  let mode: 'summary' | 'direct' | 'licenses' | undefined;
+  let licenses: string[] = [];
+  let includeDev = false;
+
+  for (const part of parts) {
+    if (part === 'resumen' || part === 'summary') {
+      if (mode) return null;
+      mode = 'summary';
+      continue;
+    }
+    if (part === 'directas' || part === 'direct') {
+      if (mode) return null;
+      mode = 'direct';
+      continue;
+    }
+    const licMatch = /^(?:licencias|licenses)=(.+)$/.exec(part);
+    if (licMatch) {
+      if (mode) return null;
+      const list = licMatch[1]
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      if (list.length === 0) return null;
+      mode = 'licenses';
+      licenses = list;
+      continue;
+    }
+    const devMatch = /^dev=(.+)$/i.exec(part);
+    if (devMatch) {
+      const val = devMatch[1].toLowerCase();
+      if (val === 'si' || val === 'sí' || val === 'yes' || val === 'true') {
+        includeDev = true;
+      } else if (val === 'no' || val === 'false') {
+        includeDev = false;
+      } else {
+        return null;
+      }
+      continue;
+    }
+    return null;
+  }
+
+  if (!mode) return null;
+  if (mode === 'licenses') return { kind: 'licenses', licenses, includeDev };
+  return { kind: mode, includeDev };
+}
+
 function formatFindingFix(
   finding: Finding,
   resolveFindingText: (text: string, fieldPath: string) => string,
@@ -548,6 +618,21 @@ export function resolveDataBlocks(
   const strings = getStrings(locale);
   const bStrings = strings.blocks;
   const fStrings = strings.findings;
+  // A block with no data renders one explicit row instead of a header-only table.
+  const table = (
+    line: number,
+    caption: string,
+    headers: string[],
+    rows: string[][],
+    rowHeightCm?: number,
+  ) =>
+    makeTableNode(
+      line,
+      caption,
+      headers,
+      rows.length > 0 ? rows : [[bStrings.emptyBlock, ...headers.slice(1).map(() => '—')]],
+      rowHeightCm,
+    );
   const errors: BlockIssue[] = [];
 
   const rManifest = (text: string, fieldPath: string) =>
@@ -603,7 +688,7 @@ export function resolveDataBlocks(
         ]);
       }
       expanded.push(
-        makeTableNode(block.line, bStrings.captions.deliverables, bStrings.headers.deliverables, rows),
+        table(block.line, bStrings.captions.deliverables, bStrings.headers.deliverables, rows),
       );
       continue;
     }
@@ -637,7 +722,7 @@ export function resolveDataBlocks(
         fStrings.statuses[finding.status],
         formatFindingFix(finding, rFinding, origIdx),
       ]);
-      expanded.push(makeTableNode(block.line, caption, bStrings.headers.findings, rows));
+      expanded.push(table(block.line, caption, bStrings.headers.findings, rows));
       continue;
     }
 
@@ -662,7 +747,7 @@ export function resolveDataBlocks(
         ]);
       }
       expanded.push(
-        makeTableNode(block.line, bStrings.captions.documents, bStrings.headers.documents, rows),
+        table(block.line, bStrings.captions.documents, bStrings.headers.documents, rows),
       );
       continue;
     }
@@ -691,7 +776,7 @@ export function resolveDataBlocks(
         return base;
       });
       expanded.push(
-        makeTableNode(block.line, bStrings.captions.tests, headers, rows),
+        table(block.line, bStrings.captions.tests, headers, rows),
       );
       continue;
     }
@@ -709,7 +794,7 @@ export function resolveDataBlocks(
         c.email ? rManifest(c.email, `delivery.contacts[${i}].email`) : '',
       ]);
       expanded.push(
-        makeTableNode(block.line, bStrings.captions.contacts, bStrings.headers.contacts, rows),
+        table(block.line, bStrings.captions.contacts, bStrings.headers.contacts, rows),
       );
       continue;
     }
@@ -726,7 +811,7 @@ export function resolveDataBlocks(
         env.note ? rManifest(env.note, `delivery.environments[${i}].note`) : '',
       ]);
       expanded.push(
-        makeTableNode(
+        table(
           block.line,
           bStrings.captions.environments,
           bStrings.headers.environments,
@@ -773,12 +858,129 @@ export function resolveDataBlocks(
         }
       }
       expanded.push(
-        makeTableNode(
+        table(
           block.line,
           bStrings.captions.parties,
           bStrings.headers.parties,
           rows,
           1.5,
+        ),
+      );
+      continue;
+    }
+
+    if (name === 'DEPENDENCIAS' || name === 'DEPENDENCIES') {
+      const parsedArgs = parseDepsBlockArgs(args);
+      if (parsedArgs === null) {
+        pushError(block, bStrings.errors.invalidDepsArg(block.raw));
+        continue;
+      }
+      const allPackages = context.dependencies?.packages ?? [];
+      const skippedOptionalCount = allPackages.filter(isSkippedOptional).length;
+      const excludedWorkspaces = context.dependencies?.excludedWorkspaces ?? [];
+      const installedPackages = allPackages.filter((p) => !isSkippedOptional(p));
+      const packages = parsedArgs.includeDev
+        ? installedPackages
+        : installedPackages.filter((p) => !p.dev);
+      const purposes = context.dependencyNotes?.purposes ?? {};
+      const exceptions = context.dependencyNotes?.exceptions ?? {};
+      // Direct = declared in `dependencies` of an included workspace; with dev=si, also declared in devDependencies.
+      const isDirect = (p: (typeof packages)[number]): boolean =>
+        p.direct ||
+        (parsedArgs.includeDev && Object.values(p.declaredAs ?? {}).includes('dev'));
+
+      if (parsedArgs.kind === 'summary') {
+        const counts = new Map<string, { direct: number; total: number }>();
+        for (const p of packages) {
+          const cur = counts.get(p.license) ?? { direct: 0, total: 0 };
+          cur.total++;
+          if (isDirect(p)) cur.direct++;
+          counts.set(p.license, cur);
+        }
+        const sorted = [...counts.entries()].sort((a, b) => {
+          if (b[1].total !== a[1].total) return b[1].total - a[1].total;
+          return a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0;
+        });
+        let totalDirect = 0;
+        let totalAll = 0;
+        const rows = sorted.map(([license, c]) => {
+          totalDirect += c.direct;
+          totalAll += c.total;
+          return [license, String(c.direct), String(c.total)];
+        });
+        if (rows.length > 0) {
+          rows.push([
+            bStrings.depsTotalLabel,
+            String(totalDirect),
+            String(totalAll),
+          ]);
+        }
+        const caption =
+          excludedWorkspaces.length > 0
+            ? bStrings.captions.depsSummaryExcluded(excludedWorkspaces)
+            : bStrings.captions.depsSummary;
+        expanded.push(
+          table(
+            block.line,
+            caption,
+            bStrings.headers.depsSummary,
+            rows,
+          ),
+        );
+        if (skippedOptionalCount > 0) {
+          expanded.push({
+            type: 'paragraph',
+            inlines: [{ type: 'italic', text: bStrings.depsSkippedOptionalFootnote(skippedOptionalCount) }],
+            line: block.line,
+          });
+        }
+        continue;
+      }
+
+      if (parsedArgs.kind === 'direct') {
+        const directPkgs = packages.filter(isDirect);
+        const rows = directPkgs.map((p) => [
+          p.name,
+          p.version,
+          p.license,
+          p.workspaces.length > 0 ? p.workspaces.join(', ') : '—',
+          purposes[p.name]?.trim() || '—',
+        ]);
+        expanded.push(
+          table(
+            block.line,
+            bStrings.captions.depsDirect,
+            bStrings.headers.depsDirect,
+            rows,
+          ),
+        );
+        continue;
+      }
+
+      const matched = packages.filter((p) => licenseMatchesAny(p.license, parsedArgs.licenses));
+      const rows = matched.map((p) => {
+        const kind = p.dev
+          ? p.direct
+            ? bStrings.depsKindDirectDev
+            : bStrings.depsKindTransitiveDev
+          : p.direct
+            ? bStrings.depsKindDirectProd
+            : bStrings.depsKindTransitiveProd;
+        return [
+          p.name,
+          p.version,
+          p.license,
+          kind,
+          p.workspaces.length > 0 ? p.workspaces.join(', ') : '—',
+          exceptions[p.name]?.trim() || '—',
+        ];
+      });
+      expanded.push(
+        table(
+          block.line,
+          bStrings.captions.depsByLicense(parsedArgs.licenses.join(', ')),
+          bStrings.headers.depsByLicense,
+          rows,
         ),
       );
       continue;
@@ -872,10 +1074,22 @@ export function prepareDocument(
   pkg: LoadedPackage,
   doc: ResolvedDocument,
   source: DocumentSource,
-  data: { findings: Finding[]; results: StoredTestResult[] },
+  data: {
+    findings: Finding[];
+    results: StoredTestResult[];
+    dependencies?: DependenciesData | null;
+    dependencyNotes?: DependenciesNotes;
+  },
 ): PreparedDocument {
   const locale = pkg.config.locale;
-  const context = buildVariableContext(pkg, doc, data.findings, data.results);
+  const context = buildVariableContext(
+    pkg,
+    doc,
+    data.findings,
+    data.results,
+    data.dependencies ?? undefined,
+    data.dependencyNotes,
+  );
   const { markdown: resolvedMarkdown, errors: varErrors } = resolveVariables(source, context, locale);
   const parsed = parseManual(resolvedMarkdown);
   const blockErrors = resolveDataBlocks(parsed, source, context, varErrors);
