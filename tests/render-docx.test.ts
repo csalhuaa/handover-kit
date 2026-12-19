@@ -270,4 +270,63 @@ Ver [A](#mi-id), [B](#mi_id), [C](#${longA}), [D](#${longB}).
       expect(docXml).toMatch(new RegExp(`<w:hyperlink[^>]*w:anchor="${name}"`));
     }
   });
+
+  it('splits symbol characters into dedicated Segoe UI Symbol runs preserving bold, italic, and color', async () => {
+    const config = loadConfig(path.join(FIXTURE_DIR, 'handover.config.yaml'));
+    const manual = parseManual(`# Manual
+
+## 1. Símbolos
+
+- ☐ Pendiente
+- ☑ **Conforme ✓**
+- ☒ *Rechazado ✗*
+- ✔ Ok ✘ No ⚠ Alerta
+
+[Enlace ✓](https://example.com)
+`);
+
+    const buffer = await renderDocx({
+      manual,
+      config,
+      manualDir: MANUAL_DIR,
+      configDir: FIXTURE_DIR,
+    });
+    const zip = await JSZip.loadAsync(buffer);
+    const docXml = await zip.file('word/document.xml')!.async('string');
+
+    const runs = [...docXml.matchAll(/<w:r>[\s\S]*?<\/w:r>/g)].map((m) => m[0]);
+    const findRunWithText = (text: string) =>
+      runs.find((r) => r.includes(`>${text}</w:t>`));
+
+    for (const sym of ['☐', '☑', '☒', '✓', '✗', '✔', '✘', '⚠']) {
+      const symRuns = runs.filter((r) => r.includes(sym));
+      expect(symRuns.length).toBeGreaterThan(0);
+      for (const run of symRuns) {
+        expect(run).toMatch(
+          /<w:rFonts[^>]*w:ascii="Segoe UI Symbol"[^>]*w:cs="Segoe UI Symbol"[^>]*w:eastAsia="Segoe UI Symbol"[^>]*w:hAnsi="Segoe UI Symbol"/,
+        );
+        expect(run).toMatch(new RegExp(`>${sym}</w:t>`));
+      }
+    }
+
+    // Surrounding text stays out of the Segoe UI Symbol run
+    const pendienteRun = findRunWithText(' Pendiente');
+    expect(pendienteRun).toBeDefined();
+    expect(pendienteRun).not.toContain('Segoe UI Symbol');
+
+    // Bold preserved on symbol run inside **Conforme ✓**
+    const boldCheckRun = runs.find((r) => r.includes('>✓</w:t>') && r.includes('<w:b/>'));
+    expect(boldCheckRun).toBeDefined();
+    expect(boldCheckRun).toContain('Segoe UI Symbol');
+
+    // Italic preserved on symbol run inside *Rechazado ✗*
+    const italicCrossRun = runs.find((r) => r.includes('>✗</w:t>') && r.includes('<w:i/>'));
+    expect(italicCrossRun).toBeDefined();
+    expect(italicCrossRun).toContain('Segoe UI Symbol');
+
+    // Link color preserved on symbol run inside [Enlace ✓](https://example.com)
+    const coloredCheckRun = runs.find((r) => r.includes('>✓</w:t>') && r.includes('w:color w:val="2B547E"'));
+    expect(coloredCheckRun).toBeDefined();
+    expect(coloredCheckRun).toContain('Segoe UI Symbol');
+  });
 });

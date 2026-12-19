@@ -187,23 +187,58 @@ export function findMissingImages(options: RenderDocxOptions): MissingImage[] {
   return missing;
 }
 
+const SYMBOL_FONT = 'Segoe UI Symbol';
+const SYMBOL_CHARS_RE = /([\u2610-\u2612\u26A0\u2713\u2714\u2717\u2718]+)/g;
+
+function createTextRunsWithSymbolFont(base: IRunOptions & { text: string }): TextRun[] {
+  const { text, ...rest } = base;
+  const parts = text.split(SYMBOL_CHARS_RE);
+  if (parts.length <= 1) {
+    return [new TextRun(base)];
+  }
+  const runs: TextRun[] = [];
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i];
+    if (!part) continue;
+    if (i % 2 === 1) {
+      runs.push(
+        new TextRun({
+          ...rest,
+          text: part,
+          font: {
+            ascii: SYMBOL_FONT,
+            hAnsi: SYMBOL_FONT,
+            cs: SYMBOL_FONT,
+            eastAsia: SYMBOL_FONT,
+          },
+        }),
+      );
+    } else {
+      runs.push(new TextRun({ ...rest, text: part }));
+    }
+  }
+  return runs;
+}
+
 function renderInlines(
   inlines: InlineNode[],
   opts?: { sizePt?: number; color?: string; bold?: boolean; linkColor?: string },
 ): ParagraphChild[] {
-  return inlines.map((node) => {
+  return inlines.flatMap<ParagraphChild>((node) => {
     if (node.type === 'code') {
-      return new TextRun({
-        text: node.text,
-        color: opts?.color,
-        bold: opts?.bold,
-        font: 'Consolas',
-        size: ptToHalfPt(9.5),
-      });
+      return [
+        new TextRun({
+          text: node.text,
+          color: opts?.color,
+          bold: opts?.bold,
+          font: 'Consolas',
+          size: ptToHalfPt(9.5),
+        }),
+      ];
     }
 
     if (node.type === 'link') {
-      const linkRun = new TextRun({
+      const linkRuns = createTextRunsWithSymbolFont({
         text: node.text,
         color: opts?.linkColor ?? opts?.color,
         bold: opts?.bold,
@@ -211,18 +246,22 @@ function renderInlines(
         size: opts?.sizePt !== undefined ? ptToHalfPt(opts.sizePt) : undefined,
       });
       if (node.url.startsWith('#')) {
-        return new InternalHyperlink({
-          anchor: toBookmarkName(node.url.slice(1)),
-          children: [linkRun],
-        });
+        return [
+          new InternalHyperlink({
+            anchor: toBookmarkName(node.url.slice(1)),
+            children: linkRuns,
+          }),
+        ];
       }
-      return new ExternalHyperlink({
-        link: node.url,
-        children: [linkRun],
-      });
+      return [
+        new ExternalHyperlink({
+          link: node.url,
+          children: linkRuns,
+        }),
+      ];
     }
 
-    const base: IRunOptions = {
+    const base: IRunOptions & { text: string } = {
       text: node.text,
       color: opts?.color,
       bold: opts?.bold,
@@ -230,12 +269,12 @@ function renderInlines(
     };
 
     if (node.type === 'bold') {
-      return new TextRun({ ...base, bold: true });
+      return createTextRunsWithSymbolFont({ ...base, bold: true });
     }
     if (node.type === 'italic') {
-      return new TextRun({ ...base, italics: true });
+      return createTextRunsWithSymbolFont({ ...base, italics: true });
     }
-    return new TextRun(base);
+    return createTextRunsWithSymbolFont(base);
   });
 }
 
@@ -572,13 +611,11 @@ function buildTableBlock(
                       keepNext: keepNext || undefined,
                       spacing: { after: lineIdx === arr.length - 1 ? ptToTwips(1) : 0 },
                       children: line
-                        ? [
-                            new TextRun({
-                              text: line,
-                              size: ptToHalfPt(lineIdx === 0 ? 9.5 : 8),
-                              color: lineIdx === 0 ? undefined : '666666',
-                            }),
-                          ]
+                        ? createTextRunsWithSymbolFont({
+                            text: line,
+                            size: ptToHalfPt(lineIdx === 0 ? 9.5 : 8),
+                            color: lineIdx === 0 ? undefined : '666666',
+                          })
                         : [],
                     }),
                 )
@@ -820,10 +857,10 @@ export async function renderDocx(options: RenderDocxOptions): Promise<Buffer> {
             : block.level === 3
               ? HeadingLevel.HEADING_2
               : HeadingLevel.HEADING_3;
-        const headingRun = new TextRun({ text: block.text });
+        const headingRuns = createTextRunsWithSymbolFont({ text: block.text });
         const children = block.anchor
-          ? [new Bookmark({ id: toBookmarkName(block.anchor), children: [headingRun] })]
-          : [headingRun];
+          ? [new Bookmark({ id: toBookmarkName(block.anchor), children: headingRuns })]
+          : headingRuns;
         const paraOpts: IParagraphOptions = {
           heading: headingLevel,
           keepNext: true,
