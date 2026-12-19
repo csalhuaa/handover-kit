@@ -251,23 +251,24 @@ documents:
     expect(await runCli(['init', '--dir', dir], { io: createCaptureIo().io })).toBe(0);
 
     const noTemplateTypes = [
-      'pruebas-aceptacion',
-      'notas-version',
       'manual-tecnico',
       'diccionario-datos',
       'dependencias-licencias',
-      'guias-rapidas',
     ] as const;
 
     const withTemplateTypes = [
       'manual-despliegue',
       'informe-verificacion',
       'acta-entrega',
+      'pruebas-aceptacion',
+      'notas-version',
+      'guias-rapidas',
     ] as const;
 
     for (const type of withTemplateTypes) {
       const io = createCaptureIo();
       expect(await runCli(['new', type, '--dir', dir], { io: io.io })).toBe(0);
+      expect(io.warns).toEqual([]);
     }
 
     for (const type of noTemplateTypes) {
@@ -295,5 +296,147 @@ documents:
     expect(lintIo.errors).toEqual([]);
     expect(lintCode).toBe(0);
     expect(lintIo.warns.filter((w) => w.includes('variable-in-code'))).toEqual([]);
+  });
+
+  it('creates pruebas-aceptacion, notas-version, and guias-rapidas, lints cleanly, and builds with manual-usuario using --no-pdf', async () => {
+    const { repoDir, commit } = initTempGitRepo();
+    const pkgDir = path.join(repoDir, 'docs', 'handover');
+
+    expect(await runCli(['init', '--dir', pkgDir], { io: createCaptureIo().io })).toBe(0);
+    for (const type of ['pruebas-aceptacion', 'notas-version', 'guias-rapidas'] as const) {
+      const newIo = createCaptureIo();
+      expect(await runCli(['new', type, '--dir', pkgDir], { io: newIo.io })).toBe(0);
+      expect(newIo.warns).toEqual([]);
+      expect(fs.existsSync(path.join(pkgDir, 'documents', type, 'manual.md'))).toBe(true);
+    }
+
+    const manifest = `locale: es
+brand:
+  primaryColor: "#1F3A5F"
+  font: Calibri
+delivery:
+  codePrefix: DEMO
+  product:
+    name: "Sistema Demo"
+    version: "1.0"
+  source:
+    repo: ../..
+    commit: "${commit}"
+    branch: main
+  client:
+    organization: "Organización Cliente S.A."
+    representative:
+      name: "Representante Uno"
+      role: "Gerente General"
+  approver:
+    name: "Aprobador Uno"
+    role: "Jefe de Operaciones"
+  provider:
+    name: "Equipo de entrega"
+    members:
+      - "Integrante A"
+      - "Integrante B"
+  contacts:
+    - role: "Soporte técnico"
+      name: "Mesa de ayuda"
+      phone: "+51 900 000 000"
+      email: "soporte@example.invalid"
+  environments:
+    - name: "Pruebas"
+      url: "https://pruebas.example.invalid"
+      note: "Entorno aislado con datos ficticios"
+  dates:
+    delivery: 2026-12-19
+    signature: 2026-12-20
+documents:
+  - { type: manual-usuario, version: "1.0", status: draft }
+  - { type: pruebas-aceptacion, version: "1.0", status: draft }
+  - { type: notas-version, version: "1.0", status: draft }
+  - { type: guias-rapidas, version: "1.0", status: draft }
+`;
+    fs.writeFileSync(path.join(pkgDir, 'handover.yaml'), manifest, 'utf8');
+
+    const findingsYaml = `- id: H-001
+  title: "Error de validación corregido"
+  severity: high
+  where: "Módulo web · Registro"
+  found: { date: 2026-12-18, by: manual-usuario }
+  status: fixed
+  fix: { ref: "PR #12", commit: "${commit.slice(0, 7)}" }
+- id: H-002
+  title: "Aviso menor pendiente"
+  severity: low
+  where: "Web · Sesión"
+  found: { date: 2026-12-19, by: informe-verificacion }
+  status: open
+`;
+    fs.writeFileSync(path.join(pkgDir, 'findings.yaml'), findingsYaml, 'utf8');
+
+    const lintIo = createCaptureIo();
+    const lintCode = await runCli(['lint', '--dir', pkgDir, '--refs'], { io: lintIo.io });
+    expect(lintIo.errors).toEqual([]);
+    expect(lintCode).toBe(0);
+    expect(lintIo.warns.filter((w) => w.includes('broken-reference'))).toEqual([]);
+    expect(lintIo.warns.filter((w) => w.includes('procedure-missing-block'))).toEqual([]);
+    expect(lintIo.warns.filter((w) => w.includes('heading-numbering'))).toEqual([]);
+    expect(lintIo.warns.filter((w) => w.includes('variable-in-code'))).toEqual([]);
+
+    const buildIo = createCaptureIo();
+    const buildCode = await runCli(['build', '--all', '--no-pdf', '--dir', pkgDir], {
+      io: buildIo.io,
+    });
+    expect(buildIo.errors).toEqual([]);
+    expect(buildCode).toBe(0);
+
+    const paDocx = path.join(
+      pkgDir,
+      'documents',
+      'pruebas-aceptacion',
+      'dist',
+      'DEMO-PA-001 Plan y casos de pruebas de aceptación v1.0.docx',
+    );
+    const nvDocx = path.join(
+      pkgDir,
+      'documents',
+      'notas-version',
+      'dist',
+      'DEMO-NV-001 Notas de versión v1.0.docx',
+    );
+    const grDocx = path.join(
+      pkgDir,
+      'documents',
+      'guias-rapidas',
+      'dist',
+      'DEMO-GR-001 Guías rápidas v1.0.docx',
+    );
+
+    expect(fs.existsSync(paDocx)).toBe(true);
+    expect(fs.existsSync(nvDocx)).toBe(true);
+    expect(fs.existsSync(grDocx)).toBe(true);
+
+    const paText = await readDocxText(paDocx);
+    expect(paText).toContain('DEMO-PA-001');
+    expect(paText).toContain('DEMO-MU-001');
+    expect(paText).toContain('PA-001');
+    expect(paText).toContain('H-002');
+    expect(paText).toContain('Representante Uno');
+    expect(paText).toContain('https://pruebas.example.invalid');
+
+    const nvText = await readDocxText(nvDocx);
+    expect(nvText).toContain('DEMO-NV-001');
+    expect(nvText).toContain(commit.slice(0, 7));
+    expect(nvText).toContain('Agregado');
+    expect(nvText).toContain('Seguridad');
+    expect(nvText).toContain('H-001');
+    expect(nvText).toContain('H-002');
+    expect(nvText).toContain('soporte@example.invalid');
+
+    const grZip = await JSZip.loadAsync(fs.readFileSync(grDocx));
+    const grXml = await grZip.file('word/document.xml')!.async('string');
+    const grText = grXml.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+    expect(grText).toContain('DEMO-GR-001');
+    expect(grText).toContain('DEMO-MU-001');
+    expect(grText).toContain('soporte@example.invalid');
+    expect(grXml).toContain('pageBreakBefore');
   });
 });

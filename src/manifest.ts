@@ -99,7 +99,7 @@ export const DOCUMENT_CATALOG: Record<DocumentType, DocumentCatalogEntry> = {
   'guias-rapidas': {
     sigla: 'GR',
     level: 'recommended',
-    chapterPageBreak: false,
+    chapterPageBreak: true,
     titles: { es: 'Guías rápidas', en: 'Quick guides' },
   },
 };
