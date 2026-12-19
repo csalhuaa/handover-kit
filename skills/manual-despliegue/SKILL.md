@@ -1,0 +1,60 @@
+---
+name: manual-despliegue
+description: Escribe y verifica el manual de despliegue y operación de un sistema (arquitectura, variables, primer despliegue, puesta en marcha, respaldos y restauración, actualización, monitoreo, solución de problemas) a partir del repositorio y ejecutando de verdad cada procedimiento. Úsalo cuando pidan un manual de despliegue, de instalación, de operación o de infraestructura para entregar a un cliente.
+---
+
+# Deployment and operations manual
+
+A deployment manual is only worth something if its commands work. You write it from the repository and you **run every procedure you document** on a disposable copy of the delivered commit. What you could not run is marked as such, with the reason; it is never presented as tested.
+
+This skill is part of the delivery package (skill `entrega`). The shared data (product, commit, environments, contacts) comes from `docs/handover/handover.yaml`. Defects you find go to `findings.yaml`.
+
+## 1. Prepare
+
+1. `handover new manual-despliegue` creates `documents/manual-despliegue/` with numbered files (`00-portada.md` … `05-…md`). Each chapter has a `<!-- guía: … -->` comment saying what it needs and where to find it.
+2. Read the facts from the repository, not from memory or old docs: compose files and Dockerfiles, `.env.example` and the environment validation in the code, migrations and the way they run, CI/CD workflows, backup and maintenance scripts, the README and any `docs/` on deployment. Old documentation is a hint to check, never a source.
+3. Ask the user only what the repository cannot tell: target platform (VPS, PaaS such as Dokploy or Coolify, Kubernetes, managed services), domain names, who operates the system after delivery, backup retention and where the copies are stored.
+
+## 2. Verify on a disposable copy
+
+Work on a clean clone of the delivered commit (`git worktree` or a fresh clone; never the user's working copy), with its own compose project name (`docker compose -p <producto>-verificacion …`).
+
+- **Never touch other containers, volumes or networks** on the machine. Check ports before starting and, if one is taken, use a compose override outside the tracked files and record the deviation. Clean up only what you created, at the end (`down -v` on your project, the override, the `.env`, the temporary backups).
+- **Build from a complete checkout.** A partial or sparse clone can break image builds that copy every workspace `package.json`; that is a problem of your copy, not of the manual. Do not record it as a defect.
+- **Generate throwaway secrets** (for example `openssl rand -hex 32`) and never print them in reports or documents.
+
+Check, at least, and keep the evidence (command and key output line) for the verification report:
+
+| What | How to prove it |
+|---|---|
+| Required variables are enforced | Validate the configuration with the unmodified `.env.example` (`docker compose config`): it must fail and name the missing variables. Then with complete values it must pass. |
+| Every variable in the table exists and is used | Search each name in the code and the compose files. Variables in the code that the table misses are a defect of the manual. |
+| First deployment works as written | Follow chapter 5 literally: images build, data stores become *healthy*, migrations and init jobs exit `0`, services become *healthy*. |
+| Initial setup | The first-administrator or seed command works non-interactively as documented, and fails with a clear message when data is missing. |
+| Health checks | Every check the manual gives returns what it says. If the system has no real health endpoint and the check relies on, say, a 404 from the framework, document it as such and record a low-severity finding. |
+| Backup **and restore** | Make a backup with the documented script; change data (a row, a stored file); restore; prove the data is back. A backup procedure without a tested restore is not verified. |
+| Update and rollback | Deploy, then redeploy the same or a previous commit as documented, if it takes a few minutes. |
+| Scripts run on the operator's machine | Line endings (a `.sh` checked out on Windows with CRLF fails), required tools (`openssl`, `mc`, `psql` inside or outside the containers). |
+
+**Cannot be verified locally**, write `[por confirmar]` with what is missing to verify it: DNS, public TLS certificates, the PaaS user interface, external storage such as S3 or R2, host cron jobs, firewalls, email delivery. When the user gives you access to the real environment, verify these there and remove the marker.
+
+## 3. Write
+
+- Template structure: architecture and components with their ports and data stores; requirements; variables (name, purpose, fictitious example, secret yes/no, where it is used); first deployment; start-up and initial data; operation (start and stop, logs, health checks); backups and restore; updates and rollback; monitoring; troubleshooting table (symptom, cause, solution); security; references.
+- Procedures use the five blocks **Quién / Antes de empezar / Pasos / Resultado / Si algo falla**. Commands in code blocks, exactly as they were run, with `<placeholders>` only for values that depend on the client's environment (domain, server path).
+- The troubleshooting table comes from what actually failed during the verification, plus the documented error messages of the code. Do not invent generic entries.
+- Data from the package is cited with variables: `{{product.name}}`, `{{source.commit}}`, `{{docs.manual-usuario.code}}`, `[[CONTACTOS]]`. The delivered commit is the one the manual was verified on.
+- Credentials: say where they are kept and how they are handed over, never what they are. Example values are obviously fictitious.
+
+## 4. Check and deliver
+
+1. `handover lint manual-despliegue`, `handover build manual-despliegue`, and look at the PDF: long commands must not be cut off, and tables must fit the page.
+2. Tell the user, in a short table, which procedures were verified, which deviate and which remain `[por confirmar]`, and the defects you recorded in `findings.yaml`.
+3. The verification evidence goes to the functional verification report (`informe-verificacion`), in its section on deployment and operation.
+
+## Never
+
+- Present a command you did not run as tested.
+- Copy steps from old documentation without running them.
+- Stop, remove or prune containers, volumes or networks that you did not create.
+- Put real secrets, internal IP addresses of the client or personal data in the manual.
