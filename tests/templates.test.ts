@@ -144,6 +144,7 @@ delivery:
   environments:
     - name: "Pruebas"
       url: "https://pruebas.example.invalid"
+      note: "Entorno temporal con datos ficticios"
   dates:
     delivery: 2026-12-19
     signature: 2026-12-20
@@ -221,6 +222,8 @@ documents:
     expect(mdText).toContain('DEMO-MU-001');
     expect(mdText).toContain('soporte@example.invalid');
     expect(mdText).toContain(commit.slice(0, 7));
+    expect(mdText).toContain('https://pruebas.example.invalid');
+    expect(mdText).toContain('Entorno temporal con datos ficticios');
 
     const ivfText = await readDocxText(ivfDocx);
     expect(ivfText).toContain('DEMO-IVF-001');
@@ -239,5 +242,7 @@ documents:
     expect(aeText).toContain('Representante Uno');
     expect(aeText).toContain('Aprobador Uno');
     expect(aeText).toContain('Integrante B');
+    expect(aeText).toContain('https://pruebas.example.invalid');
+    expect(aeText).toContain('Entorno temporal con datos ficticios');
   });
 });

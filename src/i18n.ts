@@ -29,6 +29,9 @@ export interface LintStrings {
     unresolvedMarker: (marker: string) => string;
     unresolvedVariable: (varPath: string) => string;
     templatePlaceholder: (placeholder: string) => string;
+    groupedTemplatePlaceholders: (count: number, examples: string[]) => string;
+    groupedUnresolvedMarkers: (count: number, examples: string[]) => string;
+    lineExample: (line: number | undefined, token: string) => string;
     brokenReferenceSection: (ref: string) => string;
     brokenReferenceTable: (ref: string, total: number) => string;
     brokenReferenceFigure: (ref: string, total: number) => string;
@@ -48,6 +51,7 @@ export interface ManifestStrings {
   commitRequired: string;
   commitMustBeQuoted: string;
   codePrefixRequired: string;
+  credentialsInConfig: (key: string) => string;
   duplicateDocType: (type: string) => string;
 }
 
@@ -90,6 +94,7 @@ export interface BlocksStrings {
     findingsFixed: string;
     tests: string;
     contacts: string;
+    environments: string;
     parties: string;
   };
   headers: {
@@ -97,6 +102,7 @@ export interface BlocksStrings {
     findings: [string, string, string, string, string];
     tests: [string, string, string, string, string, string, string];
     contacts: [string, string, string, string];
+    environments: [string, string, string];
     parties: [string, string, string, string, string];
   };
   defaultClientRole: string;
@@ -307,6 +313,8 @@ const STRINGS: Record<Locale, I18nStrings> = {
       commitMustBeQuoted:
         'Debe ser una cadena entre comillas (ej. commit: "3117940"). YAML interpreta los SHAs numéricos o en notación científica sin comillas como números.',
       codePrefixRequired: 'delivery.codePrefix es obligatorio.',
+      credentialsInConfig: (key) =>
+        `No almacene credenciales en la configuración ("${key}"); use userEnv y passwordEnv en su lugar.`,
       duplicateDocType: (type) => `Tipo de documento duplicado "${type}" en el manifiesto.`,
     },
     findings: {
@@ -361,6 +369,7 @@ const STRINGS: Record<Locale, I18nStrings> = {
         findingsFixed: 'Hallazgos corregidos',
         tests: 'Resultados de pruebas',
         contacts: 'Contactos',
+        environments: 'Entornos',
         parties: 'Partes y firmas',
       },
       headers: {
@@ -368,13 +377,14 @@ const STRINGS: Record<Locale, I18nStrings> = {
         findings: ['ID', 'Descripción', 'Severidad', 'Estado', 'Corrección'],
         tests: ['Conjunto', 'Total', 'Aprobadas', 'Fallidas', 'Omitidas', 'Commit', 'Fecha'],
         contacts: ['Rol', 'Nombre', 'Teléfono', 'Correo'],
+        environments: ['Entorno', 'Dirección', 'Observaciones'],
         parties: ['Parte', 'Rol', 'Nombre', 'Firma', 'Fecha'],
       },
       defaultClientRole: 'Representante del cliente',
       defaultProviderRole: 'Proveedor',
       errors: {
         unknownBlock: (raw) =>
-          `Bloque desconocido: "${raw}". Bloques válidos: [[ENTREGABLES]], [[HALLAZGOS]], [[PRUEBAS]], [[CONTACTOS]], [[PARTES]].`,
+          `Bloque desconocido: "${raw}". Bloques válidos: [[ENTREGABLES]], [[HALLAZGOS]], [[PRUEBAS]], [[CONTACTOS]], [[ENTORNOS]], [[PARTES]].`,
         unexpectedArgs: (name, args) =>
           `El bloque [[${name}]] no acepta argumentos (se recibió "${args}").`,
         invalidFilterArg: (raw) =>
@@ -477,6 +487,12 @@ const STRINGS: Record<Locale, I18nStrings> = {
           `Variable desconocida o sin valor: "{{${varPath}}}". Verifique handover.yaml.`,
         templatePlaceholder: (placeholder) =>
           `Marcador de plantilla sin completar: "${placeholder}". Reemplácelo con el valor real antes de entregar el manual.`,
+        groupedTemplatePlaceholders: (count, examples) =>
+          `${count} marcadores de plantilla sin completar (primeros ${examples.length}: ${examples.join(', ')}; use --verbose para ver todos).`,
+        groupedUnresolvedMarkers: (count, examples) =>
+          `${count} marcadores sin resolver (primeros ${examples.length}: ${examples.join(', ')}; use --verbose para ver todos).`,
+        lineExample: (line, token) =>
+          line !== undefined ? `línea ${line} "${token}"` : `"${token}"`,
         brokenReferenceSection: (ref) =>
           `Referencia rota: "${ref}" no corresponde a ningún título numerado del manual.`,
         brokenReferenceTable: (ref, total) =>
@@ -598,13 +614,14 @@ Comandos:
   init [--dir docs/handover]                                Crea handover.yaml y plantilla inicial
   new <tipo> [--dir docs/handover]                          Crea documents/<tipo>/ y lo agrega al manifiesto
   migrate [--dir docs/handover]                             Migra handover.config.yaml y manual-usuario/ a handover.yaml
-  lint [<tipo>] [--dir docs/handover] [--refs]              Valida documento(s), variables, imágenes y estructura
+  lint [<tipo>] [--dir docs/handover] [--refs] [--verbose]  Valida documento(s), variables, imágenes y estructura
   build [<tipo>] [--all] [--dir docs/handover] [--out <ruta>] [--no-pdf]
                                                             Compila documento(s) a Word (.docx) y PDF
   recapture [<tipo>] [--dir docs/handover] [--only <glob>] [--role <id>] [--headed]
                                                             Ejecuta las recetas de captura
   results import <nombre> <archivo> [--dir docs/handover]   Importa resumen de pruebas (JUnit/Vitest/Jest/Playwright)
-  check [--final] [--json] [--dir docs/handover]            Verifica consistencia del paquete de entrega
+  check [--final] [--json] [--verbose] [--dir docs/handover]
+                                                            Verifica consistencia del paquete de entrega
   status [--dir docs/handover]                              Muestra el estado del paquete`,
     },
   },
@@ -652,6 +669,8 @@ Comandos:
       commitMustBeQuoted:
         'Must be a quoted string (e.g. commit: "3117940"). YAML parses unquoted numeric or scientific-notation SHAs as numbers.',
       codePrefixRequired: 'delivery.codePrefix is required.',
+      credentialsInConfig: (key) =>
+        `Credentials must not be stored in config ("${key}"); use userEnv and passwordEnv instead.`,
       duplicateDocType: (type) => `Duplicate document type "${type}" in manifest.`,
     },
     findings: {
@@ -702,6 +721,7 @@ Comandos:
         findingsFixed: 'Fixed findings',
         tests: 'Test results',
         contacts: 'Contacts',
+        environments: 'Environments',
         parties: 'Parties and signatures',
       },
       headers: {
@@ -709,13 +729,14 @@ Comandos:
         findings: ['ID', 'Description', 'Severity', 'Status', 'Fix'],
         tests: ['Suite', 'Total', 'Passed', 'Failed', 'Skipped', 'Commit', 'Date'],
         contacts: ['Role', 'Name', 'Phone', 'Email'],
+        environments: ['Environment', 'URL', 'Notes'],
         parties: ['Party', 'Role', 'Name', 'Signature', 'Date'],
       },
       defaultClientRole: 'Client representative',
       defaultProviderRole: 'Provider',
       errors: {
         unknownBlock: (raw) =>
-          `Unknown block: "${raw}". Valid blocks: [[DELIVERABLES]], [[FINDINGS]], [[TESTS]], [[CONTACTS]], [[PARTIES]].`,
+          `Unknown block: "${raw}". Valid blocks: [[DELIVERABLES]], [[FINDINGS]], [[TESTS]], [[CONTACTS]], [[ENVIRONMENTS]], [[PARTIES]].`,
         unexpectedArgs: (name, args) =>
           `Block [[${name}]] does not accept arguments (got "${args}").`,
         invalidFilterArg: (raw) =>
@@ -818,6 +839,12 @@ Comandos:
           `Unknown or empty variable: "{{${varPath}}}". Check handover.yaml.`,
         templatePlaceholder: (placeholder) =>
           `Unfilled template placeholder: "${placeholder}". Replace it with the real value before delivering the manual.`,
+        groupedTemplatePlaceholders: (count, examples) =>
+          `${count} unfilled template placeholders (first ${examples.length}: ${examples.join(', ')}; use --verbose to see all).`,
+        groupedUnresolvedMarkers: (count, examples) =>
+          `${count} unresolved markers (first ${examples.length}: ${examples.join(', ')}; use --verbose to see all).`,
+        lineExample: (line, token) =>
+          line !== undefined ? `line ${line} "${token}"` : `"${token}"`,
         brokenReferenceSection: (ref) =>
           `Broken reference: "${ref}" does not match any numbered heading in the manual.`,
         brokenReferenceTable: (ref, total) =>
@@ -939,13 +966,14 @@ Commands:
   init [--dir docs/handover]                                Create handover.yaml and starter template
   new <type> [--dir docs/handover]                          Create documents/<type>/ and add it to the manifest
   migrate [--dir docs/handover]                             Migrate handover.config.yaml and manual-usuario/ to handover.yaml
-  lint [<type>] [--dir docs/handover] [--refs]              Validate document(s), variables, images, and structure
+  lint [<type>] [--dir docs/handover] [--refs] [--verbose]  Validate document(s), variables, images, and structure
   build [<type>] [--all] [--dir docs/handover] [--out <path>] [--no-pdf]
                                                             Compile document(s) to Word (.docx) and PDF
   recapture [<type>] [--dir docs/handover] [--only <glob>] [--role <id>] [--headed]
                                                             Run Playwright capture recipes
   results import <name> <file> [--dir docs/handover]        Import test summary (JUnit/Vitest/Jest/Playwright)
-  check [--final] [--json] [--dir docs/handover]            Verify delivery package consistency
+  check [--final] [--json] [--verbose] [--dir docs/handover]
+                                                            Verify delivery package consistency
   status [--dir docs/handover]                              Show delivery package status summary`,
     },
   },

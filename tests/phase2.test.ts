@@ -988,4 +988,87 @@ describe('turn 2 refinements: manifest vars, catalog titles, chapterPageBreak, o
       ),
     ).toBe(true);
   });
+
+  it('expands [[ENTORNOS]] and [[ENVIRONMENTS]] with optional note, resolves variables, and reports file:line on bad args', async () => {
+    const esDir = makeTempDir();
+    const esManifest = buildManifest('es', esDir, 'abc1234').replace(
+      '  dates:',
+      [
+        '  environments:',
+        '    - name: "Producción {{product.version}}"',
+        '      url: "https://app.example.com"',
+        '      note: "Activo para {{client.organization}}"',
+        '    - name: "Pruebas"',
+        '      url: "https://staging.example.com"',
+        '  dates:',
+      ].join('\n'),
+    );
+    fs.writeFileSync(path.join(esDir, 'handover.yaml'), esManifest, 'utf8');
+    const esAeDir = path.join(esDir, 'documents', 'acta-entrega');
+    fs.mkdirSync(esAeDir, { recursive: true });
+    fs.writeFileSync(path.join(esAeDir, 'manual.md'), '# Acta\n\n## 1. Entornos\n\n[[ENTORNOS]]\n', 'utf8');
+
+    expect(await runCli(['build', 'acta-entrega', '--no-pdf', '--dir', esDir], { io: createCaptureIo().io })).toBe(0);
+    const esText = (await readDocxXml(
+      path.join(esAeDir, 'dist', 'GRUTA-AE-001 Acta de entrega y conformidad v1.0.docx'),
+    )).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+    expect(esText).toContain('Entornos');
+    expect(esText).toContain('Entorno');
+    expect(esText).toContain('Dirección');
+    expect(esText).toContain('Observaciones');
+    expect(esText).toContain('Producción 1.0');
+    expect(esText).toContain('Activo para GRUTA S.A.C.');
+    expect(esText).toContain('https://staging.example.com');
+
+    // Bad args report file:line
+    fs.writeFileSync(path.join(esAeDir, 'manual.md'), '# Acta\n\n## 1. Entornos\n\n[[ENTORNOS extra]]\n', 'utf8');
+    const badArgsIo = createCaptureIo();
+    expect(await runCli(['lint', 'acta-entrega', '--dir', esDir], { io: badArgsIo.io })).toBe(1);
+    expect(
+      badArgsIo.errors.some(
+        (e) =>
+          e.includes('documents/acta-entrega/manual.md:5') &&
+          e.includes('invalid-block') &&
+          e.includes('extra'),
+      ),
+    ).toBe(true);
+
+    // Unresolved variable inside environments[0].note reports field path
+    fs.writeFileSync(
+      path.join(esDir, 'handover.yaml'),
+      esManifest.replace('Activo para {{client.organization}}', 'Activo para {{no.existe}}'),
+      'utf8',
+    );
+    fs.writeFileSync(path.join(esAeDir, 'manual.md'), '# Acta\n\n## 1. Entornos\n\n[[ENTORNOS]]\n', 'utf8');
+    const badVarIo = createCaptureIo();
+    expect(await runCli(['build', 'acta-entrega', '--no-pdf', '--dir', esDir], { io: badVarIo.io })).toBe(1);
+    expect(badVarIo.errors.some((e) => e.includes('delivery.environments[0].note'))).toBe(true);
+
+    // English [[ENVIRONMENTS]]
+    const enDir = makeTempDir();
+    const enManifest = buildManifest('en', enDir, 'abc1234').replace(
+      '  dates:',
+      [
+        '  environments:',
+        '    - name: "Production"',
+        '      url: "https://prod.example.com"',
+        '      note: "Live instance"',
+        '  dates:',
+      ].join('\n'),
+    );
+    fs.writeFileSync(path.join(enDir, 'handover.yaml'), enManifest, 'utf8');
+    const enAeDir = path.join(enDir, 'documents', 'acta-entrega');
+    fs.mkdirSync(enAeDir, { recursive: true });
+    fs.writeFileSync(path.join(enAeDir, 'manual.md'), '# Cert\n\n## 1. Environments\n\n[[ENVIRONMENTS]]\n', 'utf8');
+
+    expect(await runCli(['build', 'acta-entrega', '--no-pdf', '--dir', enDir], { io: createCaptureIo().io })).toBe(0);
+    const enText = (await readDocxXml(
+      path.join(enAeDir, 'dist', 'GRUTA-AE-001 Delivery and acceptance certificate v1.0.docx'),
+    )).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+    expect(enText).toContain('Environments');
+    expect(enText).toContain('Environment');
+    expect(enText).toContain('URL');
+    expect(enText).toContain('Notes');
+    expect(enText).toContain('Live instance');
+  });
 });

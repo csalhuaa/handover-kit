@@ -35,10 +35,7 @@ Está dirigido al personal técnico responsable de administrar los servidores, l
 
 <!-- guía: Indique si el sistema opera en un entorno provisional, de pruebas o de producción definitiva. Evidencia necesaria: lista delivery.environments de handover.yaml y verificación directa de accesibilidad de cada URL. -->
 
-Tabla: Entornos de despliegue registrados
-| Entorno | Componente o servicio | Dirección (URL) | Estado y observaciones |
-|---|---|---|---|
-| <Nombre del entorno, p. ej., Pruebas o Producción; copiar de delivery.environments en handover.yaml> | <Web, API, archivos u otro servicio> | <URL completa; verificar que responda con HTTPS válido> | <Provisional / Activo / Pendiente de contratar; indicar si admite datos reales o solo ficticios> |
+[[ENTORNOS]]
 
 > **Importante:** No almacene datos reales de operación en un entorno provisional o de pruebas. Verifique con el responsable de {{client.organization}} antes de habilitar el uso productivo.
 

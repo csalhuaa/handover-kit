@@ -32,6 +32,7 @@ import {
 import {
   analyzeMandatoryChapters,
   countProcedures,
+  groupNoisyWarnings,
   lintManual,
   type Issue,
 } from './manual/lint.js';
@@ -283,11 +284,12 @@ function parseBuildArgs(
 function parseLintArgs(
   args: string[],
   locale: Locale,
-): { type?: string; dir: string; refs: boolean; help: boolean } {
+): { type?: string; dir: string; refs: boolean; verbose: boolean; help: boolean } {
   const cli = getStrings(locale).cli;
   let type: string | undefined;
   let dir = DEFAULT_DIR;
   let refs = false;
+  let verbose = false;
   let help = false;
 
   for (let i = 0; i < args.length; i++) {
@@ -303,6 +305,8 @@ function parseLintArgs(
       dir = arg.slice('--dir='.length);
     } else if (arg === '--refs') {
       refs = true;
+    } else if (arg === '--verbose') {
+      verbose = true;
     } else if (arg === '--help' || arg === '-h') {
       help = true;
     } else if (arg.startsWith('-')) {
@@ -314,7 +318,7 @@ function parseLintArgs(
     }
   }
 
-  return { type, dir, refs, help };
+  return { type, dir, refs, verbose, help };
 }
 
 function parseRecaptureArgs(
@@ -419,11 +423,12 @@ function parseResultsArgs(
 function parseCheckArgs(
   args: string[],
   locale: Locale,
-): { dir: string; final: boolean; json: boolean; help: boolean } {
+): { dir: string; final: boolean; json: boolean; verbose: boolean; help: boolean } {
   const cli = getStrings(locale).cli;
   let dir = DEFAULT_DIR;
   let final = false;
   let json = false;
+  let verbose = false;
   let help = false;
 
   for (let i = 0; i < args.length; i++) {
@@ -441,6 +446,8 @@ function parseCheckArgs(
       final = true;
     } else if (arg === '--json') {
       json = true;
+    } else if (arg === '--verbose') {
+      verbose = true;
     } else if (arg === '--help' || arg === '-h') {
       help = true;
     } else {
@@ -448,7 +455,7 @@ function parseCheckArgs(
     }
   }
 
-  return { dir, final, json, help };
+  return { dir, final, json, verbose, help };
 }
 
 function detectLocaleFromDir(configDir: string): Locale {
@@ -735,7 +742,7 @@ function loadPackageData(pkg: LoadedPackage): {
 
 export async function runLint(args: string[], deps: CliDeps = {}): Promise<number> {
   const io = deps.io ?? DEFAULT_IO;
-  const { type, dir, refs, help } = parseLintArgs(args, 'es');
+  const { type, dir, refs, verbose, help } = parseLintArgs(args, 'es');
   if (help) {
     io.log(getStrings('es').cli.usage);
     return 0;
@@ -777,7 +784,8 @@ export async function runLint(args: string[], deps: CliDeps = {}): Promise<numbe
         ? MANIFEST_FILENAME
         : LEGACY_CONFIG_FILENAME,
     });
-    printGroupedIssues(result.errors, result.warnings, locale, io);
+    const displayedWarnings = verbose ? result.warnings : groupNoisyWarnings(result.warnings, locale);
+    printGroupedIssues(result.errors, displayedWarnings, locale, io);
     io.log(cli.lintSummary(result.errors.length, result.warnings.length));
     return result.errors.length > 0 ? 1 : 0;
   }
@@ -840,7 +848,8 @@ export async function runLint(args: string[], deps: CliDeps = {}): Promise<numbe
     if (errors.length === 0 && warnings.length === 0) {
       io.log(cli.lintClean);
     } else {
-      printGroupedIssues(errors, warnings, locale, io);
+      const displayedWarnings = verbose ? warnings : groupNoisyWarnings(warnings, locale);
+      printGroupedIssues(errors, displayedWarnings, locale, io);
       io.log(cli.lintSummary(errors.length, warnings.length));
     }
 
@@ -1261,7 +1270,7 @@ function formatCheckIssueLine(issue: CheckIssue): string {
 
 export async function runCheck(args: string[], deps: CliDeps = {}): Promise<number> {
   const io = deps.io ?? DEFAULT_IO;
-  const { dir, final, json, help } = parseCheckArgs(args, 'es');
+  const { dir, final, json, verbose, help } = parseCheckArgs(args, 'es');
   if (help) {
     io.log(getStrings('es').cli.usage);
     return 0;
@@ -1288,7 +1297,10 @@ export async function runCheck(args: string[], deps: CliDeps = {}): Promise<numb
     'results',
     ...pkg.documents.map((d) => d.type),
   ];
-  const groups = groupCheckIssues(result, areaOrder);
+  const displayedResult = verbose
+    ? result
+    : { ...result, issues: groupNoisyWarnings(result.issues, pkg.config.locale) };
+  const groups = groupCheckIssues(displayedResult, areaOrder);
 
   for (const group of groups) {
     const hasErrors = group.issues.some((i) => i.level === 'error');

@@ -662,4 +662,83 @@ describe('handover check', () => {
     expect(await runCli(['status', '--dir', pkgDir], { io: statusIo.io })).toBe(0);
     expect(statusIo.logs.some((l) => /Verificación: \d+ errores, \d+ avisos/.test(l))).toBe(true);
   });
+
+  it('groups template-placeholder and unresolved-marker warnings per file in human output while keeping --verbose, --json, and --final individual', async () => {
+    const { repoDir, commitA } = initGitRepo();
+    const pkgDir = path.join(repoDir, 'docs', 'handover');
+    const docDir = path.join(pkgDir, 'documents', 'informe-verificacion');
+    fs.mkdirSync(docDir, { recursive: true });
+    fs.writeFileSync(path.join(pkgDir, 'handover.yaml'), makeManifest({ commit: commitA }), 'utf8');
+    fs.writeFileSync(
+      path.join(docDir, 'manual.md'),
+      [
+        '# Informe',
+        '',
+        '## 1. Resumen',
+        '',
+        'Primero <uno> y segundo <dos>.',
+        'Tercero <tres>.',
+        'Cuarto <cuatro>.',
+        'Marca [por confirmar] uno.',
+        'Marca [por confirmar] dos.',
+        'Marca [por confirmar] tres.',
+        'Marca [por confirmar] cuatro.',
+      ].join('\n'),
+      'utf8',
+    );
+    await buildPackage(pkgDir);
+
+    // Default human check output: 1 grouped warning per code for the file, showing count and first 3 examples with lines
+    const groupedIo = createCaptureIo();
+    expect(await runCli(['check', '--dir', pkgDir], { io: groupedIo.io })).toBe(0);
+    const tpLines = groupedIo.warns.filter((w) => w.includes('[template-placeholder]'));
+    const umLines = groupedIo.warns.filter((w) => w.includes('[unresolved-marker]'));
+    expect(tpLines).toHaveLength(1);
+    expect(tpLines[0]).toContain('4 marcadores de plantilla sin completar');
+    expect(tpLines[0]).toContain('línea 5 "<uno>"');
+    expect(tpLines[0]).toContain('línea 5 "<dos>"');
+    expect(tpLines[0]).toContain('línea 6 "<tres>"');
+    expect(tpLines[0]).not.toContain('<cuatro>');
+    expect(umLines).toHaveLength(1);
+    expect(umLines[0]).toContain('4 marcadores sin resolver');
+    expect(umLines[0]).toContain('línea 8 "[por confirmar]"');
+    expect(umLines[0]).toContain('línea 9 "[por confirmar]"');
+    expect(umLines[0]).toContain('línea 10 "[por confirmar]"');
+    expect(umLines[0]).not.toContain('línea 11');
+    expect(groupedIo.logs.at(-1)).toBe('0 errores, 8 avisos');
+
+    // --verbose prints every individual warning
+    const verboseIo = createCaptureIo();
+    expect(await runCli(['check', '--verbose', '--dir', pkgDir], { io: verboseIo.io })).toBe(0);
+    expect(verboseIo.warns.filter((w) => w.includes('[template-placeholder]'))).toHaveLength(4);
+    expect(verboseIo.warns.filter((w) => w.includes('[unresolved-marker]'))).toHaveLength(4);
+
+    // --json stays complete (one issue per occurrence)
+    const jsonIo = createCaptureIo();
+    expect(await runCli(['check', '--json', '--dir', pkgDir], { io: jsonIo.io })).toBe(0);
+    const jsonIssues = parseJsonIssues(jsonIo.logs);
+    expect(jsonIssues.filter((i) => i.code === 'template-placeholder')).toHaveLength(4);
+    expect(jsonIssues.filter((i) => i.code === 'unresolved-marker')).toHaveLength(4);
+
+    // --final keeps error-level placeholders and markers individual even without --verbose
+    const finalIo = createCaptureIo();
+    expect(await runCli(['check', '--final', '--dir', pkgDir], { io: finalIo.io })).toBe(1);
+    expect(finalIo.errors.filter((e) => e.includes('[template-placeholder]'))).toHaveLength(4);
+    expect(finalIo.errors.filter((e) => e.includes('[unresolved-marker]'))).toHaveLength(4);
+
+    // status: final doc without --final also keeps error-level placeholders and markers individual
+    fs.writeFileSync(
+      path.join(pkgDir, 'handover.yaml'),
+      makeManifest({
+        commit: commitA,
+        docs: [{ type: 'informe-verificacion', version: '1.0', status: 'final' }],
+      }),
+      'utf8',
+    );
+    await buildPackage(pkgDir);
+    const finalStatusIo = createCaptureIo();
+    expect(await runCli(['check', '--dir', pkgDir], { io: finalStatusIo.io })).toBe(1);
+    expect(finalStatusIo.errors.filter((e) => e.includes('[template-placeholder]'))).toHaveLength(4);
+    expect(finalStatusIo.errors.filter((e) => e.includes('[unresolved-marker]'))).toHaveLength(4);
+  });
 });

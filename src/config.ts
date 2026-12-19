@@ -2,6 +2,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import YAML from 'yaml';
 import { z } from 'zod';
+import { getStrings } from './i18n.js';
+
+export type Locale = 'es' | 'en';
 
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 
@@ -17,25 +20,28 @@ const FORBIDDEN_CREDENTIAL_KEYS = new Set([
   'email',
 ]);
 
-const roleSchema = z
-  .object({
-    id: z.string().min(1),
-    name: z.string().min(1),
-    userEnv: z.string().min(1).optional(),
-    passwordEnv: z.string().min(1).optional(),
-  })
-  .passthrough()
-  .superRefine((obj, ctx) => {
-    for (const key of Object.keys(obj)) {
-      if (FORBIDDEN_CREDENTIAL_KEYS.has(key)) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          path: [key],
-          message: `Credentials must not be stored in config ("${key}"); use userEnv and passwordEnv instead.`,
-        });
+function createRoleSchema(locale: Locale) {
+  return z
+    .object({
+      id: z.string().min(1),
+      name: z.string().min(1),
+      userEnv: z.string().min(1).optional(),
+      passwordEnv: z.string().min(1).optional(),
+    })
+    .passthrough()
+    .superRefine((obj, ctx) => {
+      const m = getStrings(locale).manifest;
+      for (const key of Object.keys(obj)) {
+        if (FORBIDDEN_CREDENTIAL_KEYS.has(key)) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: [key],
+            message: m.credentialsInConfig(key),
+          });
+        }
       }
-    }
-  });
+    });
+}
 
 const viewportSchema = z.object({
   width: z.number().int().positive().default(1366),
@@ -51,28 +57,35 @@ export const brandSchema = z.object({
   font: z.string().min(1).default('Calibri'),
 });
 
-export const appSchema = z.object({
-  baseUrl: z.string().url().optional(),
-  viewport: viewportSchema.default({ width: 1366, height: 800 }),
-  roles: z.array(roleSchema).default([]),
-});
+export function createAppSchema(locale: Locale) {
+  return z.object({
+    baseUrl: z.string().url().optional(),
+    viewport: viewportSchema.default({ width: 1366, height: 800 }),
+    roles: z.array(createRoleSchema(locale)).default([]),
+  });
+}
 
-export const handoverConfigSchema = z.object({
-  locale: z.enum(['es', 'en']).default('es'),
-  organization: z.string().min(1, 'organization is required'),
-  author: z.string().default(''),
-  brand: brandSchema.default({
-    primaryColor: '#1F3A5F',
-    font: 'Calibri',
-  }),
-  app: appSchema.default({
-    viewport: { width: 1366, height: 800 },
-    roles: [],
-  }),
-});
+export const appSchema = createAppSchema('es');
+
+export function createHandoverConfigSchema(locale: Locale) {
+  return z.object({
+    locale: z.enum(['es', 'en']).default('es'),
+    organization: z.string().min(1, 'organization is required'),
+    author: z.string().default(''),
+    brand: brandSchema.default({
+      primaryColor: '#1F3A5F',
+      font: 'Calibri',
+    }),
+    app: createAppSchema(locale).default({
+      viewport: { width: 1366, height: 800 },
+      roles: [],
+    }),
+  });
+}
+
+export const handoverConfigSchema = createHandoverConfigSchema('es');
 
 export type HandoverConfig = z.infer<typeof handoverConfigSchema>;
-export type Locale = HandoverConfig['locale'];
 
 export class ConfigError extends Error {
   constructor(
@@ -103,7 +116,9 @@ export function loadConfig(configPath: string): HandoverConfig {
     throw new ConfigError(resolved, 'Config file must contain a YAML mapping.');
   }
 
-  const parsed = handoverConfigSchema.safeParse(raw);
+  const locale: Locale =
+    'locale' in raw && (raw as { locale?: unknown }).locale === 'en' ? 'en' : 'es';
+  const parsed = createHandoverConfigSchema(locale).safeParse(raw);
   if (!parsed.success) {
     const details = parsed.error.issues
       .map((issue) => {

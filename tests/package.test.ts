@@ -190,7 +190,17 @@ describe('manifest & catalog', () => {
       VALID_MANIFEST_YAML.replace('passwordEnv: HANDOVER_ADMIN_PASSWORD', 'password: "secret"'),
       'utf8',
     );
-    expect(() => loadManifest(manifestPath)).toThrowError(/Credentials must not be stored/);
+    expect(() => loadManifest(manifestPath)).toThrowError(/No almacene credenciales en la configuración/);
+
+    fs.writeFileSync(
+      manifestPath,
+      VALID_MANIFEST_YAML.replace('locale: es', 'locale: en').replace(
+        'passwordEnv: HANDOVER_ADMIN_PASSWORD',
+        'password: "secret"',
+      ),
+      'utf8',
+    );
+    expect(() => loadManifest(manifestPath)).toThrowError(/Credentials must not be stored in config/);
   });
 
   it('rejects unquoted numeric and scientific-notation delivery.source.commit values in both es and en', () => {

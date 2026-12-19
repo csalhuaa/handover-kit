@@ -96,6 +96,43 @@ describe('CLI commands', () => {
     expect(lintIo.logs.some((l) => l.includes('0 errores'))).toBe(true);
   });
 
+  it('lint groups template-placeholder and unresolved-marker warnings per file unless --verbose is passed', async () => {
+    const dir = makeTempDir();
+    expect(await runCli(['init', '--dir', dir], { io: createCaptureIo().io })).toBe(0);
+    expect(await runCli(['new', 'manual-despliegue', '--dir', dir], { io: createCaptureIo().io })).toBe(0);
+    expect(await runCli(['new', 'informe-verificacion', '--dir', dir], { io: createCaptureIo().io })).toBe(0);
+    expect(await runCli(['new', 'acta-entrega', '--dir', dir], { io: createCaptureIo().io })).toBe(0);
+
+    // Add repeated [por confirmar] markers in one file to verify unresolved-marker grouping too
+    const partPath = path.join(dir, 'documents', 'manual-despliegue', '02-configuracion.md');
+    fs.appendFileSync(
+      partPath,
+      '\nNota [por confirmar] A.\nNota [por confirmar] B.\nNota [por confirmar] C.\nNota [por confirmar] D.\n',
+      'utf8',
+    );
+
+    const groupedIo = createCaptureIo();
+    expect(await runCli(['lint', 'manual-despliegue', '--dir', dir], { io: groupedIo.io })).toBe(0);
+    const tpGrouped = groupedIo.warns.filter((w) => w.includes('[template-placeholder]'));
+    const umGrouped = groupedIo.warns.filter((w) => w.includes('[unresolved-marker]'));
+    // At most one template-placeholder warning per file (5 multi-occurrence files are grouped; 00-portada.md has 1 from {{product.name}})
+    expect(tpGrouped).toHaveLength(6);
+    const tpMulti = tpGrouped.filter((w) => !w.includes('00-portada.md'));
+    expect(tpMulti).toHaveLength(5);
+    expect(tpMulti.every((w) => w.includes('--verbose'))).toBe(true);
+    expect(tpMulti.every((w) => /marcadores de plantilla sin completar/.test(w))).toBe(true);
+    expect(umGrouped).toHaveLength(1);
+    expect(umGrouped[0]).toContain('4 marcadores sin resolver');
+    expect(umGrouped[0]).toContain('--verbose');
+
+    const verboseIo = createCaptureIo();
+    expect(
+      await runCli(['lint', 'manual-despliegue', '--verbose', '--dir', dir], { io: verboseIo.io }),
+    ).toBe(0);
+    expect(verboseIo.warns.filter((w) => w.includes('[template-placeholder]')).length).toBeGreaterThan(20);
+    expect(verboseIo.warns.filter((w) => w.includes('[unresolved-marker]'))).toHaveLength(4);
+  });
+
   it('build succeeds on fresh init template with mocked PDF converter and localized output', async () => {
     const dir = makeTempDir();
     const initIo = createCaptureIo();

@@ -3,9 +3,9 @@ import path from 'node:path';
 import YAML, { isSeq, YAMLMap, YAMLSeq } from 'yaml';
 import { z } from 'zod';
 import {
-  appSchema,
   brandSchema,
   ConfigError,
+  createAppSchema,
   loadConfig,
   type HandoverConfig,
   type Locale,
@@ -168,6 +168,7 @@ const contactSchema = z.object({
 const environmentSchema = z.object({
   name: z.string().min(1),
   url: z.string().min(1),
+  note: z.string().optional(),
 });
 
 const technicalDeliverableSchema = z.object({
@@ -229,7 +230,7 @@ export function createManifestSchema(locale: Locale) {
         primaryColor: '#1F3A5F',
         font: 'Calibri',
       }),
-      app: appSchema.default({
+      app: createAppSchema(locale).default({
         viewport: { width: 1366, height: 800 },
         roles: [],
       }),

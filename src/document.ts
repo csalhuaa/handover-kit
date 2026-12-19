@@ -637,6 +637,28 @@ export function resolveDataBlocks(
       continue;
     }
 
+    if (name === 'ENTORNOS' || name === 'ENVIRONMENTS') {
+      if (args) {
+        pushError(block, bStrings.errors.unexpectedArgs(name, args));
+        continue;
+      }
+      const environments = context.delivery?.environments ?? [];
+      const rows = environments.map((env, i) => [
+        rManifest(env.name, `delivery.environments[${i}].name`),
+        rManifest(env.url, `delivery.environments[${i}].url`),
+        env.note ? rManifest(env.note, `delivery.environments[${i}].note`) : '',
+      ]);
+      expanded.push(
+        makeTableNode(
+          block.line,
+          bStrings.captions.environments,
+          bStrings.headers.environments,
+          rows,
+        ),
+      );
+      continue;
+    }
+
     if (name === 'PARTES' || name === 'PARTIES') {
       if (args) {
         pushError(block, bStrings.errors.unexpectedArgs(name, args));

@@ -763,3 +763,70 @@ export async function lintManual(options: LintManualOptions): Promise<LintResult
 
   return { errors, warnings, references };
 }
+
+const GROUPED_WARNING_CODES = new Set(['template-placeholder', 'unresolved-marker']);
+
+function extractQuotedToken(message: string): string {
+  const match = /: "(.+)"\. (?:Reemplácelo|Replace|Complételo|Resolve)/.exec(message);
+  return match ? match[1] : message;
+}
+
+export function groupNoisyWarnings<
+  T extends {
+    code: string;
+    file?: string;
+    line?: number;
+    message: string;
+    level?: 'error' | 'warning';
+  },
+>(issues: T[], locale: Locale): T[] {
+  const lintMessages = getStrings(locale).lint.messages;
+  const groups = new Map<string, T[]>();
+
+  for (const issue of issues) {
+    if (issue.level === 'error' || !GROUPED_WARNING_CODES.has(issue.code) || !issue.file) {
+      continue;
+    }
+    const key = `${issue.file}\0${issue.code}`;
+    const list = groups.get(key);
+    if (list) {
+      list.push(issue);
+    } else {
+      groups.set(key, [issue]);
+    }
+  }
+
+  const emitted = new Set<string>();
+  const out: T[] = [];
+
+  for (const issue of issues) {
+    if (issue.level === 'error' || !GROUPED_WARNING_CODES.has(issue.code) || !issue.file) {
+      out.push(issue);
+      continue;
+    }
+    const key = `${issue.file}\0${issue.code}`;
+    const list = groups.get(key)!;
+    if (list.length <= 1) {
+      out.push(issue);
+      continue;
+    }
+    if (emitted.has(key)) {
+      continue;
+    }
+    emitted.add(key);
+
+    const first3 = list
+      .slice(0, 3)
+      .map((item) => lintMessages.lineExample(item.line, extractQuotedToken(item.message)));
+    const body =
+      issue.code === 'template-placeholder'
+        ? lintMessages.groupedTemplatePlaceholders(list.length, first3)
+        : lintMessages.groupedUnresolvedMarkers(list.length, first3);
+    const prefixMatch = /^(\[[^\]]+\]\s+)/.exec(issue.message);
+    const grouped = { ...issue, message: prefixMatch ? `${prefixMatch[1]}${body}` : body };
+    delete grouped.line;
+    out.push(grouped);
+  }
+
+  return out;
+}

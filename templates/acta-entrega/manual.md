@@ -21,10 +21,7 @@ Mediante la presente acta se deja constancia de que **{{provider.name}}** entreg
 
 <Describa en una o dos oraciones el alcance funcional principal del sistema entregado (procesos clave y usuarios destinatarios).>
 
-Tabla: Entornos incluidos en la entrega
-| Entorno | Dirección (URL) | Estado y observaciones |
-|---|---|---|
-| <Nombre del entorno; copiar de delivery.environments en handover.yaml> | <URL pública o interna verificada> | <Provisional / Pruebas / Producción; indicar si se incluye servidor definitivo o queda a cargo del cliente> |
+[[ENTORNOS]]
 
 > **Importante:** Las contraseñas, llaves y accesos administrativos se entregan mediante un canal seguro independiente y **no** se consignan en esta acta.
 

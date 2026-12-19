@@ -69,8 +69,8 @@ describe('loadConfig', () => {
     expect(() => loadConfig(file)).toThrowError(/organization/);
   });
 
-  it('rejects hardcoded credentials in roles', () => {
-    const file = writeTempConfig(`
+  it('rejects hardcoded credentials in roles with localized es/en messages', () => {
+    const esFile = writeTempConfig(`
 organization: "Acme"
 app:
   roles:
@@ -80,8 +80,22 @@ app:
       passwordEnv: ADMIN_PASS
       password: "secret"
 `);
-    expect(() => loadConfig(file)).toThrowError(ConfigError);
-    expect(() => loadConfig(file)).toThrowError(/Credentials must not be stored/);
+    expect(() => loadConfig(esFile)).toThrowError(ConfigError);
+    expect(() => loadConfig(esFile)).toThrowError(/No almacene credenciales en la configuración/);
+
+    const enFile = writeTempConfig(`
+locale: en
+organization: "Acme"
+app:
+  roles:
+    - id: admin
+      name: Admin
+      userEnv: ADMIN_USER
+      passwordEnv: ADMIN_PASS
+      password: "secret"
+`);
+    expect(() => loadConfig(enFile)).toThrowError(ConfigError);
+    expect(() => loadConfig(enFile)).toThrowError(/Credentials must not be stored in config/);
   });
 
   it('allows roles without userEnv and passwordEnv for apps without login', () => {
