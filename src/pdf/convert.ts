@@ -31,7 +31,7 @@ export interface PdfConvertDeps {
   ) => Promise<void>;
 }
 
-const WORD_COM_SCRIPT = [
+export const WORD_COM_SCRIPT = [
   "$ErrorActionPreference = 'Stop'",
   '$docxPath = $env:HANDOVER_DOCX_PATH',
   '$pdfPath = $env:HANDOVER_PDF_PATH',
@@ -48,7 +48,8 @@ const WORD_COM_SCRIPT = [
   '  $doc.Fields.Update() | Out-Null',
   '  foreach ($toc in $doc.TablesOfContents) { $toc.Update() | Out-Null }',
   '  foreach ($tof in $doc.TablesOfFigures) { $tof.Update() | Out-Null }',
-  '  $doc.ExportAsFixedFormat($pdfPath, 17)',
+  '  # 17 = wdExportFormatPDF; 1 = wdExportCreateHeadingBookmarks; $true = DocStructureTags (accessibility)',
+  '  $doc.ExportAsFixedFormat($pdfPath, 17, $false, 0, 0, 1, 1, 0, $true, $true, 1, $true)',
   '} finally {',
   '  if ($doc -ne $null) {',
   '    try { $doc.Close($false) } catch {}',

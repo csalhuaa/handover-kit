@@ -477,4 +477,339 @@ Tabla: Historial
     expect(missingChapters.some((w) => w.message.includes('Guía por rol'))).toBe(true);
     expect(missingChapters.some((w) => w.message.includes('Permisos por rol'))).toBe(true);
   });
+
+  it('warns on template-placeholder <...> outside code spans, code blocks, HTML comments, and autolinks', async () => {
+    const dir = makeTempDir();
+    const config = makeConfig();
+    const md = `${COMPLETE_MINIMAL_ES_MANUAL}
+**Código:** <MAN-001>
+**Fecha:** <AAAA-MM-DD>
+Valor en código en línea: \`<no-debe-avisar>\`.
+Enlace automático: <https://example.com> y correo <soporte@example.com>.
+Desigualdad matemática: si a < b y c > d entonces continúa.
+<!-- comentario con <ignorado> -->
+
+\`\`\`text
+<dentro-de-bloque-de-codigo>
+\`\`\`
+
+~~~markdown
+<otro-bloque>
+~~~
+
+Texto con <pendiente> y <!-- oculto --> <visible>.
+`;
+    const ast = parseManual(md);
+    const result = await lintManual({ dir, config, ast, markdownText: md });
+
+    const placeholders = result.warnings.filter((w) => w.code === 'template-placeholder');
+    expect(placeholders).toHaveLength(4);
+    expect(placeholders.map((w) => w.message).join('\n')).toContain('<MAN-001>');
+    expect(placeholders.map((w) => w.message).join('\n')).toContain('<AAAA-MM-DD>');
+    expect(placeholders.map((w) => w.message).join('\n')).toContain('<pendiente>');
+    expect(placeholders.map((w) => w.message).join('\n')).toContain('<visible>');
+    expect(placeholders.map((w) => w.message).join('\n')).not.toContain('<no-debe-avisar>');
+    expect(placeholders.map((w) => w.message).join('\n')).not.toContain('<dentro-de-bloque-de-codigo>');
+    expect(placeholders.map((w) => w.message).join('\n')).not.toContain('<otro-bloque>');
+    expect(placeholders.map((w) => w.message).join('\n')).not.toContain('<ignorado>');
+  });
+
+  it('does not require Quién/Who block for procedures inside a role-named chapter or section', async () => {
+    const dir = makeTempDir();
+    const config = makeConfig({
+      app: {
+        baseUrl: 'http://localhost:3000',
+        viewport: { width: 1366, height: 800 },
+        roles: [
+          { id: 'admin', name: 'Administrador' },
+          { id: 'tech', name: 'Técnico' },
+        ],
+      },
+    });
+    const md = `# Manual de Usuario
+# Sistema de Prueba
+
+## 1. Introducción
+
+Intro.
+
+## 2. Visión general
+
+General.
+
+## 3. Tareas comunes
+
+### 3.1 Comunes
+
+#### 3.1.1 Sin quién fuera de rol
+
+**Antes de empezar:** Tener sesión.
+
+**Pasos:**
+
+1. Haga clic en «Ver».
+
+**Resultado:** Se muestra.
+
+**Si algo falla:** Consulte soporte.
+
+## 4. Guía del técnico
+
+### 4.1 Atender orden
+
+**Antes de empezar:** Tener orden asignada.
+
+**Pasos:**
+
+1. Haga clic en «Atender».
+
+**Resultado:** Orden abierta.
+
+**Si algo falla:** Consulte el capítulo 6.
+
+### 4.2 Orden incompleta del técnico
+
+**Pasos:**
+
+1. Haga clic en «Cerrar».
+
+## 5. Guía por rol
+
+### 5.1 Administrador
+
+#### 5.1.1 Crear usuario
+
+**Antes de empezar:** Acceder a configuración.
+
+**Pasos:**
+
+1. Haga clic en «Nuevo».
+
+**Resultado:** Usuario creado.
+
+**Si algo falla:** Revise permisos.
+
+## 6. Problemas frecuentes y mensajes del sistema
+
+Info.
+
+## 7. Permisos por rol
+
+Tabla: Permisos
+| Acción | Admin | Técnico |
+|---|---|---|
+| Ver | Sí | Sí |
+
+## 8. Soporte técnico
+
+Info.
+
+## 9. Glosario
+
+Info.
+
+## Historial de versiones
+
+Tabla: Historial
+| Versión | Fecha |
+|---|---|
+| 1.0 | 2026-01-01 |
+`;
+    const ast = parseManual(md);
+    const result = await lintManual({ dir, config, ast, markdownText: md });
+
+    const procWarnings = result.warnings.filter((w) => w.code === 'procedure-missing-block');
+    // 3.1.1 (outside role chapter) still requires Quién
+    // 4.1 (under "## 4. Guía del técnico") does NOT require Quién -> no warning
+    // 4.2 (under "## 4. Guía del técnico") omits Quién from missing list, still warns on other 3 blocks
+    // 5.1.1 (under "### 5.1 Administrador") does NOT require Quién -> no warning
+    expect(procWarnings).toHaveLength(2);
+    const w311 = procWarnings.find((w) => w.message.includes('3.1.1'));
+    expect(w311?.message).toContain('Quién');
+    const w42 = procWarnings.find((w) => w.message.includes('4.2'));
+    expect(w42?.message).not.toContain('Quién');
+    expect(w42?.message).toContain('Antes de empezar');
+    expect(w42?.message).toContain('Resultado');
+    expect(w42?.message).toContain('Si algo falla');
+  });
+
+  it('supports template-placeholder and role-named heading exemption in English', async () => {
+    const dir = makeTempDir();
+    const config = makeConfig({
+      locale: 'en',
+      app: {
+        baseUrl: 'http://localhost:3000',
+        viewport: { width: 1366, height: 800 },
+        roles: [{ id: 'tech', name: 'Technician' }],
+      },
+    });
+    const md = `# User Manual
+# Demo
+
+**Owner:** <team-name>
+
+## 1. Introduction
+
+Text.
+
+## 2. Overview
+
+Text.
+
+## 3. Common tasks
+
+Text.
+
+## 4. Technician Guide
+
+### 4.1 Close ticket
+
+**Before you start:** Open ticket.
+
+**Steps:**
+
+1. Click «Close».
+
+**Result:** Ticket closed.
+
+**If something goes wrong:** Contact support.
+
+## 5. Troubleshooting
+
+Text.
+
+## 6. Technical support
+
+Text.
+
+## 7. Glossary
+
+Text.
+
+## Version history
+
+Table: Version history
+| Version | Date |
+|---|---|
+| 1.0 | 2026-01-01 |
+`;
+    const ast = parseManual(md);
+    const result = await lintManual({ dir, config, ast, markdownText: md });
+
+    expect(result.warnings.filter((w) => w.code === 'procedure-missing-block')).toHaveLength(0);
+    const placeholders = result.warnings.filter((w) => w.code === 'template-placeholder');
+    expect(placeholders).toHaveLength(1);
+    expect(placeholders[0].message).toContain('Unfilled template placeholder');
+    expect(placeholders[0].message).toContain('<team-name>');
+  });
+
+  it('handles composite/cropped figures and bare filenames under assets/ for missing, orphan, and recipe checks', async () => {
+    const dir = makeTempDir();
+    const assetsDir = path.join(dir, 'manual-usuario', 'assets');
+    const capturesDir = path.join(dir, 'manual-usuario', 'captures');
+    fs.mkdirSync(capturesDir, { recursive: true });
+    fs.writeFileSync(path.join(assetsDir, 'a.png'), 'png-a');
+    fs.writeFileSync(path.join(assetsDir, 'b.png'), 'png-b');
+    fs.writeFileSync(path.join(assetsDir, 'c.png'), 'png-c');
+    fs.writeFileSync(path.join(capturesDir, 'static.txt'), 'a.png\nb.png\n');
+
+    const config = makeConfig();
+    const md = `${COMPLETE_MINIMAL_ES_MANUAL}
+![Compuesta](a.png|assets/b.png@10,10,90,90|c.png@0,0,50,100)
+
+![Faltante](a.png|missing-crop.png@5,5,95,95)
+`;
+    const ast = parseManual(md);
+    const result = await lintManual({ dir, config, ast, markdownText: md });
+
+    const missing = result.errors.filter((e) => e.code === 'missing-image');
+    expect(missing).toHaveLength(1);
+    expect(missing[0].message).toContain('missing-crop.png');
+    expect(missing[0].message).not.toContain('@');
+
+    expect(result.warnings.filter((w) => w.code === 'orphan-image')).toHaveLength(0);
+
+    const noRecipe = result.warnings.filter((w) => w.code === 'image-missing-recipe');
+    expect(noRecipe.map((w) => w.message)).toEqual([
+      expect.stringContaining('c.png'),
+      expect.stringContaining('missing-crop.png'),
+    ]);
+  });
+
+  it('exempts Quién block when heading matches role id as well as role name', async () => {
+    const dir = makeTempDir();
+    const config = makeConfig({
+      app: {
+        baseUrl: 'http://localhost:3000',
+        viewport: { width: 1366, height: 800 },
+        roles: [
+          { id: 'admin', name: 'Administrador General' },
+          { id: 'supervisor', name: 'Supervisor de Riesgos' },
+        ],
+      },
+    });
+    const md = `# Manual de Usuario
+# Demo
+
+## 1. Introducción
+
+Texto.
+
+## 2. Visión general
+
+Texto.
+
+## 3. Tareas comunes
+
+Texto.
+
+## 4. Guía por rol
+
+Texto.
+
+## 5. Guía del supervisor
+
+### 5.1 Aprobar informe
+
+**Antes de empezar:** Abrir bandeja.
+
+**Pasos:**
+
+1. Haga clic en «Aprobar».
+
+**Resultado:** Informe aprobado.
+
+**Si algo falla:** Contacte soporte.
+
+## 6. Permisos por rol
+
+Tabla: Permisos
+| Acción | Admin | Supervisor |
+|---|---|---|
+| Aprobar | Sí | Sí |
+
+## 7. Problemas frecuentes y mensajes del sistema
+
+Texto.
+
+## 8. Soporte técnico
+
+Texto.
+
+## 9. Glosario
+
+Texto.
+
+## Historial de versiones
+
+Tabla: Historial
+| Versión | Fecha |
+|---|---|
+| 1.0 | 2026-01-01 |
+`;
+    const ast = parseManual(md);
+    const result = await lintManual({ dir, config, ast, markdownText: md });
+
+    expect(result.warnings.filter((w) => w.code === 'procedure-missing-block')).toHaveLength(0);
+  });
 });

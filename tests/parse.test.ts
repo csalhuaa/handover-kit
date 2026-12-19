@@ -18,6 +18,137 @@ describe('parseInline', () => {
       { type: 'text', text: '.' },
     ]);
   });
+
+  it('follows CommonMark flanking rules for asterisks and supports \\* escapes', () => {
+    expect(parseInline('Escriba la «Cantidad *» y el «Precio Unitario *».')).toEqual([
+      { type: 'text', text: 'Escriba la «Cantidad *» y el «Precio Unitario *».' },
+    ]);
+
+    expect(parseInline('2 * 3 * 4')).toEqual([{ type: 'text', text: '2 * 3 * 4' }]);
+
+    expect(parseInline('Campo \\*obligatorio\\* con **muy \\*importante\\*** y **a ** no')).toEqual([
+      { type: 'text', text: 'Campo *obligatorio* con ' },
+      { type: 'bold', text: 'muy *importante*' },
+      { type: 'text', text: ' y **a ** no' },
+    ]);
+
+    expect(parseInline('**Clave:** (*nota*) y «*valor*»')).toEqual([
+      { type: 'bold', text: 'Clave:' },
+      { type: 'text', text: ' (' },
+      { type: 'italic', text: 'nota' },
+      { type: 'text', text: ') y «' },
+      { type: 'italic', text: 'valor' },
+      { type: 'text', text: '»' },
+    ]);
+  });
+
+  it('parses external and internal links', () => {
+    expect(parseInline('Visite [la guía](https://example.com/a_(b)) o [sección](#intro).')).toEqual([
+      { type: 'text', text: 'Visite ' },
+      { type: 'link', text: 'la guía', url: 'https://example.com/a_(b)' },
+      { type: 'text', text: ' o ' },
+      { type: 'link', text: 'sección', url: '#intro' },
+      { type: 'text', text: '.' },
+    ]);
+  });
+});
+
+describe('parseManual new features', () => {
+  it('parses fenced code blocks preserving indentation and ignoring inline syntax', () => {
+    const md = `# Manual
+
+## 1. Código
+
+\`\`\`yaml
+app:
+  # no es heading
+  msg: "**literal** y [no](#link)"
+\`\`\`
+`;
+    const parsed = parseManual(md);
+    expect(parsed.problems).toEqual([]);
+    const codeBlock = parsed.blocks.find((b) => b.type === 'code_block');
+    expect(codeBlock).toEqual({
+      type: 'code_block',
+      language: 'yaml',
+      line: 5,
+      lines: [
+        'app:',
+        '  # no es heading',
+        '  msg: "**literal** y [no](#link)"',
+      ],
+    });
+  });
+
+  it('reports unclosed fenced code block with line number', () => {
+    const md = `# Manual
+
+## 1. Código
+
+\`\`\`
+sin cerrar
+`;
+    const parsed = parseManual(md);
+    expect(parsed.problems.some((p) => p.line === 5 && /Unclosed fenced code block/.test(p.message))).toBe(true);
+  });
+
+  it('strips heading {#id} into anchor and detects duplicates and broken internal links', () => {
+    const md = `# Manual
+
+## 1. Intro {#intro}
+
+Ver [detalle](#detalles) y [roto](#inexistente).
+
+### 1.1 Detalles {#detalles}
+
+## 2. Otra {#intro}
+`;
+    const parsed = parseManual(md);
+    const headings = parsed.blocks.filter((b) => b.type === 'heading');
+    expect(headings[0]).toMatchObject({ text: '1. Intro', anchor: 'intro' });
+    expect(headings[1]).toMatchObject({ text: '1.1 Detalles', anchor: 'detalles' });
+
+    const byLine = new Map(parsed.problems.map((p) => [p.line, p.message]));
+    expect(byLine.get(5)).toMatch(/#inexistente.*non-existent/);
+    expect(byLine.get(9)).toMatch(/Duplicate heading anchor "#intro"/);
+  });
+
+  it('parses composite and cropped figures and validates crop percentages', () => {
+    const md = `# Manual
+
+## 1. Figuras
+
+![Tres vistas](assets/a.png|assets/b.png@10,20,90,80|assets/c.png)
+
+![Recorte inválido](assets/a.png@80,10,20,90)
+`;
+    const parsed = parseManual(md);
+    const figures = parsed.blocks.filter((b) => b.type === 'figure');
+    expect(figures[0].images).toEqual([
+      { path: 'assets/a.png' },
+      { path: 'assets/b.png', crop: { x1: 10, y1: 20, x2: 90, y2: 80 } },
+      { path: 'assets/c.png' },
+    ]);
+    expect(parsed.problems.some((p) => p.line === 7 && /Invalid crop/.test(p.message))).toBe(true);
+  });
+
+  it('converts ¦ inside table cells to |', () => {
+    const md = `# Manual
+
+## 1. Tablas
+
+Tabla: Expresiones
+| Patrón | Uso |
+|---|---|
+| \`a ¦ b\` | Alternativa ¦ ejemplo |
+`;
+    const parsed = parseManual(md);
+    expect(parsed.problems).toEqual([]);
+    const table = parsed.blocks.find((b) => b.type === 'table')!;
+    expect(table.rows[0][0].raw).toBe('`a | b`');
+    expect(table.rows[0][0].inlines).toEqual([{ type: 'code', text: 'a | b' }]);
+    expect(table.rows[0][1].raw).toBe('Alternativa | ejemplo');
+  });
 });
 
 describe('parseManual', () => {

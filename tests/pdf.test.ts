@@ -7,6 +7,7 @@ import {
   convertDocxToPdf,
   detectWordAvailable,
   findSofficeBinary,
+  WORD_COM_SCRIPT,
 } from '../src/pdf/convert.js';
 
 describe('PDF converter method selection', () => {
@@ -102,6 +103,15 @@ describe('PDF converter method selection', () => {
     expect(result.method).toBe('none');
     expect(result.fieldsUpdated).toBe(false);
     expect(result.message.length).toBeGreaterThan(20);
+  });
+
+  it('exports PDF via Word COM with heading bookmarks, structure tags, and two field/TOC update passes', () => {
+    expect(WORD_COM_SCRIPT).toContain(
+      '$doc.ExportAsFixedFormat($pdfPath, 17, $false, 0, 0, 1, 1, 0, $true, $true, 1, $true)',
+    );
+    expect(WORD_COM_SCRIPT.match(/\$doc\.Fields\.Update\(\)/g)).toHaveLength(2);
+    expect(WORD_COM_SCRIPT.match(/\$toc\.Update\(\)/g)).toHaveLength(2);
+    expect(WORD_COM_SCRIPT.match(/\$tof\.Update\(\)/g)).toHaveLength(2);
   });
 });
 

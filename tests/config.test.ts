@@ -83,4 +83,20 @@ app:
     expect(() => loadConfig(file)).toThrowError(ConfigError);
     expect(() => loadConfig(file)).toThrowError(/Credentials must not be stored/);
   });
+
+  it('allows roles without userEnv and passwordEnv for apps without login', () => {
+    const file = writeTempConfig(`
+organization: "Acme"
+app:
+  baseUrl: http://localhost:3000
+  roles:
+    - id: visitor
+      name: Visitante
+`);
+    const cfg = loadConfig(file);
+    expect(cfg.app.roles).toHaveLength(1);
+    expect(cfg.app.roles[0].id).toBe('visitor');
+    expect(cfg.app.roles[0].userEnv).toBeUndefined();
+    expect(cfg.app.roles[0].passwordEnv).toBeUndefined();
+  });
 });

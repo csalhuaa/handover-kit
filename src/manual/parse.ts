@@ -1,10 +1,25 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { parseCalloutKeyword, type CalloutKind } from '../i18n.js';
 
 export type InlineNode =
   | { type: 'text'; text: string }
   | { type: 'bold'; text: string }
   | { type: 'italic'; text: string }
-  | { type: 'code'; text: string };
+  | { type: 'code'; text: string }
+  | { type: 'link'; text: string; url: string };
+
+export interface FigureCrop {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+}
+
+export interface FigureImageRef {
+  path: string;
+  crop?: FigureCrop;
+}
 
 export interface CoverMetaEntry {
   key: string;
@@ -28,7 +43,7 @@ export type BlockNode =
   | { type: 'toc'; line: number }
   | { type: 'list_of_figures'; line: number }
   | { type: 'list_of_tables'; line: number }
-  | { type: 'heading'; level: 2 | 3 | 4; text: string; line: number }
+  | { type: 'heading'; level: 2 | 3 | 4; text: string; anchor?: string; line: number }
   | { type: 'paragraph'; inlines: InlineNode[]; line: number }
   | {
       type: 'list_item';
@@ -38,7 +53,15 @@ export type BlockNode =
       inlines: InlineNode[];
       line: number;
     }
-  | { type: 'figure'; caption: string; inlines: InlineNode[]; path: string; line: number }
+  | { type: 'code_block'; lines: string[]; language?: string; line: number }
+  | {
+      type: 'figure';
+      caption: string;
+      inlines: InlineNode[];
+      path: string;
+      images: FigureImageRef[];
+      line: number;
+    }
   | {
       type: 'table';
       caption?: string;
@@ -70,53 +93,283 @@ export interface ParsedManual {
   counts: ManualCounts;
 }
 
-const INLINE_RE = /(\*\*[^*]+\*\*|\*[^*]+\*|`[^`]+`)/g;
 const META_RE = /^\*\*(.+?):\*\*\s*(.+)$/;
-const HEADING_RE = /^(#{1,6})\s+(.*)$/;
+const HEADING_RE = /^(#{1,6})\s+(.*?)(?:\s*\{#([\w-]+)\})?$/;
 const NUM_LIST_RE = /^(\s*)(\d+)\.\s+(.*)$/;
 const BUL_LIST_RE = /^(\s*)[-*]\s+(.*)$/;
 const IMG_RE = /^!\[(.*?)\]\((.+?)\)\s*$/;
 const CALLOUT_RE = /^>\s*\*\*([^:*]+):\*\*\s*(.*)$/;
 const TABLE_CAPTION_RE = /^(?:Tabla|Table):\s*(.+)$/;
 const TABLE_SEP_RE = /^\|?[\s:|-]+\|?$/;
+const UNICODE_WS_RE = /\s/;
+const UNICODE_PUNCT_RE = /[\p{P}\p{S}]/u;
+
+function isLeftFlanking(text: string, start: number, end: number): boolean {
+  const before = start === 0 ? ' ' : text[start - 1];
+  const after = end >= text.length ? ' ' : text[end];
+  if (UNICODE_WS_RE.test(after)) return false;
+  if (!UNICODE_PUNCT_RE.test(after)) return true;
+  return UNICODE_WS_RE.test(before) || UNICODE_PUNCT_RE.test(before);
+}
+
+function isRightFlanking(text: string, start: number, end: number): boolean {
+  const before = start === 0 ? ' ' : text[start - 1];
+  const after = end >= text.length ? ' ' : text[end];
+  if (UNICODE_WS_RE.test(before)) return false;
+  if (!UNICODE_PUNCT_RE.test(before)) return true;
+  return UNICODE_WS_RE.test(after) || UNICODE_PUNCT_RE.test(after);
+}
+
+function unescapeAsterisks(text: string): string {
+  return text.replace(/\\\*/g, '*');
+}
+
+function findClosingAsterisks(text: string, from: number, count: 1 | 2): number {
+  let j = from;
+  while (j < text.length) {
+    const ch = text[j];
+    if (ch === '\\' && text[j + 1] === '*') {
+      j += 2;
+      continue;
+    }
+    if (ch === '`') {
+      const closeTick = text.indexOf('`', j + 1);
+      if (closeTick !== -1) {
+        j = closeTick + 1;
+        continue;
+      }
+    }
+    if (ch === '*') {
+      let runEnd = j;
+      while (runEnd < text.length && text[runEnd] === '*') runEnd++;
+      const runLen = runEnd - j;
+      if (count === 2 && runLen >= 2 && isRightFlanking(text, j, j + 2)) {
+        return j;
+      }
+      if (count === 1 && runLen === 1 && isRightFlanking(text, j, j + 1)) {
+        return j;
+      }
+      j = runEnd;
+      continue;
+    }
+    j++;
+  }
+  return -1;
+}
+
+function matchLink(text: string, start: number): { label: string; url: string; end: number } | null {
+  if (text[start] !== '[') return null;
+  let closeBracket = -1;
+  for (let j = start + 1; j < text.length; j++) {
+    if (text[j] === '\\' && j + 1 < text.length) {
+      j++;
+      continue;
+    }
+    if (text[j] === ']') {
+      closeBracket = j;
+      break;
+    }
+  }
+  if (closeBracket === -1 || text[closeBracket + 1] !== '(') return null;
+
+  let depth = 1;
+  let closeParen = -1;
+  for (let j = closeBracket + 2; j < text.length; j++) {
+    const ch = text[j];
+    if (ch === '(') depth++;
+    else if (ch === ')') {
+      depth--;
+      if (depth === 0) {
+        closeParen = j;
+        break;
+      }
+    }
+  }
+  if (closeParen === -1) return null;
+
+  const label = unescapeAsterisks(text.slice(start + 1, closeBracket));
+  const url = text.slice(closeBracket + 2, closeParen).trim();
+  if (!url) return null;
+
+  return { label, url, end: closeParen + 1 };
+}
 
 export function parseInline(text: string): InlineNode[] {
   const nodes: InlineNode[] = [];
-  let lastIndex = 0;
+  let textBuf = '';
 
-  for (const match of text.matchAll(INLINE_RE)) {
-    const idx = match.index ?? 0;
-    if (idx > lastIndex) {
-      nodes.push({ type: 'text', text: text.slice(lastIndex, idx) });
+  const flushText = () => {
+    if (textBuf) {
+      nodes.push({ type: 'text', text: textBuf });
+      textBuf = '';
     }
-    const token = match[0];
-    if (token.startsWith('**')) {
-      nodes.push({ type: 'bold', text: token.slice(2, -2) });
-    } else if (token.startsWith('`')) {
-      nodes.push({ type: 'code', text: token.slice(1, -1) });
-    } else if (token.startsWith('*')) {
-      nodes.push({ type: 'italic', text: token.slice(1, -1) });
+  };
+
+  let i = 0;
+  while (i < text.length) {
+    const ch = text[i];
+
+    // Escaped literal asterisk: \*
+    if (ch === '\\' && text[i + 1] === '*') {
+      textBuf += '*';
+      i += 2;
+      continue;
     }
-    lastIndex = idx + token.length;
+
+    // Inline code span
+    if (ch === '`') {
+      const closeTick = text.indexOf('`', i + 1);
+      if (closeTick !== -1) {
+        flushText();
+        nodes.push({ type: 'code', text: text.slice(i + 1, closeTick) });
+        i = closeTick + 1;
+        continue;
+      }
+      textBuf += ch;
+      i++;
+      continue;
+    }
+
+    // Markdown link: [text](url)
+    if (ch === '[') {
+      const link = matchLink(text, i);
+      if (link) {
+        flushText();
+        nodes.push({ type: 'link', text: link.label, url: link.url });
+        i = link.end;
+        continue;
+      }
+      textBuf += ch;
+      i++;
+      continue;
+    }
+
+    // Emphasis: **bold** or *italic* with CommonMark flanking rules
+    if (ch === '*') {
+      let runEnd = i;
+      while (runEnd < text.length && text[runEnd] === '*') runEnd++;
+      const runLen = runEnd - i;
+
+      if (runLen >= 2 && isLeftFlanking(text, i, i + 2)) {
+        const closeIdx = findClosingAsterisks(text, i + 2, 2);
+        if (closeIdx !== -1 && closeIdx > i + 2) {
+          flushText();
+          nodes.push({ type: 'bold', text: unescapeAsterisks(text.slice(i + 2, closeIdx)) });
+          i = closeIdx + 2;
+          continue;
+        }
+      }
+
+      if (runLen === 1 && isLeftFlanking(text, i, i + 1)) {
+        const closeIdx = findClosingAsterisks(text, i + 1, 1);
+        if (closeIdx !== -1 && closeIdx > i + 1) {
+          flushText();
+          nodes.push({ type: 'italic', text: unescapeAsterisks(text.slice(i + 1, closeIdx)) });
+          i = closeIdx + 1;
+          continue;
+        }
+      }
+
+      textBuf += text.slice(i, runEnd);
+      i = runEnd;
+      continue;
+    }
+
+    textBuf += ch;
+    i++;
   }
 
-  if (lastIndex < text.length) {
-    nodes.push({ type: 'text', text: text.slice(lastIndex) });
-  }
-
+  flushText();
   return nodes;
+}
+
+function parseFigureImages(
+  rawSpec: string,
+  lineNum: number,
+  problems: ParseProblem[],
+): FigureImageRef[] {
+  const parts = rawSpec
+    .split('|')
+    .map((p) => p.trim())
+    .filter(Boolean);
+
+  return parts.map((part) => {
+    const atIdx = part.indexOf('@');
+    if (atIdx === -1) {
+      return { path: part };
+    }
+
+    const imgPath = part.slice(0, atIdx).trim();
+    const cropSpec = part.slice(atIdx + 1).trim();
+    const coords = cropSpec.split(',').map((s) => Number(s.trim()));
+
+    if (
+      coords.length !== 4 ||
+      coords.some((n) => !Number.isFinite(n)) ||
+      coords[0] < 0 ||
+      coords[1] < 0 ||
+      coords[2] > 100 ||
+      coords[3] > 100 ||
+      coords[0] >= coords[2] ||
+      coords[1] >= coords[3]
+    ) {
+      problems.push({
+        line: lineNum,
+        message: `Invalid crop specification "${cropSpec}" for image "${imgPath}". Expected "@x1,y1,x2,y2" percentages with 0 <= x1 < x2 <= 100 and 0 <= y1 < y2 <= 100.`,
+      });
+      return { path: imgPath };
+    }
+
+    return {
+      path: imgPath,
+      crop: {
+        x1: coords[0],
+        y1: coords[1],
+        x2: coords[2],
+        y2: coords[3],
+      },
+    };
+  });
+}
+
+export function resolveFigureImagePath(manualDir: string, imagePath: string): string {
+  const direct = path.resolve(manualDir, imagePath);
+  if (fs.existsSync(direct)) {
+    return direct;
+  }
+  const hasDirPart = imagePath.includes('/') || imagePath.includes('\\');
+  if (!hasDirPart && !path.isAbsolute(imagePath)) {
+    const inAssets = path.resolve(manualDir, 'assets', imagePath);
+    if (fs.existsSync(inAssets)) {
+      return inAssets;
+    }
+  }
+  return direct;
+}
+
+function collectInternalLinks(
+  inlines: InlineNode[],
+  line: number,
+  target: Array<{ id: string; line: number }>,
+): void {
+  for (const node of inlines) {
+    if (node.type === 'link' && node.url.startsWith('#')) {
+      target.push({ id: node.url.slice(1), line });
+    }
+  }
 }
 
 function splitTableRow(row: string): string[] {
   let trimmed = row.trim();
   if (trimmed.startsWith('|')) trimmed = trimmed.slice(1);
   if (trimmed.endsWith('|')) trimmed = trimmed.slice(0, -1);
-  return trimmed.split('|').map((cell) => cell.trim());
+  return trimmed.split('|').map((cell) => cell.trim().replace(/¦/g, '|'));
 }
 
 function isBodyStart(trimmed: string): boolean {
   return (
     trimmed.startsWith('## ') ||
+    trimmed.startsWith('```') ||
     trimmed === '[[TOC]]' ||
     trimmed === '[[FIGURAS]]' ||
     trimmed === '[[FIGURES]]' ||
@@ -136,6 +389,8 @@ export function parseManual(markdown: string): ParsedManual {
     subtitle: '',
     metadata: [],
   };
+  const anchorLines = new Map<string, number>();
+  const internalLinks: Array<{ id: string; line: number }> = [];
 
   let i = 0;
   while (i < lines.length && !isBodyStart(lines[i].trim())) {
@@ -158,10 +413,12 @@ export function parseManual(markdown: string): ParsedManual {
       if (metaMatch) {
         const key = metaMatch[1].trim();
         const value = metaMatch[2].trim();
+        const inlines = parseInline(value);
+        collectInternalLinks(inlines, lineNum, internalLinks);
         cover.metadata.push({
           key,
           value,
-          inlines: parseInline(value),
+          inlines,
           line: lineNum,
         });
       }
@@ -177,9 +434,11 @@ export function parseManual(markdown: string): ParsedManual {
   const flushPara = () => {
     if (paraBuf.length > 0) {
       const joined = paraBuf.map((s) => s.trim()).join(' ');
+      const inlines = parseInline(joined);
+      collectInternalLinks(inlines, paraStartLine, internalLinks);
       blocks.push({
         type: 'paragraph',
-        inlines: parseInline(joined),
+        inlines,
         line: paraStartLine,
       });
       paraBuf = [];
@@ -254,6 +513,35 @@ export function parseManual(markdown: string): ParsedManual {
       continue;
     }
 
+    if (trimmed.startsWith('```')) {
+      flushPara();
+      warnDanglingTableCaption();
+      const language = trimmed.slice(3).trim() || undefined;
+      const codeLines: string[] = [];
+      const startLine = lineNum;
+      i++;
+      let closed = false;
+      while (i < lines.length) {
+        if (lines[i].trim().startsWith('```')) {
+          closed = true;
+          i++;
+          break;
+        }
+        codeLines.push(lines[i].trimEnd());
+        i++;
+      }
+      if (!closed) {
+        problems.push({ line: startLine, message: 'Unclosed fenced code block.' });
+      }
+      blocks.push({
+        type: 'code_block',
+        lines: codeLines,
+        language,
+        line: startLine,
+      });
+      continue;
+    }
+
     const tableCapMatch = TABLE_CAPTION_RE.exec(trimmed);
     if (tableCapMatch) {
       flushPara();
@@ -269,11 +557,24 @@ export function parseManual(markdown: string): ParsedManual {
       warnDanglingTableCaption();
       const hashes = headingMatch[1].length;
       const text = headingMatch[2].trim();
+      const anchor = headingMatch[3] || undefined;
       if (hashes >= 2 && hashes <= 4) {
+        if (anchor) {
+          const prevLine = anchorLines.get(anchor);
+          if (prevLine !== undefined) {
+            problems.push({
+              line: lineNum,
+              message: `Duplicate heading anchor "#${anchor}" (already defined on line ${prevLine}).`,
+            });
+          } else {
+            anchorLines.set(anchor, lineNum);
+          }
+        }
         blocks.push({
           type: 'heading',
           level: hashes as 2 | 3 | 4,
           text,
+          anchor,
           line: lineNum,
         });
       } else {
@@ -298,11 +599,15 @@ export function parseManual(markdown: string): ParsedManual {
           message: `Figure "${imgPath}" is missing a caption.`,
         });
       }
+      const images = parseFigureImages(imgPath, lineNum, problems);
+      const inlines = parseInline(caption);
+      collectInternalLinks(inlines, lineNum, internalLinks);
       blocks.push({
         type: 'figure',
         caption,
-        inlines: parseInline(caption),
+        inlines,
         path: imgPath,
+        images,
         line: lineNum,
       });
       i++;
@@ -343,10 +648,12 @@ export function parseManual(markdown: string): ParsedManual {
         if (cont) parts.push(cont);
         i++;
       }
+      const inlines = parseInline(parts.filter(Boolean).join(' '));
+      collectInternalLinks(inlines, lineNum, internalLinks);
       blocks.push({
         type: 'callout',
         kind,
-        inlines: parseInline(parts.filter(Boolean).join(' ')),
+        inlines,
         line: lineNum,
       });
       continue;
@@ -356,8 +663,10 @@ export function parseManual(markdown: string): ParsedManual {
       flushPara();
       const tableStartLine = lineNum;
       const rawRows: string[] = [];
+      const rowLineNums: number[] = [];
       while (i < lines.length && lines[i].trim().startsWith('|')) {
         rawRows.push(lines[i].trim());
+        rowLineNums.push(i + 1);
         i++;
       }
       if (rawRows.length < 2 || !TABLE_SEP_RE.test(rawRows[1])) {
@@ -368,24 +677,32 @@ export function parseManual(markdown: string): ParsedManual {
         pendingTableCaption = null;
         continue;
       }
-      const headerCells = splitTableRow(rawRows[0]).map((cell) => ({
-        raw: cell,
-        inlines: parseInline(cell),
-      }));
-      const bodyRows = rawRows.slice(2).map((r) => {
+      const headerCells = splitTableRow(rawRows[0]).map((cell) => {
+        const inlines = parseInline(cell);
+        collectInternalLinks(inlines, rowLineNums[0], internalLinks);
+        return { raw: cell, inlines };
+      });
+      const bodyRows = rawRows.slice(2).map((r, rIdx) => {
         const split = splitTableRow(r);
+        const rLine = rowLineNums[rIdx + 2];
         return headerCells.map((_, colIdx) => {
           const cell = split[colIdx] ?? '';
-          return { raw: cell, inlines: parseInline(cell) };
+          const inlines = parseInline(cell);
+          collectInternalLinks(inlines, rLine, internalLinks);
+          return { raw: cell, inlines };
         });
       });
       const caption = pendingTableCaption?.text;
       const captionLine = pendingTableCaption?.line;
+      const captionInlines = caption ? parseInline(caption) : undefined;
+      if (captionInlines) {
+        collectInternalLinks(captionInlines, captionLine ?? tableStartLine, internalLinks);
+      }
       pendingTableCaption = null;
       blocks.push({
         type: 'table',
         caption,
-        captionInlines: caption ? parseInline(caption) : undefined,
+        captionInlines,
         captionLine,
         headers: headerCells,
         rows: bodyRows,
@@ -410,12 +727,14 @@ export function parseManual(markdown: string): ParsedManual {
       }
       const level: 0 | 1 = rawLevel >= 1 ? 1 : 0;
       const text = (numMatch ? numMatch[3] : bulMatch![2]).trim();
+      const inlines = parseInline(text);
+      collectInternalLinks(inlines, lineNum, internalLinks);
       blocks.push({
         type: 'list_item',
         ordered,
         number: numMatch ? Number.parseInt(numMatch[2], 10) : undefined,
         level,
-        inlines: parseInline(text),
+        inlines,
         line: lineNum,
       });
       i++;
@@ -432,6 +751,15 @@ export function parseManual(markdown: string): ParsedManual {
 
   flushPara();
   warnDanglingTableCaption();
+
+  for (const link of internalLinks) {
+    if (!link.id || !anchorLines.has(link.id)) {
+      problems.push({
+        line: link.line,
+        message: `Internal link "#${link.id}" points to a non-existent heading anchor.`,
+      });
+    }
+  }
 
   const counts: ManualCounts = {
     chapters: blocks.filter((b) => b.type === 'heading' && b.level === 2).length,

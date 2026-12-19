@@ -44,24 +44,55 @@ describe('CLI commands', () => {
     expect(code1).toBe(0);
 
     const configPath = path.join(dir, 'handover.config.yaml');
+    const gitignorePath = path.join(dir, '.gitignore');
     const manualPath = path.join(dir, 'manual-usuario', 'manual.md');
     const assetsDir = path.join(dir, 'manual-usuario', 'assets');
     const loginPath = path.join(dir, 'manual-usuario', 'captures', '_login.capture.mjs');
+    const examplePath = path.join(dir, 'manual-usuario', 'captures', 'ejemplo.capture.mjs.example');
     const staticPath = path.join(dir, 'manual-usuario', 'captures', 'static.txt');
 
     expect(fs.existsSync(configPath)).toBe(true);
+    expect(fs.existsSync(gitignorePath)).toBe(true);
+    expect(fs.readFileSync(gitignorePath, 'utf8')).toContain('manual-usuario/dist/');
     expect(fs.existsSync(manualPath)).toBe(true);
     expect(fs.existsSync(assetsDir)).toBe(true);
     expect(fs.existsSync(loginPath)).toBe(true);
+    expect(fs.existsSync(examplePath)).toBe(true);
     expect(fs.existsSync(staticPath)).toBe(true);
 
-    // Customize manual.md and re-run init
+    const exampleContent = fs.readFileSync(examplePath, 'utf8');
+    expect(exampleContent).toContain('login(page, { user, password })');
+    expect(exampleContent).toContain('role:');
+    expect(exampleContent).toContain('before(page)');
+    expect(exampleContent).toContain('clip: { locator:');
+    expect(exampleContent).toContain('padding:');
+    expect(exampleContent).toContain('mask:');
+    expect(exampleContent).toContain('waitMs:');
+
+    // Customize manual.md, .gitignore, and example recipe and re-run init
     fs.writeFileSync(manualPath, '# Custom content\n', 'utf8');
+    fs.writeFileSync(gitignorePath, '# Custom gitignore\n', 'utf8');
+    fs.writeFileSync(examplePath, '// Custom example\n', 'utf8');
     const second = createCaptureIo();
     const code2 = await runCli(['init', '--dir', dir], { io: second.io });
     expect(code2).toBe(0);
     expect(fs.readFileSync(manualPath, 'utf8')).toBe('# Custom content\n');
+    expect(fs.readFileSync(gitignorePath, 'utf8')).toBe('# Custom gitignore\n');
+    expect(fs.readFileSync(examplePath, 'utf8')).toBe('// Custom example\n');
     expect(second.logs.some((l) => l.includes('Omitido'))).toBe(true);
+  });
+
+  it('fresh init template has cover metadata placeholders warned by lint with 0 errors', async () => {
+    const dir = makeTempDir();
+    expect(await runCli(['init', '--dir', dir], { io: createCaptureIo().io })).toBe(0);
+
+    const lintIo = createCaptureIo();
+    const code = await runCli(['lint', '--dir', dir], { io: lintIo.io });
+
+    expect(code).toBe(0);
+    expect(lintIo.errors).toEqual([]);
+    expect(lintIo.warns.some((w) => w.includes('template-placeholder'))).toBe(true);
+    expect(lintIo.logs.some((l) => l.includes('0 errores'))).toBe(true);
   });
 
   it('build succeeds on fresh init template with mocked PDF converter and localized output', async () => {

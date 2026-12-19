@@ -3,7 +3,7 @@ import path from 'node:path';
 import { ConfigError, handoverConfigSchema, loadConfig, type HandoverConfig, type Locale } from '../config.js';
 import { getStrings, type MandatoryChapterDef, type ProcedureBlockKey } from '../i18n.js';
 import { listRecipeShots } from '../recapture/run.js';
-import type { BlockNode, ParsedManual } from './parse.js';
+import { resolveFigureImagePath, type BlockNode, type ParsedManual } from './parse.js';
 
 export interface Issue {
   code: string;
@@ -53,6 +53,21 @@ function normalizeText(value: string): string {
     .trim();
 }
 
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function headingMatchesAnyRole(heading: string, normalizedRoleNames: string[]): boolean {
+  if (normalizedRoleNames.length === 0) {
+    return false;
+  }
+  const normHeading = normalizeText(heading);
+  return normalizedRoleNames.some((roleNorm) => {
+    const re = new RegExp(`(?:^|[^\\p{L}\\p{N}])${escapeRegExp(roleNorm)}(?:$|[^\\p{L}\\p{N}])`, 'u');
+    return re.test(normHeading);
+  });
+}
+
 function normalizeFsPath(p: string): string {
   const resolved = path.resolve(p);
   return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
@@ -80,16 +95,37 @@ interface ProcedureSection {
   heading: string;
   line: number;
   foundBlocks: Set<ProcedureBlockKey>;
+  insideRoleHeading: boolean;
 }
 
-function extractProcedureSections(ast: ParsedManual, locale: Locale): ProcedureSection[] {
+function extractProcedureSections(
+  ast: ParsedManual,
+  locale: Locale,
+  normalizedRoleNames: string[] = [],
+): ProcedureSection[] {
   const procedures: ProcedureSection[] = [];
   const blocks = ast.blocks;
+  let currentH2: string | undefined;
+  let currentH3: string | undefined;
 
   for (let i = 0; i < blocks.length; i++) {
     const block = blocks[i];
-    if (block.type !== 'heading' || (block.level !== 3 && block.level !== 4)) {
+    if (block.type !== 'heading') {
       continue;
+    }
+
+    if (block.level === 2) {
+      currentH2 = block.text;
+      currentH3 = undefined;
+      continue;
+    }
+
+    const ancestorHeadings: string[] = [];
+    if (currentH2) {
+      ancestorHeadings.push(currentH2);
+    }
+    if (block.level === 4 && currentH3) {
+      ancestorHeadings.push(currentH3);
     }
 
     const found = new Set<ProcedureBlockKey>();
@@ -109,7 +145,12 @@ function extractProcedureSections(ast: ParsedManual, locale: Locale): ProcedureS
         heading: block.text,
         line: block.line,
         foundBlocks: found,
+        insideRoleHeading: ancestorHeadings.some((h) => headingMatchesAnyRole(h, normalizedRoleNames)),
       });
+    }
+
+    if (block.level === 3) {
+      currentH3 = block.text;
     }
   }
 
@@ -221,6 +262,52 @@ function findUnresolvedMarkersOnLine(line: string): string[] {
   return matches;
 }
 
+const TEMPLATE_PLACEHOLDER_RE = /<([^\s<>](?:[^<>\r\n]*[^\s<>])?)>/g;
+const AUTOLINK_RE = /^(?:https?:\/\/|mailto:|[^\s@]+@[^\s@]+\.[^\s@]+$)/i;
+
+function stripInlineCode(line: string): string {
+  return line.replace(/(`+)([\s\S]*?)\1/g, '');
+}
+
+function stripHtmlComments(line: string, state: { inComment: boolean }): string {
+  let out = '';
+  let idx = 0;
+  while (idx < line.length) {
+    if (state.inComment) {
+      const end = line.indexOf('-->', idx);
+      if (end === -1) {
+        return out;
+      }
+      state.inComment = false;
+      idx = end + 3;
+    } else {
+      const start = line.indexOf('<!--', idx);
+      if (start === -1) {
+        out += line.slice(idx);
+        break;
+      }
+      out += line.slice(idx, start);
+      state.inComment = true;
+      idx = start + 4;
+    }
+  }
+  return out;
+}
+
+function findTemplatePlaceholdersOnLine(lineWithoutCommentsOrCode: string): string[] {
+  const matches: string[] = [];
+  TEMPLATE_PLACEHOLDER_RE.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = TEMPLATE_PLACEHOLDER_RE.exec(lineWithoutCommentsOrCode)) !== null) {
+    const inner = m[1];
+    if (AUTOLINK_RE.test(inner)) {
+      continue;
+    }
+    matches.push(m[0]);
+  }
+  return matches;
+}
+
 export async function lintManual(options: LintManualOptions): Promise<LintResult> {
   const { dir, ast, markdownText } = options;
   const configDir = path.resolve(dir);
@@ -301,15 +388,17 @@ export async function lintManual(options: LintManualOptions): Promise<LintResult
   );
 
   for (const fig of figureBlocks) {
-    const resolved = path.resolve(manualDir, fig.path);
-    referencedPaths.add(normalizeFsPath(resolved));
-    if (!fs.existsSync(resolved)) {
-      errors.push({
-        code: 'missing-image',
-        file: MANUAL_REL_FILE,
-        line: fig.line,
-        message: lintStrings.messages.missingImage(fig.path),
-      });
+    for (const img of fig.images) {
+      const resolved = resolveFigureImagePath(manualDir, img.path);
+      referencedPaths.add(normalizeFsPath(resolved));
+      if (!fs.existsSync(resolved)) {
+        errors.push({
+          code: 'missing-image',
+          file: MANUAL_REL_FILE,
+          line: fig.line,
+          message: lintStrings.messages.missingImage(img.path),
+        });
+      }
     }
   }
 
@@ -326,10 +415,20 @@ export async function lintManual(options: LintManualOptions): Promise<LintResult
   }
 
   // 4. Procedures missing any of the 5 blocks (warning — never blocks build)
-  const procedures = extractProcedureSections(ast, locale);
+  const normalizedRoleNames = [
+    ...new Set(
+      (validConfig?.app.roles ?? [])
+        .flatMap((r) => [normalizeText(r.name), normalizeText(r.id)])
+        .filter((value) => value.length > 0),
+    ),
+  ];
+  const procedures = extractProcedureSections(ast, locale, normalizedRoleNames);
   for (const proc of procedures) {
     const missingLabels: string[] = [];
     for (const key of REQUIRED_PROCEDURE_KEYS) {
+      if (key === 'who' && proc.insideRoleHeading) {
+        continue;
+      }
       if (!proc.foundBlocks.has(key)) {
         missingLabels.push(lintStrings.procedureBlocks[key].label);
       }
@@ -363,7 +462,7 @@ export async function lintManual(options: LintManualOptions): Promise<LintResult
   if (fs.existsSync(capturesDir) && fs.statSync(capturesDir).isDirectory()) {
     let recipeShotNames: Set<string> | null = null;
     try {
-      const shots = await listRecipeShots(manualDir);
+      const shots = await listRecipeShots(manualDir, locale);
       recipeShotNames = new Set(shots.map((s) => s.toLowerCase()));
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -377,18 +476,20 @@ export async function lintManual(options: LintManualOptions): Promise<LintResult
     if (recipeShotNames !== null) {
       const staticAllowlist = readStaticAllowlist(capturesDir);
       for (const fig of figureBlocks) {
-        const normalizedPath = fig.path.replace(/\\/g, '/').toLowerCase();
-        const base = path.posix.basename(normalizedPath);
-        const stem = path.posix.basename(normalizedPath, path.posix.extname(normalizedPath));
-        const hasRecipe = recipeShotNames.has(stem) || recipeShotNames.has(base);
-        const isStatic = staticAllowlist.has(base) || staticAllowlist.has(normalizedPath);
-        if (!hasRecipe && !isStatic) {
-          warnings.push({
-            code: 'image-missing-recipe',
-            file: MANUAL_REL_FILE,
-            line: fig.line,
-            message: lintStrings.messages.imageMissingRecipe(fig.path),
-          });
+        for (const img of fig.images) {
+          const normalizedPath = img.path.replace(/\\/g, '/').toLowerCase();
+          const base = path.posix.basename(normalizedPath);
+          const stem = path.posix.basename(normalizedPath, path.posix.extname(normalizedPath));
+          const hasRecipe = recipeShotNames.has(stem) || recipeShotNames.has(base);
+          const isStatic = staticAllowlist.has(base) || staticAllowlist.has(normalizedPath);
+          if (!hasRecipe && !isStatic) {
+            warnings.push({
+              code: 'image-missing-recipe',
+              file: MANUAL_REL_FILE,
+              line: fig.line,
+              message: lintStrings.messages.imageMissingRecipe(img.path),
+            });
+          }
         }
       }
     }
@@ -508,7 +609,10 @@ export async function lintManual(options: LintManualOptions): Promise<LintResult
   );
   const references: ResolvedReference[] = [];
 
-  let inHtmlComment = false;
+  const commentState = { inComment: false };
+  let codeFenceChar: string | null = null;
+  let codeFenceLen = 0;
+
   for (let i = 0; i < lines.length; i++) {
     const lineNum = i + 1;
     const raw = lines[i];
@@ -524,18 +628,42 @@ export async function lintManual(options: LintManualOptions): Promise<LintResult
       });
     }
 
-    // Track HTML comments for cross-reference check
-    if (inHtmlComment) {
-      if (trimmed.includes('-->')) {
-        inHtmlComment = false;
+    // Track fenced code blocks (skipped for template placeholders & cross-refs)
+    const fenceMatch = /^(`{3,}|~{3,})/.exec(trimmed);
+    if (fenceMatch) {
+      const marker = fenceMatch[1];
+      if (!codeFenceChar) {
+        codeFenceChar = marker[0];
+        codeFenceLen = marker.length;
+      } else if (
+        marker[0] === codeFenceChar &&
+        marker.length >= codeFenceLen &&
+        new RegExp(`^${codeFenceChar}{${codeFenceLen},}\\s*$`).test(trimmed)
+      ) {
+        codeFenceChar = null;
+        codeFenceLen = 0;
       }
       continue;
     }
-    if (trimmed.startsWith('<!--')) {
-      if (!trimmed.includes('-->')) {
-        inHtmlComment = true;
-      }
+    if (codeFenceChar) {
       continue;
+    }
+
+    // Strip HTML comments (handles single-line and multi-line comments)
+    const withoutComments = stripHtmlComments(raw, commentState);
+    if (!withoutComments.trim()) {
+      continue;
+    }
+
+    // Template placeholders check (outside code blocks/spans and HTML comments)
+    const withoutCode = stripInlineCode(withoutComments);
+    for (const placeholder of findTemplatePlaceholdersOnLine(withoutCode)) {
+      warnings.push({
+        code: 'template-placeholder',
+        file: MANUAL_REL_FILE,
+        line: lineNum,
+        message: lintStrings.messages.templatePlaceholder(placeholder),
+      });
     }
 
     // Skip headings (and their numbering) for cross-reference check
@@ -545,7 +673,7 @@ export async function lintManual(options: LintManualOptions): Promise<LintResult
 
     crossRefRe.lastIndex = 0;
     let m: RegExpExecArray | null;
-    while ((m = crossRefRe.exec(raw)) !== null) {
+    while ((m = crossRefRe.exec(withoutComments)) !== null) {
       const fullRef = m[0];
       const kwNorm = normalizeText(m[1]);
       const numStr = m[2];

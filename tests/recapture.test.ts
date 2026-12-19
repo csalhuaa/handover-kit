@@ -3,7 +3,8 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { chromium } from 'playwright';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { listRecipeShots, runRecapture } from '../src/recapture/run.js';
 
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -103,6 +104,26 @@ describe('recapture runner', () => {
       <li role="option">Registro B</li>
       <li role="option">Registro C</li>
     </ul>
+  </body>
+</html>`);
+        return;
+      }
+
+      if (url.pathname === '/public') {
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end(`<!doctype html>
+<html>
+  <head>
+    <style>
+      .fade-box { width: 200px; height: 60px; background: #cde; transition: opacity 2s linear; opacity: 1; }
+    </style>
+  </head>
+  <body>
+    <h1>Página pública</h1>
+    <div id="status" class="fade-box">inicial</div>
+    <script>
+      setTimeout(() => { document.getElementById('status').textContent = 'listo'; }, 80);
+    </script>
   </body>
 </html>`);
         return;
@@ -258,4 +279,198 @@ describe('recapture runner', () => {
     expect(result.captured).toEqual(['admin-dashboard-masked']);
     expect(result.failed).toEqual([]);
   }, 60_000);
+
+  it('rejects invalid recipe shapes before launching the browser with file, shot name, and expected shape', async () => {
+    const cases: Array<{ label: string; content: string; matchers: Array<string | RegExp> }> = [
+      {
+        label: 'clip with { x, y, width, height }',
+        content: `export default {
+  shots: [{ name: 'bad-rect', path: '/public', clip: { x: 0, y: 0, width: 100, height: 50 } }],
+};`,
+        matchers: ['bad-rect', /clip/i, /locator/i, /padding/i],
+      },
+      {
+        label: 'clip as string',
+        content: `export default {
+  shots: [{ name: 'bad-str', path: '/public', clip: 'header' }],
+};`,
+        matchers: ['bad-str', /clip/i, /locator/i, /string/i],
+      },
+      {
+        label: 'clip with { selector }',
+        content: `export default {
+  shots: [{ name: 'bad-sel', path: '/public', clip: { selector: '#box' } }],
+};`,
+        matchers: ['bad-sel', /clip/i, /selector/i, /locator/i],
+      },
+      {
+        label: 'missing shots array',
+        content: `export default { role: 'admin' };`,
+        matchers: [/shots/i, /Expected recipe shape/i],
+      },
+      {
+        label: 'invalid shot name with path separator',
+        content: `export default { shots: [{ name: '../escape', path: '/public' }] };`,
+        matchers: ['../escape', /path separators/i],
+      },
+      {
+        label: 'negative waitMs',
+        content: `export default { shots: [{ name: 'bad-wait', path: '/public', waitMs: -50 }] };`,
+        matchers: ['bad-wait', /waitMs/i],
+      },
+      {
+        label: 'non-function before',
+        content: `export default { shots: [{ name: 'bad-before', path: '/public', before: 'click' }] };`,
+        matchers: ['bad-before', /before/i, /function/i],
+      },
+    ];
+
+    for (const tc of cases) {
+      const tmpManual = await fs.mkdtemp(path.join(os.tmpdir(), 'handover-bad-recipe-'));
+      const capturesDir = path.join(tmpManual, 'captures');
+      await fs.mkdir(capturesDir, { recursive: true });
+      const recipeFile = path.join(capturesDir, 'invalid.capture.mjs');
+      await fs.writeFile(recipeFile, tc.content, 'utf8');
+
+      const launchSpy = vi.spyOn(chromium, 'launch');
+      try {
+        let caught: Error | undefined;
+        try {
+          await runRecapture({
+            manualDir: tmpManual,
+            app: {
+              baseUrl,
+              viewport: { width: 1280, height: 720 },
+              roles: [],
+            },
+          });
+        } catch (err) {
+          caught = err as Error;
+        }
+        expect(caught, tc.label).toBeDefined();
+        expect(caught!.message, tc.label).toContain(recipeFile);
+        for (const m of tc.matchers) {
+          if (typeof m === 'string') {
+            expect(caught!.message, tc.label).toContain(m);
+          } else {
+            expect(caught!.message, tc.label).toMatch(m);
+          }
+        }
+        expect(launchSpy, tc.label).not.toHaveBeenCalled();
+      } finally {
+        launchSpy.mockRestore();
+        await fs.rm(tmpManual, { recursive: true, force: true });
+      }
+    }
+  });
+
+  it('localizes recipe validation error in Spanish when locale is es', async () => {
+    const tmpManual = await fs.mkdtemp(path.join(os.tmpdir(), 'handover-bad-recipe-es-'));
+    const capturesDir = path.join(tmpManual, 'captures');
+    await fs.mkdir(capturesDir, { recursive: true });
+    await fs.writeFile(
+      path.join(capturesDir, 'invalid.capture.mjs'),
+      `export default { shots: [{ name: 'recorte-malo', path: '/public', clip: 'header' }] };`,
+      'utf8',
+    );
+    const launchSpy = vi.spyOn(chromium, 'launch');
+    try {
+      await expect(
+        runRecapture({
+          manualDir: tmpManual,
+          locale: 'es',
+          app: { baseUrl, viewport: { width: 1280, height: 720 }, roles: [] },
+        }),
+      ).rejects.toThrow(/Receta de captura inválida.*recorte-malo.*se esperaba clip: \{ locator: string, padding\?: number \}/s);
+      expect(launchSpy).not.toHaveBeenCalled();
+    } finally {
+      launchSpy.mockRestore();
+      await fs.rm(tmpManual, { recursive: true, force: true });
+    }
+  });
+
+  it('runs a recipe without role or with a credential-less role without requiring _login.capture.mjs, ignores .example files, and disables animations', async () => {
+    const tmpManual = await fs.mkdtemp(path.join(os.tmpdir(), 'handover-nologin-'));
+    const capturesDir = path.join(tmpManual, 'captures');
+    await fs.mkdir(capturesDir, { recursive: true });
+
+    await fs.writeFile(
+      path.join(capturesDir, 'public.capture.mjs'),
+      `export default {
+  shots: [
+    { name: 'public-home', path: '/public', waitMs: 150 },
+  ],
+};
+`,
+      'utf8',
+    );
+    await fs.writeFile(
+      path.join(capturesDir, 'visitor.capture.mjs'),
+      `export default {
+  role: 'visitor',
+  shots: [
+    { name: 'visitor-home', path: '/public', waitMs: 0 },
+  ],
+};
+`,
+      'utf8',
+    );
+    await fs.writeFile(
+      path.join(capturesDir, 'ejemplo.capture.mjs.example'),
+      `export default { invalid: true };\n`,
+      'utf8',
+    );
+
+    try {
+      const shots = await listRecipeShots(tmpManual);
+      expect(shots).toEqual(['public-home', 'visitor-home']);
+
+      const result = await runRecapture({
+        manualDir: tmpManual,
+        app: {
+          baseUrl,
+          viewport: { width: 1024, height: 600 },
+          roles: [{ id: 'visitor', name: 'Visitante' }],
+        },
+        headless: true,
+      });
+
+      expect(result.captured).toEqual(['public-home', 'visitor-home']);
+      expect(result.failed).toEqual([]);
+
+      const pubBuf = await fs.readFile(path.join(tmpManual, 'assets', 'public-home.png'));
+      expect(readPngDimensions(pubBuf)).toEqual({ width: 1024, height: 600 });
+    } finally {
+      await fs.rm(tmpManual, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  it('throws clear error before launching browser when only one of userEnv/passwordEnv is set', async () => {
+    const tmpManual = await fs.mkdtemp(path.join(os.tmpdir(), 'handover-partial-env-'));
+    const capturesDir = path.join(tmpManual, 'captures');
+    await fs.mkdir(capturesDir, { recursive: true });
+    await fs.writeFile(
+      path.join(capturesDir, 'partial.capture.mjs'),
+      `export default { role: 'half', shots: [{ name: 's1', path: '/public' }] };`,
+      'utf8',
+    );
+
+    const launchSpy = vi.spyOn(chromium, 'launch');
+    try {
+      await expect(
+        runRecapture({
+          manualDir: tmpManual,
+          app: {
+            baseUrl,
+            viewport: { width: 1024, height: 600 },
+            roles: [{ id: 'half', name: 'Half Auth', userEnv: 'ONLY_USER' }],
+          },
+        }),
+      ).rejects.toThrow(/passwordEnv/);
+      expect(launchSpy).not.toHaveBeenCalled();
+    } finally {
+      launchSpy.mockRestore();
+      await fs.rm(tmpManual, { recursive: true, force: true });
+    }
+  });
 });

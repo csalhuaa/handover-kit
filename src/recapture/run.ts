@@ -3,6 +3,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { chromium, type BrowserContext, type Page } from 'playwright';
+import { z } from 'zod';
+import type { Locale } from '../config.js';
+import { getStrings } from '../i18n.js';
 import type {
   CaptureRecipe,
   CaptureShot,
@@ -17,6 +20,45 @@ const RECIPE_SUFFIX = '.capture.mjs';
 const GOTO_TIMEOUT_MS = 30_000;
 const NETWORK_IDLE_TIMEOUT_MS = 5_000;
 const LOCATOR_TIMEOUT_MS = 10_000;
+const DEFAULT_WAIT_MS = 300;
+const EXPECTED_RECIPE_SHAPE =
+  '{ role?: string, shots: Array<{ name: string, path: string, before?: (page) => Promise<void>, clip?: { locator: string, padding?: number }, mask?: string[], fullPage?: boolean, waitMs?: number }> }';
+
+const shotClipSchema = z
+  .object({
+    locator: z.string().min(1, 'must be a non-empty Playwright locator string'),
+    padding: z.number().finite().nonnegative().optional(),
+  })
+  .strict();
+
+const captureShotSchema = z
+  .object({
+    name: z
+      .string()
+      .min(1, 'must be a non-empty filename without path separators')
+      .refine(
+        (name) => !name.includes('/') && !name.includes('\\') && !name.includes('..'),
+        'must be a simple filename without path separators ("/", "\\", "..")',
+      ),
+    path: z.string().min(1, 'must be a non-empty route/URL path string'),
+    before: z
+      .custom<(page: Page) => Promise<void> | void>((val) => typeof val === 'function', {
+        message: 'must be a function: async before(page) { ... }',
+      })
+      .optional(),
+    clip: shotClipSchema.optional(),
+    mask: z.array(z.string().min(1)).optional(),
+    fullPage: z.boolean().optional(),
+    waitMs: z.number().finite().nonnegative().optional(),
+  })
+  .strict();
+
+const captureRecipeSchema = z
+  .object({
+    role: z.string().min(1).optional(),
+    shots: z.array(captureShotSchema),
+  })
+  .strict();
 
 interface LoadedRecipe {
   filePath: string;
@@ -75,18 +117,58 @@ async function readRecipeFiles(capturesDir: string): Promise<string[]> {
     .map((entry) => path.join(capturesDir, entry));
 }
 
-async function loadRecipes(manualDir: string): Promise<LoadedRecipe[]> {
+function formatRecipeValidationError(
+  filePath: string,
+  raw: unknown,
+  error: z.ZodError,
+  locale: Locale,
+): string {
+  const recStrings = getStrings(locale).recapture;
+  const rawShots =
+    raw && typeof raw === 'object' && 'shots' in raw && Array.isArray((raw as { shots?: unknown }).shots)
+      ? (raw as { shots: unknown[] }).shots
+      : undefined;
+
+  const lines = error.issues.map((issue) => {
+    const pathParts = issue.path;
+    if (pathParts[0] === 'shots' && typeof pathParts[1] === 'number') {
+      const idx = pathParts[1];
+      const rawShot = rawShots?.[idx];
+      const shotName =
+        rawShot &&
+        typeof rawShot === 'object' &&
+        'name' in rawShot &&
+        typeof (rawShot as { name?: unknown }).name === 'string' &&
+        (rawShot as { name: string }).name.length > 0
+          ? (rawShot as { name: string }).name
+          : undefined;
+      const shotLabel = shotName ? `shot "${shotName}"` : `shots[${idx}]`;
+      const fieldPath = pathParts.slice(2).join('.');
+      const isClipIssue = pathParts[2] === 'clip';
+      const clipHint = isClipIssue ? ` — ${recStrings.invalidRecipeClipHint}` : '';
+      const fieldSuffix = fieldPath ? ` (${fieldPath})` : '';
+      return `  - ${shotLabel}${fieldSuffix}: ${issue.message}${clipHint}`;
+    }
+
+    const field = pathParts.length > 0 ? pathParts.join('.') : '<root>';
+    return `  - ${field}: ${issue.message}`;
+  });
+
+  return recStrings.invalidRecipe(filePath, lines.join('\n'), EXPECTED_RECIPE_SHAPE);
+}
+
+async function loadRecipes(manualDir: string, locale: Locale = 'en'): Promise<LoadedRecipe[]> {
   const capturesDir = path.join(manualDir, 'captures');
   const files = await readRecipeFiles(capturesDir);
   const loaded: LoadedRecipe[] = [];
 
   for (const filePath of files) {
-    const mod = (await import(pathToFileURL(filePath).href)) as { default?: CaptureRecipe };
-    const recipe = mod.default;
-    if (!recipe || !Array.isArray(recipe.shots)) {
-      throw new Error(`Invalid capture recipe "${filePath}": default export must have a "shots" array.`);
+    const mod = (await import(pathToFileURL(filePath).href)) as { default?: unknown };
+    const parsed = captureRecipeSchema.safeParse(mod.default);
+    if (!parsed.success) {
+      throw new Error(formatRecipeValidationError(filePath, mod.default, parsed.error, locale));
     }
-    loaded.push({ filePath, recipe });
+    loaded.push({ filePath, recipe: parsed.data });
   }
 
   return loaded;
@@ -112,7 +194,9 @@ async function loadLoginFn(manualDir: string): Promise<LoginFn> {
   return mod.login;
 }
 
-function readRoleCredentials(roleConfig: RecaptureRoleConfig): { user: string; password: string } {
+function readRoleCredentials(
+  roleConfig: RecaptureRoleConfig & { userEnv: string; passwordEnv: string },
+): { user: string; password: string } {
   const user = process.env[roleConfig.userEnv];
   if (!user) {
     throw new Error(
@@ -156,6 +240,11 @@ async function captureSingleShot(
       await waitForNetworkIdleSafe(page);
     }
 
+    const waitMs = shot.waitMs ?? DEFAULT_WAIT_MS;
+    if (waitMs > 0) {
+      await page.waitForTimeout(waitMs);
+    }
+
     const outputPath = path.join(assetsDir, `${shot.name}.png`);
     const fullPage = shot.fullPage ?? false;
     const mask = shot.mask && shot.mask.length > 0
@@ -194,14 +283,15 @@ async function captureSingleShot(
       fullPage,
       mask,
       clip,
+      animations: 'disabled',
     });
   } finally {
     await page.close();
   }
 }
 
-export async function listRecipeShots(manualDir: string): Promise<string[]> {
-  const recipes = await loadRecipes(manualDir);
+export async function listRecipeShots(manualDir: string, locale: Locale = 'en'): Promise<string[]> {
+  const recipes = await loadRecipes(manualDir, locale);
   const names: string[] = [];
   for (const { recipe } of recipes) {
     for (const shot of recipe.shots) {
@@ -212,8 +302,8 @@ export async function listRecipeShots(manualDir: string): Promise<string[]> {
 }
 
 export async function runRecapture(options: RecaptureOptions): Promise<RecaptureResult> {
-  const { manualDir, app, only, role: roleFilter, headless = true } = options;
-  const loadedRecipes = await loadRecipes(manualDir);
+  const { manualDir, app, only, role: roleFilter, headless = true, locale = 'en' } = options;
+  const loadedRecipes = await loadRecipes(manualDir, locale);
   const onlyRegex = only ? globToRegExp(only) : null;
 
   // Group filtered shots by role id (undefined = unauthenticated).
@@ -248,7 +338,27 @@ export async function runRecapture(options: RecaptureOptions): Promise<Recapture
     if (!roleConfig) {
       throw new Error(`Role "${roleId}" referenced by capture recipe is not defined in app.roles.`);
     }
-    roleCredentials.set(roleId, readRoleCredentials(roleConfig));
+    if (!roleConfig.userEnv && !roleConfig.passwordEnv) {
+      continue;
+    }
+    if (!roleConfig.userEnv || !roleConfig.passwordEnv) {
+      const missingField = !roleConfig.userEnv ? 'userEnv' : 'passwordEnv';
+      throw new Error(
+        getStrings(locale).recapture.roleMissingCredentialPair(
+          roleConfig.id,
+          roleConfig.name,
+          missingField,
+        ),
+      );
+    }
+    roleCredentials.set(
+      roleId,
+      readRoleCredentials({
+        ...roleConfig,
+        userEnv: roleConfig.userEnv,
+        passwordEnv: roleConfig.passwordEnv,
+      }),
+    );
     if (!loginFn) {
       loginFn = await loadLoginFn(manualDir);
     }
@@ -265,9 +375,9 @@ export async function runRecapture(options: RecaptureOptions): Promise<Recapture
   try {
     for (const [roleId, shots] of shotsByRole.entries()) {
       let storageStatePath: string | undefined;
+      const creds = roleId !== undefined ? roleCredentials.get(roleId) : undefined;
 
-      if (roleId !== undefined) {
-        const creds = roleCredentials.get(roleId)!;
+      if (roleId !== undefined && creds) {
         const loginContext = await browser.newContext({
           viewport: app.viewport,
           baseURL: app.baseUrl,

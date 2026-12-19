@@ -1,4 +1,5 @@
 import type { Page } from 'playwright';
+import type { Locale } from '../config.js';
 
 export interface RecaptureViewport {
   width: number;
@@ -8,8 +9,8 @@ export interface RecaptureViewport {
 export interface RecaptureRoleConfig {
   id: string;
   name: string;
-  userEnv: string;
-  passwordEnv: string;
+  userEnv?: string;
+  passwordEnv?: string;
 }
 
 export interface RecaptureAppConfig {
@@ -30,6 +31,7 @@ export interface CaptureShot {
   clip?: ShotClip;
   mask?: string[];
   fullPage?: boolean;
+  waitMs?: number;
 }
 
 export interface CaptureRecipe {
@@ -54,6 +56,7 @@ export interface RecaptureOptions {
   only?: string;
   role?: string;
   headless?: boolean;
+  locale?: Locale;
 }
 
 export interface RecaptureFailure {

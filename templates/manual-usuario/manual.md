@@ -1,10 +1,13 @@
 # Manual de Usuario
-# Nombre del Sistema
+# <Nombre del sistema>
 
-**Versión del documento:** 1.0
-**Fecha:** 2026-01-01
-**Audiencia:** Usuarios del sistema
-**Organización:** Nombre de la organización
+**Código del documento:** <código, ej. MAN-USU-001>
+**Versión del documento:** <versión, ej. 1.0>
+**Fecha:** <AAAA-MM-DD>
+**Dirigido a:** <público objetivo o roles>
+**Elaborado por:** <autor o equipo>
+**Revisado y aprobado por:** <nombre y cargo>
+**Estado:** <Borrador / En revisión / Aprobado>
 
 [[TOC]]
 

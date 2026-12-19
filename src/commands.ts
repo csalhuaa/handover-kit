@@ -57,7 +57,10 @@ app:
 `;
 
 const EXAMPLE_LOGIN_RECIPE = `// Receta especial de inicio de sesión para handover recapture.
+// Firma requerida: export async function login(page, { user, password })
 // Las credenciales llegan desde las variables de entorno definidas en handover.config.yaml.
+// Si la aplicación no requiere inicio de sesión (recetas sin "role", o rol sin userEnv/passwordEnv),
+// este archivo no es necesario.
 export async function login(page, { user, password }) {
   await page.goto('/login');
   await page.getByLabel('Usuario').fill(user);
@@ -65,6 +68,46 @@ export async function login(page, { user, password }) {
   await page.getByRole('button', { name: 'Ingresar' }).click();
   await page.waitForLoadState('networkidle');
 }
+`;
+
+const EXAMPLE_CAPTURE_RECIPE = `// Ejemplo de receta de captura para handover recapture.
+// Este archivo termina en .example, por lo que handover recapture y lint lo ignoran.
+// Copie o renombre este archivo a "<modulo>.capture.mjs" para activarlo.
+//
+// Si usa "role" y ese rol define userEnv y passwordEnv en handover.config.yaml,
+// handover recapture ejecuta primero login(page, { user, password }) desde _login.capture.mjs.
+// Si la aplicación no tiene login, omita "role" (o defina un rol sin userEnv/passwordEnv).
+export default {
+  // Opcional: id del rol en config.app.roles. Omita esta línea para capturas sin sesión.
+  role: 'admin',
+  shots: [
+    {
+      // Nombre del archivo de salida: manual-usuario/assets/admin-panel.png
+      name: 'admin-panel',
+      // Ruta relativa a app.baseUrl
+      path: '/dashboard',
+      // Opcional: acciones antes de la captura (abrir menú, pestaña, filtro, etc.)
+      async before(page) {
+        await page.getByRole('button', { name: 'Mes' }).click();
+      },
+      // Opcional: espera adicional (ms) tras before() y networkidle (por defecto: 300)
+      waitMs: 500,
+    },
+    {
+      name: 'admin-filtro-detalle',
+      path: '/dashboard',
+      // Opcional: recorte por locator de Playwright (NO use { x, y, width, height } ni string)
+      clip: { locator: '[role="listbox"]', padding: 16 },
+      // Opcional: selectores CSS/Playwright para ocultar datos sensibles
+      mask: ['.dato-sensible'],
+      // Opcional: captura de página completa (por defecto: false)
+      // fullPage: false,
+    },
+  ],
+};
+`;
+
+const HANDOVER_GITIGNORE = `manual-usuario/dist/
 `;
 
 const EXAMPLE_STATIC_TXT = `# Lista de imágenes estáticas (diagramas, logos, etc.) que no tienen receta en captures/.
@@ -264,8 +307,10 @@ export async function runInit(args: string[], deps: CliDeps = {}): Promise<numbe
 
   const filesToWrite: Array<{ target: string; content: string }> = [
     { target: path.join(configDir, 'handover.config.yaml'), content: DEFAULT_CONFIG_YAML },
+    { target: path.join(configDir, '.gitignore'), content: HANDOVER_GITIGNORE },
     { target: path.join(manualDir, 'manual.md'), content: templateContent },
     { target: path.join(capturesDir, '_login.capture.mjs'), content: EXAMPLE_LOGIN_RECIPE },
+    { target: path.join(capturesDir, 'ejemplo.capture.mjs.example'), content: EXAMPLE_CAPTURE_RECIPE },
     { target: path.join(capturesDir, 'static.txt'), content: EXAMPLE_STATIC_TXT },
   ];
 
@@ -479,6 +524,7 @@ export async function runRecaptureCommand(args: string[], deps: CliDeps = {}): P
     only,
     role,
     headless: !headed,
+    locale: config.locale,
   });
 
   if (result.captured.length === 0 && result.failed.length === 0) {
@@ -541,7 +587,7 @@ export async function runStatus(args: string[], deps: CliDeps = {}): Promise<num
   const capturesDir = path.join(manualDir, 'captures');
   if (fs.existsSync(capturesDir) && fs.statSync(capturesDir).isDirectory()) {
     try {
-      const shots = await listRecipeShots(manualDir);
+      const shots = await listRecipeShots(manualDir, config.locale);
       recipesCount = shots.length;
     } catch {
       recipesCount = 0;

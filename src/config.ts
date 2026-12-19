@@ -21,8 +21,8 @@ const roleSchema = z
   .object({
     id: z.string().min(1),
     name: z.string().min(1),
-    userEnv: z.string().min(1),
-    passwordEnv: z.string().min(1),
+    userEnv: z.string().min(1).optional(),
+    passwordEnv: z.string().min(1).optional(),
   })
   .passthrough()
   .superRefine((obj, ctx) => {

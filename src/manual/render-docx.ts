@@ -1,13 +1,17 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
   AlignmentType,
+  Bookmark,
   BorderStyle,
   Document,
+  ExternalHyperlink,
   Footer,
   Header,
   HeadingLevel,
   ImageRun,
+  InternalHyperlink,
   LineRuleType,
   Packer,
   PageBreak,
@@ -25,15 +29,24 @@ import {
   TableRow,
   TabStopType,
   TextRun,
+  UnderlineType,
   WidthType,
   type FileChild,
   type IParagraphOptions,
   type IRunOptions,
+  type ParagraphChild,
 } from 'docx';
 import { imageSize } from 'image-size';
 import type { HandoverConfig } from '../config.js';
 import { getStrings, type CalloutKind } from '../i18n.js';
-import type { BlockNode, InlineNode, ParsedManual } from './parse.js';
+import {
+  resolveFigureImagePath,
+  type BlockNode,
+  type FigureCrop,
+  type InlineNode,
+  type ParsedManual,
+  type TableCellNode,
+} from './parse.js';
 
 const PAGE_WIDTH_CM = 21.0;
 const PAGE_HEIGHT_CM = 29.7;
@@ -43,12 +56,18 @@ const MARGIN_BOTTOM_CM = 2.0;
 const USABLE_WIDTH_CM = 16.0;
 const MAX_FIGURE_WIDTH_CM = 15.5;
 const MAX_FIGURE_HEIGHT_CM = 17.0;
+const MAX_COMPOSITE_HEIGHT_CM = 12.0;
+const COMPOSITE_GAP_CM = 0.4;
 const COVER_LOGO_WIDTH_CM = 4.0;
+const MAX_KEEP_TOGETHER_BODY_ROWS = 6;
+const MIN_COL_CHAR_WIDTH_CM = 0.19;
+const MIN_COL_PADDING_CM = 0.5;
 
 const GRAY_HEX = '555555';
 const DARK_HEX = '333333';
 const WHITE_HEX = 'FFFFFF';
 const TABLE_BORDER_HEX = 'BFBFBF';
+const CODE_BLOCK_FILL_HEX = 'F1F1F1';
 const CAPTION_STYLE_ID = 'HandoverCaption';
 
 const CALLOUT_COLORS: Record<CalloutKind, { fill: string; border: string }> = {
@@ -115,6 +134,21 @@ export interface RenderDocxOptions {
   configDir: string;
 }
 
+const MAX_BOOKMARK_LEN = 40;
+const BOOKMARK_HASH_LEN = 8;
+
+export function toBookmarkName(anchor: string): string {
+  const sanitized = anchor.replace(/[^A-Za-z0-9_]/g, '_');
+  const needsHash = sanitized !== anchor || `s_${sanitized}`.length > MAX_BOOKMARK_LEN;
+  if (!needsHash) {
+    return `s_${sanitized}`;
+  }
+  const hash = crypto.createHash('sha1').update(anchor).digest('hex').slice(0, BOOKMARK_HASH_LEN);
+  const maxBaseLen = MAX_BOOKMARK_LEN - 2 - 1 - BOOKMARK_HASH_LEN;
+  const base = sanitized.slice(0, maxBaseLen);
+  return `s_${base}_${hash}`;
+}
+
 export function findMissingImages(options: RenderDocxOptions): MissingImage[] {
   const { manual, config, manualDir, configDir } = options;
   const missing: MissingImage[] = [];
@@ -133,14 +167,16 @@ export function findMissingImages(options: RenderDocxOptions): MissingImage[] {
 
   for (const block of manual.blocks) {
     if (block.type === 'figure') {
-      const resolved = path.resolve(manualDir, block.path);
-      if (!fs.existsSync(resolved)) {
-        missing.push({
-          path: block.path,
-          resolvedPath: resolved,
-          line: block.line,
-          kind: 'figure',
-        });
+      for (const img of block.images) {
+        const resolved = resolveFigureImagePath(manualDir, img.path);
+        if (!fs.existsSync(resolved)) {
+          missing.push({
+            path: img.path,
+            resolvedPath: resolved,
+            line: block.line,
+            kind: 'figure',
+          });
+        }
       }
     }
   }
@@ -150,8 +186,8 @@ export function findMissingImages(options: RenderDocxOptions): MissingImage[] {
 
 function renderInlines(
   inlines: InlineNode[],
-  opts?: { sizePt?: number; color?: string; bold?: boolean },
-): TextRun[] {
+  opts?: { sizePt?: number; color?: string; bold?: boolean; linkColor?: string },
+): ParagraphChild[] {
   return inlines.map((node) => {
     if (node.type === 'code') {
       return new TextRun({
@@ -160,6 +196,26 @@ function renderInlines(
         bold: opts?.bold,
         font: 'Consolas',
         size: ptToHalfPt(9.5),
+      });
+    }
+
+    if (node.type === 'link') {
+      const linkRun = new TextRun({
+        text: node.text,
+        color: opts?.linkColor ?? opts?.color,
+        bold: opts?.bold,
+        underline: { type: UnderlineType.SINGLE },
+        size: opts?.sizePt !== undefined ? ptToHalfPt(opts.sizePt) : undefined,
+      });
+      if (node.url.startsWith('#')) {
+        return new InternalHyperlink({
+          anchor: toBookmarkName(node.url.slice(1)),
+          children: [linkRun],
+        });
+      }
+      return new ExternalHyperlink({
+        link: node.url,
+        children: [linkRun],
       });
     }
 
@@ -183,11 +239,15 @@ function renderInlines(
 function createImageRun(
   imagePath: string,
   computeSizeCm: (widthPx: number, heightPx: number) => { widthCm: number; heightCm: number },
+  opts?: { crop?: FigureCrop; altDescription?: string },
 ): ImageRun {
   const buffer = fs.readFileSync(imagePath);
   const dims = imageSize(buffer);
-  const w = dims.width ?? 1280;
-  const h = dims.height ?? 720;
+  const rawW = dims.width ?? 1280;
+  const rawH = dims.height ?? 720;
+  const crop = opts?.crop;
+  const w = crop ? Math.max(1, rawW * ((crop.x2 - crop.x1) / 100)) : rawW;
+  const h = crop ? Math.max(1, rawH * ((crop.y2 - crop.y1) / 100)) : rawH;
   const { widthCm, heightCm } = computeSizeCm(w, h);
   const rasterType = toRasterType(dims.type, imagePath);
 
@@ -198,6 +258,20 @@ function createImageRun(
       width: Math.max(1, cmToPx(widthCm)),
       height: Math.max(1, cmToPx(heightCm)),
     },
+    crop: crop
+      ? {
+          left: crop.x1,
+          top: crop.y1,
+          right: 100 - crop.x2,
+          bottom: 100 - crop.y2,
+        }
+      : undefined,
+    altText: opts?.altDescription
+      ? {
+          name: path.basename(imagePath),
+          description: opts.altDescription,
+        }
+      : undefined,
   });
 }
 
@@ -207,6 +281,25 @@ function computeFigureSizeCm(w: number, h: number): { widthCm: number; heightCm:
   if (heightCm > MAX_FIGURE_HEIGHT_CM) {
     widthCm = (widthCm * MAX_FIGURE_HEIGHT_CM) / heightCm;
     heightCm = MAX_FIGURE_HEIGHT_CM;
+  }
+  return { widthCm, heightCm };
+}
+
+function computeCompositeSlotSizeCm(
+  w: number,
+  h: number,
+  count: number,
+): { widthCm: number; heightCm: number } {
+  const slotMaxWidth = (USABLE_WIDTH_CM - COMPOSITE_GAP_CM * (count - 1)) / count;
+  let widthCm = slotMaxWidth;
+  let heightCm = (widthCm * h) / w;
+  if (heightCm > MAX_COMPOSITE_HEIGHT_CM) {
+    widthCm = (widthCm * MAX_COMPOSITE_HEIGHT_CM) / heightCm;
+    heightCm = MAX_COMPOSITE_HEIGHT_CM;
+  }
+  if (widthCm > slotMaxWidth) {
+    heightCm = (heightCm * slotMaxWidth) / widthCm;
+    widthCm = slotMaxWidth;
   }
   return { widthCm, heightCm };
 }
@@ -313,7 +406,7 @@ function buildCoverChildren(
               width: { size: colWidths[1], type: WidthType.DXA },
               children: [
                 new Paragraph({
-                  children: renderInlines(entry.inlines, { sizePt: 10 }),
+                  children: renderInlines(entry.inlines, { sizePt: 10, linkColor: primaryHex }),
                 }),
               ],
             }),
@@ -336,6 +429,54 @@ function buildCoverChildren(
   return children;
 }
 
+function cellPlainText(cell: TableCellNode | undefined): string {
+  if (!cell) return '';
+  return cell.inlines.map((n) => n.text).join('');
+}
+
+function computeTableColumnWidthsTwips(
+  headers: TableCellNode[],
+  rows: TableCellNode[][],
+): number[] {
+  const largo = headers.map((header, colIdx) => {
+    const maxLen = Math.max(
+      cellPlainText(header).length,
+      ...rows.map((r) => cellPlainText(r[colIdx]).length),
+    );
+    return Math.min(60, Math.max(8, maxLen));
+  });
+
+  // Minimum column width prevents breaking header words and short tokens (dates, codes, versions) mid-word
+  const mini = headers.map((header, colIdx) => {
+    const texts = [cellPlainText(header), ...rows.map((r) => cellPlainText(r[colIdx]))];
+    const maxWordLen = texts.reduce((acc, text) => {
+      for (const word of text.split(/\s+/)) {
+        if (word.length > acc) acc = word.length;
+      }
+      return acc;
+    }, 1);
+    return maxWordLen * MIN_COL_CHAR_WIDTH_CM + MIN_COL_PADDING_CM;
+  });
+
+  const totalLen = largo.reduce((acc, v) => acc + v, 0) || 1;
+  let widthsCm = largo.map((l, idx) => Math.max(mini[idx], (USABLE_WIDTH_CM * l) / totalLen));
+
+  const sumCm = widthsCm.reduce((acc, v) => acc + v, 0);
+  const excess = sumCm - USABLE_WIDTH_CM;
+  if (excess > 0) {
+    const slack = widthsCm.map((w, idx) => Math.max(0, w - mini[idx]));
+    const totalSlack = slack.reduce((acc, v) => acc + v, 0);
+    if (totalSlack >= excess && totalSlack > 0) {
+      widthsCm = widthsCm.map((w, idx) => w - (excess * slack[idx]) / totalSlack);
+    } else if (sumCm > 0) {
+      // Extreme case: sum of minimum widths exceeds usable width; scale proportionally to stay inside margins
+      widthsCm = widthsCm.map((w) => (w * USABLE_WIDTH_CM) / sumCm);
+    }
+  }
+
+  return widthsCm.map(cmToTwips);
+}
+
 function buildTableBlock(
   node: Extract<BlockNode, { type: 'table' }>,
   primaryHex: string,
@@ -352,26 +493,18 @@ function buildTableBlock(
           new TextRun({ text: `${tableLabel} ` }),
           new SequentialIdentifier(tableLabel),
           new TextRun({ text: '. ' }),
-          ...renderInlines(node.captionInlines),
+          ...renderInlines(node.captionInlines, { linkColor: primaryHex }),
         ],
       }),
     );
   }
 
   const colCount = node.headers.length;
-  const lens = node.headers.map((header, colIdx) => {
-    const maxLen = Math.max(
-      header.raw.length,
-      ...node.rows.map((r) => (r[colIdx]?.raw.length ?? 0)),
-    );
-    return Math.min(Math.max(maxLen, 6), 60);
-  });
-  const totalLen = lens.reduce((acc, v) => acc + v, 0) || 1;
-  const colWidthsTwips = lens.map((l) => cmToTwips((USABLE_WIDTH_CM * l) / totalLen));
+  const colWidthsTwips = computeTableColumnWidthsTwips(node.headers, node.rows);
   const totalWidthTwips = colWidthsTwips.reduce((acc, v) => acc + v, 0);
 
-  const totalRows = 1 + node.rows.length;
-  const isShort = totalRows <= 15;
+  // Keep the whole table together only when it has <= 6 body rows; longer tables may break between rows.
+  const keepWholeTable = node.rows.length <= MAX_KEEP_TOGETHER_BODY_ROWS;
 
   const headerRow = new TableRow({
     tableHeader: true,
@@ -399,6 +532,7 @@ function buildTableBlock(
                 sizePt: 9.5,
                 color: WHITE_HEX,
                 bold: true,
+                linkColor: WHITE_HEX,
               }),
             }),
           ],
@@ -407,8 +541,7 @@ function buildTableBlock(
   });
 
   const bodyRows = node.rows.map((row, rowIdx) => {
-    const k = rowIdx + 1;
-    const keepNext = isShort && k < totalRows - 1;
+    const keepNext = keepWholeTable && rowIdx < node.rows.length - 1;
     return new TableRow({
       cantSplit: true,
       children: Array.from({ length: colCount }, (_, colIdx) => {
@@ -423,9 +556,11 @@ function buildTableBlock(
           },
           children: [
             new Paragraph({
-              keepNext,
+              keepNext: keepNext || undefined,
               spacing: { after: ptToTwips(1) },
-              children: cell ? renderInlines(cell.inlines, { sizePt: 9.5 }) : [],
+              children: cell
+                ? renderInlines(cell.inlines, { sizePt: 9.5, linkColor: primaryHex })
+                : [],
             }),
           ],
         });
@@ -464,6 +599,7 @@ function buildTableBlock(
 function buildCalloutBlock(
   node: Extract<BlockNode, { type: 'callout' }>,
   label: string,
+  primaryHex: string,
 ): FileChild[] {
   const { fill, border } = CALLOUT_COLORS[node.kind];
   const widthTwips = cmToTwips(USABLE_WIDTH_CM);
@@ -506,7 +642,7 @@ function buildCalloutBlock(
                 spacing: { after: ptToTwips(2) },
                 children: [
                   new TextRun({ text: `${label}: `, bold: true }),
-                  ...renderInlines(node.inlines),
+                  ...renderInlines(node.inlines, { linkColor: primaryHex }),
                 ],
               }),
             ],
@@ -517,6 +653,51 @@ function buildCalloutBlock(
   });
 
   return [calloutTable, new Paragraph({ spacing: { after: ptToTwips(2) } })];
+}
+
+function buildCodeBlock(node: Extract<BlockNode, { type: 'code_block' }>): FileChild[] {
+  const lines = node.lines.length > 0 ? node.lines : [''];
+  const out: FileChild[] = lines.map(
+    (line, idx) =>
+      new Paragraph({
+        indent: {
+          left: cmToTwips(0.2),
+          right: cmToTwips(0.2),
+        },
+        spacing: {
+          before: 0,
+          after: 0,
+          line: 240,
+          lineRule: LineRuleType.AUTO,
+        },
+        keepLines: true,
+        keepNext: idx < lines.length - 1 ? true : undefined,
+        shading: {
+          type: ShadingType.CLEAR,
+          color: 'auto',
+          fill: CODE_BLOCK_FILL_HEX,
+        },
+        children: [
+          new TextRun({
+            text: line || ' ',
+            font: {
+              ascii: 'Consolas',
+              hAnsi: 'Consolas',
+              cs: 'Consolas',
+              eastAsia: 'Consolas',
+            },
+            size: ptToHalfPt(8.5),
+          }),
+        ],
+      }),
+  );
+
+  out.push(
+    new Paragraph({
+      spacing: { after: ptToTwips(2), line: ptToTwips(8), lineRule: LineRuleType.EXACT },
+    }),
+  );
+  return out;
 }
 
 function extractDocumentVersion(manual: ParsedManual): string | undefined {
@@ -611,11 +792,15 @@ export async function renderDocx(options: RenderDocxOptions): Promise<Buffer> {
             : block.level === 3
               ? HeadingLevel.HEADING_2
               : HeadingLevel.HEADING_3;
+        const headingRun = new TextRun({ text: block.text });
+        const children = block.anchor
+          ? [new Bookmark({ id: toBookmarkName(block.anchor), children: [headingRun] })]
+          : [headingRun];
         const paraOpts: IParagraphOptions = {
-          text: block.text,
           heading: headingLevel,
           keepNext: true,
           pageBreakBefore: block.level === 2 && bodyChildren.length > 0,
+          children,
         };
         bodyChildren.push(new Paragraph(paraOpts));
         break;
@@ -625,7 +810,7 @@ export async function renderDocx(options: RenderDocxOptions): Promise<Buffer> {
         bodyChildren.push(
           new Paragraph({
             alignment: AlignmentType.JUSTIFIED,
-            children: renderInlines(block.inlines),
+            children: renderInlines(block.inlines, { linkColor: primaryHex }),
           }),
         );
         break;
@@ -654,22 +839,44 @@ export async function renderDocx(options: RenderDocxOptions): Promise<Buffer> {
             children: [
               new TextRun({ text: leadText }),
               new TextRun({ children: [new Tab()] }),
-              ...renderInlines(block.inlines),
+              ...renderInlines(block.inlines, { linkColor: primaryHex }),
             ],
           }),
         );
         break;
       }
 
+      case 'code_block': {
+        bodyChildren.push(...buildCodeBlock(block));
+        break;
+      }
+
       case 'figure': {
-        const imgPath = path.resolve(manualDir, block.path);
-        const imgRun = createImageRun(imgPath, computeFigureSizeCm);
+        const count = block.images.length;
+        const imageChildren: ParagraphChild[] = [];
+        block.images.forEach((img, idx) => {
+          if (idx > 0) {
+            imageChildren.push(new TextRun({ text: '  ' }));
+          }
+          const imgPath = resolveFigureImagePath(manualDir, img.path);
+          const imgRun = createImageRun(
+            imgPath,
+            count > 1
+              ? (w, h) => computeCompositeSlotSizeCm(w, h, count)
+              : computeFigureSizeCm,
+            {
+              crop: img.crop,
+              altDescription: block.caption,
+            },
+          );
+          imageChildren.push(imgRun);
+        });
         bodyChildren.push(
           new Paragraph({
             alignment: AlignmentType.CENTER,
             keepNext: true,
             spacing: { after: ptToTwips(2) },
-            children: [imgRun],
+            children: imageChildren,
           }),
         );
         bodyChildren.push(
@@ -679,7 +886,7 @@ export async function renderDocx(options: RenderDocxOptions): Promise<Buffer> {
               new TextRun({ text: `${strings.figureLabel} ` }),
               new SequentialIdentifier(strings.figureLabel),
               new TextRun({ text: '. ' }),
-              ...renderInlines(block.inlines),
+              ...renderInlines(block.inlines, { linkColor: primaryHex }),
             ],
           }),
         );
@@ -692,7 +899,7 @@ export async function renderDocx(options: RenderDocxOptions): Promise<Buffer> {
       }
 
       case 'callout': {
-        bodyChildren.push(...buildCalloutBlock(block, strings.callouts[block.kind]));
+        bodyChildren.push(...buildCalloutBlock(block, strings.callouts[block.kind], primaryHex));
         break;
       }
 
@@ -785,6 +992,41 @@ export async function renderDocx(options: RenderDocxOptions): Promise<Buffer> {
           paragraph: {
             alignment: AlignmentType.CENTER,
             spacing: { after: ptToTwips(10) },
+          },
+        },
+        {
+          id: 'TOC1',
+          name: 'toc 1',
+          basedOn: 'Normal',
+          next: 'Normal',
+          uiPriority: 39,
+          semiHidden: true,
+          unhideWhenUsed: true,
+          paragraph: {
+            spacing: {
+              before: 0,
+              after: ptToTwips(2),
+              line: 240,
+              lineRule: LineRuleType.AUTO,
+            },
+          },
+        },
+        {
+          id: 'TOC2',
+          name: 'toc 2',
+          basedOn: 'Normal',
+          next: 'Normal',
+          uiPriority: 39,
+          semiHidden: true,
+          unhideWhenUsed: true,
+          paragraph: {
+            indent: { left: ptToTwips(10.5) },
+            spacing: {
+              before: 0,
+              after: ptToTwips(2),
+              line: 240,
+              lineRule: LineRuleType.AUTO,
+            },
           },
         },
       ],

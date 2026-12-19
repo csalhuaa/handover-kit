@@ -26,6 +26,7 @@ export interface LintStrings {
     imageMissingRecipe: (imgPath: string) => string;
     invalidCaptureRecipe: (error: string) => string;
     unresolvedMarker: (marker: string) => string;
+    templatePlaceholder: (placeholder: string) => string;
     brokenReferenceSection: (ref: string) => string;
     brokenReferenceTable: (ref: string, total: number) => string;
     brokenReferenceFigure: (ref: string, total: number) => string;
@@ -74,6 +75,12 @@ export interface CliStrings {
   usage: string;
 }
 
+export interface RecaptureStrings {
+  invalidRecipe: (filePath: string, details: string, expectedShape: string) => string;
+  invalidRecipeClipHint: string;
+  roleMissingCredentialPair: (roleId: string, roleName: string, missingField: string) => string;
+}
+
 export interface I18nStrings {
   tocTitle: string;
   figuresTitle: string;
@@ -86,6 +93,7 @@ export interface I18nStrings {
   fieldUpdateHint: string;
   callouts: Record<CalloutKind, string>;
   lint: LintStrings;
+  recapture: RecaptureStrings;
   cli: CliStrings;
 }
 
@@ -177,6 +185,8 @@ const STRINGS: Record<Locale, I18nStrings> = {
           `No se pudieron leer las recetas de captura en captures/: ${error}`,
         unresolvedMarker: (marker) =>
           `Marcador sin resolver encontrado: "${marker}". Complételo antes de entregar el manual.`,
+        templatePlaceholder: (placeholder) =>
+          `Marcador de plantilla sin completar: "${placeholder}". Reemplácelo con el valor real antes de entregar el manual.`,
         brokenReferenceSection: (ref) =>
           `Referencia rota: "${ref}" no corresponde a ningún título numerado del manual.`,
         brokenReferenceTable: (ref, total) =>
@@ -192,6 +202,13 @@ const STRINGS: Record<Locale, I18nStrings> = {
         missingMandatoryChapter: (chapterLabel) =>
           `Falta el capítulo obligatorio "${chapterLabel}".`,
       },
+    },
+    recapture: {
+      invalidRecipe: (filePath, details, expectedShape) =>
+        `Receta de captura inválida "${filePath}":\n${details}\nEstructura esperada de la receta: ${expectedShape}`,
+      invalidRecipeClipHint: 'se esperaba clip: { locator: string, padding?: number }',
+      roleMissingCredentialPair: (roleId, roleName, missingField) =>
+        `El rol "${roleId}" (${roleName}) debe definir tanto "userEnv" como "passwordEnv" en app.roles (falta "${missingField}").`,
     },
     cli: {
       errorsHeading: 'Errores',
@@ -314,6 +331,8 @@ Comandos:
           `Could not load capture recipes from captures/: ${error}`,
         unresolvedMarker: (marker) =>
           `Unresolved marker found: "${marker}". Resolve it before delivering the manual.`,
+        templatePlaceholder: (placeholder) =>
+          `Unfilled template placeholder: "${placeholder}". Replace it with the real value before delivering the manual.`,
         brokenReferenceSection: (ref) =>
           `Broken reference: "${ref}" does not match any numbered heading in the manual.`,
         brokenReferenceTable: (ref, total) =>
@@ -329,6 +348,13 @@ Comandos:
         missingMandatoryChapter: (chapterLabel) =>
           `Missing mandatory chapter "${chapterLabel}".`,
       },
+    },
+    recapture: {
+      invalidRecipe: (filePath, details, expectedShape) =>
+        `Invalid capture recipe "${filePath}":\n${details}\nExpected recipe shape: ${expectedShape}`,
+      invalidRecipeClipHint: 'expected clip: { locator: string, padding?: number }',
+      roleMissingCredentialPair: (roleId, roleName, missingField) =>
+        `Role "${roleId}" (${roleName}) must define both "userEnv" and "passwordEnv" in app.roles (missing "${missingField}").`,
     },
     cli: {
       errorsHeading: 'Errors',
