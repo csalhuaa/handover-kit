@@ -104,6 +104,22 @@ export interface DependenciesStrings {
   unknownLicensesNotice: (licenses: string[]) => string;
 }
 
+export interface SchemaStrings {
+  dockerMissing: string;
+  psqlMissing: string;
+  urlEnvMissing: (name: string) => string;
+  urlInvalid: (name: string) => string;
+  containerFailed: (name: string, details: string) => string;
+  migrateRequired: string;
+  migrating: (command: string) => string;
+  migrateFailed: (command: string, code: number, tail: string) => string;
+  introspectionFailed: string;
+  configMissing: string;
+  invalidDataFile: (filePath: string, details: string) => string;
+  invalidNotesFile: (filePath: string, details: string) => string;
+  extracted: (outPath: string, tables: number, columns: number, functions: number, commit: string, dirty: boolean) => string;
+}
+
 export interface BlocksStrings {
   captions: {
     deliverables: string;
@@ -138,7 +154,7 @@ export interface BlocksStrings {
   depsKindDirectProd: string;
   depsKindTransitiveProd: string;
   depsKindDirectDev: string;
-    emptyBlock: string;
+  emptyBlock: string;
   depsKindTransitiveDev: string;
   defaultClientRole: string;
   defaultProviderRole: string;
@@ -148,6 +164,22 @@ export interface BlocksStrings {
     invalidFilterArg: (raw: string) => string;
     invalidDepsArg: (raw: string) => string;
     missingDepsData: string;
+    invalidSchemaArg: (raw: string) => string;
+    unknownSchemaTable: (table: string) => string;
+  };
+  schema: {
+    summaryCaption: string;
+    summaryHeaders: [string, string];
+    summaryRows: { tables: string; columns: string; foreignKeys: string; checks: string; indexes: string; triggers: string; functions: string };
+    columnsCaption: (table: string) => string;
+    columnsHeaders: [string, string, string, string, string];
+    yes: string;
+    no: string;
+    noDescription: string;
+    functionsCaption: string;
+    functionsHeaders: [string, string, string, string, string];
+    relationsCaption: string;
+    relationsHeaders: [string, string, string, string];
   };
 }
 
@@ -168,6 +200,10 @@ export interface CheckStrings {
   depsMissingPurpose: (pkgName: string, version: string) => string;
   depsAttentionLicense: (pkgName: string, version: string, license: string) => string;
   depsNoAssertion: (pkgName: string, version: string) => string;
+  schemaUndescribed: (table: string, count: number, columns: string[]) => string;
+  schemaNoteUnknownTable: (table: string) => string;
+  schemaMissing: string;
+  schemaNoteUnknownColumn: (table: string, column: string) => string;
   findingFixCommitMissing: (id: string) => string;
   findingFixCommitUnknown: (id: string, commit: string, repoDir: string) => string;
   findingFixNotInDelivery: (id: string, fixCommit: string, deliveredShort: string) => string;
@@ -240,6 +276,13 @@ export interface CliStrings {
     date: string,
     dirty: boolean,
   ) => string;
+  statusDataSchemaLine: (
+    relFile: string,
+    counts: { tables: number; columns: number; functions: number },
+    commit: string,
+    date: string,
+    dirty: boolean,
+  ) => string;
   statusDocHeader: (type: string, code: string, version: string, status: string) => string;
   statusDocNoFiles: string;
   statusChapters: (present: number, mandatory: number, total: number) => string;
@@ -306,6 +349,7 @@ export interface I18nStrings {
   findings: FindingsStrings;
   results: ResultsStrings;
   dependencies: DependenciesStrings;
+  schema: SchemaStrings;
   blocks: BlocksStrings;
   check: CheckStrings;
   lint: LintStrings;
@@ -452,6 +496,24 @@ const STRINGS: Record<Locale, I18nStrings> = {
       unknownLicensesNotice: (licenses) =>
         `Aviso: se encontraron cadenas de licencia no reconocidas como SPDX estándar (se conservaron tal cual): ${licenses.join(', ')}.`,
     },
+    schema: {
+      dockerMissing:
+        'No se encontró Docker en funcionamiento. Inícielo, o defina schema.urlEnv en handover.yaml para usar una base existente.',
+      psqlMissing: 'No se encontró psql en el PATH; es necesario para leer una base indicada con schema.urlEnv.',
+      urlEnvMissing: (name) => `La variable de entorno ${name} (schema.urlEnv) no está definida.`,
+      urlInvalid: (name) => `La variable de entorno ${name} no contiene una URL de conexión válida.`,
+      containerFailed: (name, details) => `No se pudo iniciar la base temporal (${name}): ${details}`,
+      migrateRequired:
+        'Defina schema.migrate en handover.yaml (el comando de migraciones del proyecto) o schema.urlEnv para leer una base existente.',
+      migrating: (command) => `Aplicando migraciones en una base temporal: ${command}`,
+      migrateFailed: (command, code, tail) => `Las migraciones fallaron ("${command}", código ${code}):\n${tail}`,
+      introspectionFailed: 'No se pudo leer el catálogo de la base (respuesta inválida de psql).',
+      configMissing: 'Falta la sección schema en handover.yaml (engine, migrate o urlEnv).',
+      invalidDataFile: (filePath, details) => `Archivo de datos del esquema inválido (${filePath}): ${details}`,
+      invalidNotesFile: (filePath, details) => `Archivo de notas del esquema inválido (${filePath}): ${details}`,
+      extracted: (outPath, tables, columns, functions, commit, dirty) =>
+        `Extraído el esquema -> ${outPath} (${tables} tablas, ${columns} columnas, ${functions} funciones · commit ${commit}${dirty ? ' · cambios sin confirmar' : ''})`,
+    },
     blocks: {
       captions: {
         deliverables: 'Entregables',
@@ -503,6 +565,31 @@ const STRINGS: Record<Locale, I18nStrings> = {
           `Argumento inválido en "${raw}". Use resumen, directas o licencias=A,B (opcional: dev=si).`,
         missingDepsData:
           'No existe data/dependencies.json. Ejecute "handover extract dependencies" antes de compilar este bloque.',
+        invalidSchemaArg: (raw) =>
+          `Argumento inválido en "${raw}". Use resumen, tablas, tabla=<nombre>, funciones o relaciones.`,
+        unknownSchemaTable: (table) => `La tabla "${table}" no existe en data/schema.json.`,
+      },
+      schema: {
+        summaryCaption: 'Resumen del esquema',
+        summaryHeaders: ['Concepto', 'Cantidad'],
+        summaryRows: {
+          tables: 'Tablas',
+          columns: 'Columnas',
+          foreignKeys: 'Claves foráneas',
+          checks: 'Restricciones de validación (CHECK)',
+          indexes: 'Índices',
+          triggers: 'Disparadores',
+          functions: 'Funciones',
+        },
+        columnsCaption: (table) => `Columnas de ${table}`,
+        columnsHeaders: ['Columna', 'Tipo', 'Nulo', 'Valor por defecto', 'Descripción'],
+        yes: 'Sí',
+        no: 'No',
+        noDescription: 'Sin descripción',
+        functionsCaption: 'Funciones de la base de datos',
+        functionsHeaders: ['Función', 'Argumentos', 'Retorna', 'Lenguaje', 'Descripción'],
+        relationsCaption: 'Relaciones entre tablas (claves foráneas)',
+        relationsHeaders: ['Tabla', 'Columnas', 'Referencia', 'Restricción'],
       },
     },
     check: {
@@ -542,6 +629,14 @@ const STRINGS: Record<Locale, I18nStrings> = {
         `La dependencia "${pkgName}" (${version}) tiene licencia de atención "${license}" sin justificación en notes/dependencies.yaml.`,
       depsNoAssertion: (pkgName, version) =>
         `La dependencia de producción "${pkgName}" (${version}) tiene licencia indeterminada (NOASSERTION).`,
+      schemaUndescribed: (table, count, columns) =>
+        `La tabla "${table}" tiene ${count} columna(s) sin descripción: ${columns.slice(0, 5).join(', ')}${columns.length > 5 ? '…' : ''}. Descríbalas en notes/schema.yaml o márquelas en undocumented.`,
+      schemaMissing:
+        'Un documento usa [[ESQUEMA]] pero no existe data/schema.json. Ejecute "handover extract schema".',
+      schemaNoteUnknownTable: (table) =>
+        `notes/schema.yaml describe la tabla "${table}", que no existe en el esquema extraído: la nota quedó desactualizada.`,
+      schemaNoteUnknownColumn: (table, column) =>
+        `notes/schema.yaml describe la columna "${table}.${column}", que no existe en el esquema extraído: la nota quedó desactualizada.`,
       findingFixCommitMissing: (id) =>
         `El hallazgo ${id} tiene status "fixed" pero no define fix.commit. Agregue fix.commit (entre comillas) en findings.yaml.`,
       findingFixCommitUnknown: (id, commit, repoDir) =>
@@ -698,7 +793,7 @@ const STRINGS: Record<Locale, I18nStrings> = {
       resultsRequiresManifest:
         'El comando "results import" requiere handover.yaml. Ejecute "handover migrate" primero.',
       extractMissingSubcommand:
-        'Uso: handover extract dependencies [--dir docs/handover] [--spdx <archivo>] [--cyclonedx <archivo>]',
+        'Uso: handover extract dependencies [--dir docs/handover] [--spdx <archivo>] [--cyclonedx <archivo>] | handover extract schema [--dir docs/handover]',
       extractRequiresManifest:
         'El comando "extract" requiere handover.yaml. Ejecute "handover migrate" primero.',
       statusTitle: 'Estado del manual',
@@ -717,6 +812,8 @@ const STRINGS: Record<Locale, I18nStrings> = {
       statusDataNone: 'Datos extraídos: ninguno',
       statusDataDependenciesLine: (relFile, { total, directProd, allProd, dev, noAssertion }, commit, date, dirty) =>
         `  - ${relFile} (dependencies): ${directProd} directas prod, ${allProd} prod, ${dev} dev, ${total} total, ${noAssertion} NOASSERTION · ${commit} · ${date}${dirty ? ' · cambios sin confirmar' : ''}`,
+      statusDataSchemaLine: (relFile, { tables, columns, functions }, commit, date, dirty) =>
+        `  - ${relFile} (schema): ${tables} tablas, ${columns} columnas, ${functions} funciones · ${commit} · ${date}${dirty ? ' · cambios sin confirmar' : ''}`,
       statusDocHeader: (type, code, version, status) =>
         `${type} [${code}] v${version} — ${status}`,
       statusDocNoFiles: 'Sin archivos .md todavía',
@@ -894,6 +991,24 @@ Comandos:
       unknownLicensesNotice: (licenses) =>
         `Notice: found non-standard SPDX license strings (kept as written): ${licenses.join(', ')}.`,
     },
+    schema: {
+      dockerMissing:
+        'Docker is not running. Start it, or set schema.urlEnv in handover.yaml to read an existing database.',
+      psqlMissing: 'psql was not found in PATH; it is required to read a database given with schema.urlEnv.',
+      urlEnvMissing: (name) => `The environment variable ${name} (schema.urlEnv) is not set.`,
+      urlInvalid: (name) => `The environment variable ${name} does not hold a valid connection URL.`,
+      containerFailed: (name, details) => `Could not start the temporary database (${name}): ${details}`,
+      migrateRequired:
+        'Set schema.migrate in handover.yaml (the project migration command) or schema.urlEnv to read an existing database.',
+      migrating: (command) => `Applying migrations on a temporary database: ${command}`,
+      migrateFailed: (command, code, tail) => `Migrations failed ("${command}", exit ${code}):\n${tail}`,
+      introspectionFailed: 'Could not read the database catalog (invalid psql output).',
+      configMissing: 'The schema section is missing in handover.yaml (engine, migrate or urlEnv).',
+      invalidDataFile: (filePath, details) => `Invalid schema data file (${filePath}): ${details}`,
+      invalidNotesFile: (filePath, details) => `Invalid schema notes file (${filePath}): ${details}`,
+      extracted: (outPath, tables, columns, functions, commit, dirty) =>
+        `Extracted schema -> ${outPath} (${tables} tables, ${columns} columns, ${functions} functions · commit ${commit}${dirty ? ' · uncommitted changes' : ''})`,
+    },
     blocks: {
       captions: {
         deliverables: 'Deliverables',
@@ -945,6 +1060,31 @@ Comandos:
           `Invalid argument in "${raw}". Use summary, direct, or licenses=A,B (optional: dev=yes).`,
         missingDepsData:
           'data/dependencies.json does not exist. Run "handover extract dependencies" before building this block.',
+        invalidSchemaArg: (raw) =>
+          `Invalid argument in "${raw}". Use summary, tables, table=<name>, functions or relations.`,
+        unknownSchemaTable: (table) => `Table "${table}" does not exist in data/schema.json.`,
+      },
+      schema: {
+        summaryCaption: 'Schema summary',
+        summaryHeaders: ['Item', 'Count'],
+        summaryRows: {
+          tables: 'Tables',
+          columns: 'Columns',
+          foreignKeys: 'Foreign keys',
+          checks: 'CHECK constraints',
+          indexes: 'Indexes',
+          triggers: 'Triggers',
+          functions: 'Functions',
+        },
+        columnsCaption: (table) => `Columns of ${table}`,
+        columnsHeaders: ['Column', 'Type', 'Null', 'Default', 'Description'],
+        yes: 'Yes',
+        no: 'No',
+        noDescription: 'No description',
+        functionsCaption: 'Database functions',
+        functionsHeaders: ['Function', 'Arguments', 'Returns', 'Language', 'Description'],
+        relationsCaption: 'Relationships between tables (foreign keys)',
+        relationsHeaders: ['Table', 'Columns', 'References', 'Constraint'],
       },
     },
     check: {
@@ -984,6 +1124,14 @@ Comandos:
         `Dependency "${pkgName}" (${version}) uses attention license "${license}" without justification in notes/dependencies.yaml.`,
       depsNoAssertion: (pkgName, version) =>
         `Production dependency "${pkgName}" (${version}) has an undetermined license (NOASSERTION).`,
+      schemaUndescribed: (table, count, columns) =>
+        `Table "${table}" has ${count} column(s) without a description: ${columns.slice(0, 5).join(', ')}${columns.length > 5 ? '…' : ''}. Describe them in notes/schema.yaml or list them in undocumented.`,
+      schemaMissing:
+        'A document uses [[SCHEMA]] but data/schema.json does not exist. Run "handover extract schema".',
+      schemaNoteUnknownTable: (table) =>
+        `notes/schema.yaml describes table "${table}", which does not exist in the extracted schema: the note is stale.`,
+      schemaNoteUnknownColumn: (table, column) =>
+        `notes/schema.yaml describes column "${table}.${column}", which does not exist in the extracted schema: the note is stale.`,
       findingFixCommitMissing: (id) =>
         `Finding ${id} has status "fixed" but is missing fix.commit. Add fix.commit (quoted) in findings.yaml.`,
       findingFixCommitUnknown: (id, commit, repoDir) =>
@@ -1140,7 +1288,7 @@ Comandos:
       resultsRequiresManifest:
         'The "results import" command requires handover.yaml. Run "handover migrate" first.',
       extractMissingSubcommand:
-        'Usage: handover extract dependencies [--dir docs/handover] [--spdx <file>] [--cyclonedx <file>]',
+        'Usage: handover extract dependencies [--dir docs/handover] [--spdx <file>] [--cyclonedx <file>] | handover extract schema [--dir docs/handover]',
       extractRequiresManifest:
         'The "extract" command requires handover.yaml. Run "handover migrate" first.',
       statusTitle: 'Manual status',
@@ -1159,6 +1307,8 @@ Comandos:
       statusDataNone: 'Extracted data: none',
       statusDataDependenciesLine: (relFile, { total, directProd, allProd, dev, noAssertion }, commit, date, dirty) =>
         `  - ${relFile} (dependencies): ${directProd} direct prod, ${allProd} prod, ${dev} dev, ${total} total, ${noAssertion} NOASSERTION · ${commit} · ${date}${dirty ? ' · dirty' : ''}`,
+      statusDataSchemaLine: (relFile, { tables, columns, functions }, commit, date, dirty) =>
+        `  - ${relFile} (schema): ${tables} tables, ${columns} columns, ${functions} functions · ${commit} · ${date}${dirty ? ' · dirty' : ''}`,
       statusDocHeader: (type, code, version, status) =>
         `${type} [${code}] v${version} — ${status}`,
       statusDocNoFiles: 'No .md files yet',

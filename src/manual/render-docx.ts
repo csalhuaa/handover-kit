@@ -63,6 +63,7 @@ const COVER_LOGO_WIDTH_CM = 4.0;
 const MAX_KEEP_TOGETHER_BODY_ROWS = 6;
 const MIN_COL_CHAR_WIDTH_CM = 0.19;
 const MIN_COL_PADDING_CM = 0.5;
+const MIN_COL_MAX_CM = 4.5;
 
 const GRAY_HEX = '555555';
 const DARK_HEX = '333333';
@@ -497,7 +498,8 @@ function computeTableColumnWidthsTwips(
       }
       return acc;
     }, 1);
-    return maxWordLen * MIN_COL_CHAR_WIDTH_CM + MIN_COL_PADDING_CM;
+    // Cap: a token longer than ~21 characters (a long identifier) wraps anyway; it must not starve the other columns.
+    return Math.min(MIN_COL_MAX_CM, maxWordLen * MIN_COL_CHAR_WIDTH_CM + MIN_COL_PADDING_CM);
   });
 
   const totalLen = largo.reduce((acc, v) => acc + v, 0) || 1;
@@ -511,8 +513,18 @@ function computeTableColumnWidthsTwips(
     if (totalSlack >= excess && totalSlack > 0) {
       widthsCm = widthsCm.map((w, idx) => w - (excess * slack[idx]) / totalSlack);
     } else if (sumCm > 0) {
-      // Extreme case: sum of minimum widths exceeds usable width; scale proportionally to stay inside margins
-      widthsCm = widthsCm.map((w) => (w * USABLE_WIDTH_CM) / sumCm);
+      // Extreme case: the minimum widths do not fit. Keep narrow columns (short words such as "Nulo",
+      // "Sí", dates) at their minimum, and let the wide columns, whose long tokens can wrap, share the rest.
+      const NARROW_CM = 2.5;
+      const narrowTotal = mini.reduce((acc, m) => acc + (m <= NARROW_CM ? m : 0), 0);
+      const wideIdx = mini.map((m, idx) => (m > NARROW_CM ? idx : -1)).filter((idx) => idx >= 0);
+      const remaining = USABLE_WIDTH_CM - narrowTotal;
+      const wideLen = wideIdx.reduce((acc, idx) => acc + largo[idx], 0) || 1;
+      if (wideIdx.length > 0 && remaining > wideIdx.length * 1.5) {
+        widthsCm = mini.map((m, idx) => (m <= NARROW_CM ? m : (remaining * largo[idx]) / wideLen));
+      } else {
+        widthsCm = widthsCm.map((w) => (w * USABLE_WIDTH_CM) / sumCm);
+      }
     }
   }
 

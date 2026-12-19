@@ -1,0 +1,52 @@
+---
+name: diccionario-datos
+description: Prepara el diccionario de datos de una base relacional (tablas, columnas con tipo, nulabilidad y valor por defecto, claves, relaciones, disparadores y funciones), extraído aplicando las migraciones del commit entregado y explicado con notas del equipo. Úsalo cuando pidan un diccionario de datos, la documentación del esquema o del modelo de datos, o la descripción de la base de datos para el cliente.
+---
+
+# Data dictionary
+
+Whoever maintains the system needs to know what each table stores, what each column means, and which rules the database enforces on its own. The machine extracts the structure; you explain its meaning. Never write a type, a column or a count by hand: they come from the database.
+
+It is part of the delivery package (skill `entrega`). PostgreSQL only for now.
+
+## 1. Extract
+
+1. In `handover.yaml`, set the `schema` section:
+   - `migrate`: the project's own migration command (`pnpm db:migrate`, `npx prisma migrate deploy`, …). It runs from the repository root with `DATABASE_URL` and `PG*` pointing to the database. If the project reads other variables, map them in `schema.env` with `{host}` `{port}` `{user}` `{password}` `{database}` `{url}`.
+   - `image`: the PostgreSQL version used in production (default `postgres:16-alpine`). Use the same major version: defaults and generated SQL change between versions.
+   - `excludeTables`: the migration tool's own tables (for example `_prisma_migrations`, `__drizzle_migrations`), if you do not want them in the document.
+2. Check out the delivered commit with the dependencies installed, so the migration command works.
+3. `handover extract schema`. It starts a disposable container on a random local port, applies the migrations, reads the catalog and removes the container. Docker is required. If the project cannot migrate against an empty database, use `schema.urlEnv` with the name of an environment variable holding the URL of a database **you are allowed to read**, already migrated to the delivered commit. Never write the URL or its password in a file.
+
+If the migration fails, the error is the project's, not the kit's: report it to the user with the output. Do not edit the migrations to make it pass.
+
+## 2. Explain
+
+In `notes/schema.yaml`:
+
+- `groups`: the functional areas (people and access, clients, operations, documents, audit…), each with its tables in reading order. They set the order of the tables in the document.
+- `tables.<table>.description` and `tables.<table>.columns.<column>`: what it stores, in business terms. Take the meaning from the code that writes and reads it (validation schemas, services, the UI labels), not from the column name. State units, formats, allowed values and what a null means.
+- `functions.<function>`: what it does and which triggers use it.
+- `undocumented`: `table.column` entries that are deliberately left without a description. Use it sparingly; "Sin descripción" in the delivered document must be a conscious decision.
+
+Comments in the database (`COMMENT ON`) are used when there is no note; the note wins when both exist.
+
+## 3. Write and check
+
+1. `handover new diccionario-datos`. The tables come from the blocks:
+   - `[[ESQUEMA resumen]]`;
+   - `[[ESQUEMA tablas]]`: every table in the order of the groups; or `[[ESQUEMA tabla=<nombre>]]` for one table with its own explanation;
+   - `[[ESQUEMA relaciones]]`: the foreign keys;
+   - `[[ESQUEMA funciones]]`.
+   Your prose covers the method, each functional area, the rules the database enforces (insert-only tables, frozen data, validations), the content of JSON columns taken from the code's validation schemas, and the conventions.
+2. `handover check`:
+   - the extraction comes from the delivered commit without uncommitted changes;
+   - each table with undescribed columns is reported, with their names;
+   - a note about a table or column that no longer exists is an error: the note is stale, fix or remove it.
+3. Look at the PDF. Long types and defaults must not break the tables.
+
+## Never
+
+- Copy the structure from the migrations, an ORM model or an earlier document: it drifts. Extract it.
+- Invent the meaning of a column you could not trace in the code; leave it undescribed and tell the user.
+- Run the migrations against a database that is not disposable, or print connection strings.

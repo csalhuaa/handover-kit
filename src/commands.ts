@@ -17,6 +17,7 @@ import {
   type DependenciesData,
   type DependenciesNotes,
 } from './dependencies.js';
+import { extractSchema, loadSchemaData, SCHEMA_REL_PATH, type SchemaData } from './schema.js';
 import {
   listDocumentMarkdownFiles,
   loadDocumentSource,
@@ -1308,10 +1309,30 @@ export async function runStatus(args: string[], deps: CliDeps = {}): Promise<num
     }
   }
 
-  if (!pkgData.dependencies) {
+  let schemaData: SchemaData | null = null;
+  try {
+    schemaData = loadSchemaData(pkg.dir);
+  } catch {
+    schemaData = null;
+  }
+  if (!pkgData.dependencies && !schemaData) {
     io.log(`  ${cli.statusDataNone}`);
   } else {
     io.log(`  ${cli.statusDataHeading}`);
+  }
+  if (schemaData) {
+    const columns = schemaData.tables.reduce((n, t) => n + t.columns.length, 0);
+    io.log(
+      `  ${cli.statusDataSchemaLine(
+        SCHEMA_REL_PATH,
+        { tables: schemaData.tables.length, columns, functions: schemaData.functions.length },
+        schemaData.commit.slice(0, 7),
+        formatResultDate(schemaData.extractedAt, pkg.config.locale),
+        schemaData.dirty,
+      )}`,
+    );
+  }
+  if (pkgData.dependencies) {
     const depSummary = summarizeDependencies(pkgData.dependencies);
     io.log(
       `  ${cli.statusDataDependenciesLine(
@@ -1446,7 +1467,7 @@ export async function runExtract(args: string[], deps: CliDeps = {}): Promise<nu
   const locale = detectLocaleFromDir(configDir);
   const cli = getStrings(locale).cli;
 
-  if (subcommand !== 'dependencies') {
+  if (subcommand !== 'dependencies' && subcommand !== 'schema') {
     io.error(cli.extractMissingSubcommand);
     return 1;
   }
@@ -1455,6 +1476,30 @@ export async function runExtract(args: string[], deps: CliDeps = {}): Promise<nu
   if (pkg.mode !== 'manifest' || !pkg.manifest) {
     io.error(getStrings(pkg.config.locale).cli.extractRequiresManifest);
     return 1;
+  }
+
+  if (subcommand === 'schema') {
+    const sStrings = getStrings(pkg.config.locale).schema;
+    if (!pkg.manifest.schema) {
+      io.error(sStrings.configMissing);
+      return 1;
+    }
+    const repoDir = path.resolve(configDir, pkg.manifest.delivery.source?.repo ?? '../..');
+    try {
+      const { outPath, data } = extractSchema({
+        packageDir: configDir,
+        repoDir,
+        config: pkg.manifest.schema,
+        locale: pkg.config.locale,
+        log: (m) => io.log(m),
+      });
+      const columns = data.tables.reduce((n, t) => n + t.columns.length, 0);
+      io.log(sStrings.extracted(outPath, data.tables.length, columns, data.functions.length, data.commit.slice(0, 7), data.dirty));
+      return 0;
+    } catch (err) {
+      io.error(err instanceof Error ? err.message : String(err));
+      return 1;
+    }
   }
 
   const dStrings = getStrings(pkg.config.locale).dependencies;
@@ -1536,6 +1581,7 @@ export async function runCheck(args: string[], deps: CliDeps = {}): Promise<numb
     'findings',
     'results',
     'dependencies',
+    'schema',
     ...pkg.documents.map((d) => d.type),
   ];
   const displayedResult = verbose

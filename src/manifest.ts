@@ -151,6 +151,24 @@ export const dependenciesConfigSchema = z.object({
   exclude: z.array(z.string().min(1)).default([]),
 });
 
+export const schemaConfigSchema = z.object({
+  engine: z.literal('postgres').default('postgres'),
+  /** Command run in the repository to create the schema (the project's own migration command). */
+  migrate: z.string().min(1).optional(),
+  /** Docker image for the disposable database. */
+  image: z.string().min(1).default('postgres:16-alpine'),
+  /** Use an existing database instead of a container: the name of the env var holding its URL. */
+  urlEnv: z.string().min(1).optional(),
+  /** Schemas to read. */
+  schemas: z.array(z.string().min(1)).default(['public']),
+  /** Tables to leave out (migration bookkeeping, for example). */
+  excludeTables: z.array(z.string().min(1)).default([]),
+  /** Extra env vars for the migration command; values may use {host} {port} {user} {password} {database} {url}. */
+  env: z.record(z.string(), z.string()).default({}),
+});
+
+export type SchemaConfig = z.infer<typeof schemaConfigSchema>;
+
 export type DocumentStatus = z.infer<typeof documentStatusSchema>;
 
 const stringOrDateSchema = z.union([
@@ -251,6 +269,7 @@ export function createManifestSchema(locale: Locale) {
       }),
       delivery: createDeliverySchema(locale),
       dependencies: dependenciesConfigSchema.optional(),
+      schema: schemaConfigSchema.optional(),
       documents: z.array(documentEntrySchema).default([]),
     })
     .superRefine((manifest, ctx) => {

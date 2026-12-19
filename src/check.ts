@@ -19,6 +19,15 @@ import {
   type DependenciesData,
   type DependenciesNotes,
 } from './dependencies.js';
+import {
+  columnDescription,
+  loadSchemaData,
+  loadSchemaNotes,
+  SCHEMA_NOTES_REL_PATH,
+  SCHEMA_REL_PATH,
+  type SchemaData,
+  type SchemaNotes,
+} from './schema.js';
 import { loadDocumentSource, prepareDocument, type DocumentSource } from './document.js';
 import {
   createFindingSchema,
@@ -501,6 +510,8 @@ export function collectDocumentInputs(
   addFile(path.join(pkg.dir, FINDINGS_FILENAME));
   addFile(path.join(pkg.dir, DATA_DIRNAME, DEPENDENCIES_FILENAME));
   addFile(path.join(pkg.dir, NOTES_DIRNAME, DEPENDENCIES_NOTES_FILENAME));
+  addFile(path.join(pkg.dir, SCHEMA_REL_PATH));
+  addFile(path.join(pkg.dir, SCHEMA_NOTES_REL_PATH));
 
   const resultsDir = path.join(pkg.dir, RESULTS_DIRNAME);
   if (fs.existsSync(resultsDir) && fs.statSync(resultsDir).isDirectory()) {
@@ -601,6 +612,10 @@ function findNewestSource(
   const depsNotesPath = path.join(pkg.dir, NOTES_DIRNAME, DEPENDENCIES_NOTES_FILENAME);
   if (fs.existsSync(depsNotesPath)) {
     candidates.push(depsNotesPath);
+  }
+  for (const rel of [SCHEMA_REL_PATH, SCHEMA_NOTES_REL_PATH]) {
+    const p = path.join(pkg.dir, rel);
+    if (fs.existsSync(p)) candidates.push(p);
   }
   const resultsDir = path.join(pkg.dir, RESULTS_DIRNAME);
   if (fs.existsSync(resultsDir) && fs.statSync(resultsDir).isDirectory()) {
@@ -992,6 +1007,115 @@ export async function checkPackage(options: CheckPackageOptions): Promise<CheckR
             file: DEPENDENCIES_REL_PATH,
             message: cStrings.depsNoAssertion(dep.name, dep.version),
           });
+        }
+      }
+    }
+
+    // Rule 3c: data/schema.json commit/dirty, undescribed columns, stale notes
+    {
+      let schemaData: SchemaData | null = null;
+      let schemaNotes: SchemaNotes | null = null;
+      try {
+        schemaData = loadSchemaData(pkg.dir);
+      } catch (err) {
+        issues.push({
+          code: 'data-invalid',
+          level: 'error',
+          area: 'schema',
+          file: SCHEMA_REL_PATH,
+          message: cStrings.dataInvalid(SCHEMA_REL_PATH, err instanceof Error ? err.message : String(err)),
+        });
+      }
+      if (!schemaData) {
+        const usesSchema = pkg.documents.some((doc) => {
+          const src = loadDocumentSource(doc.dir, doc.relDir);
+          return src ? /\[\[(ESQUEMA|SCHEMA)\b/.test(src.markdown) : false;
+        });
+        if (usesSchema) {
+          issues.push({
+            code: 'schema-missing',
+            level: final ? 'error' : 'warning',
+            area: 'schema',
+            file: SCHEMA_REL_PATH,
+            message: cStrings.schemaMissing,
+          });
+        }
+      }
+      if (schemaData) {
+        try {
+          schemaNotes = loadSchemaNotes(pkg.dir);
+        } catch (err) {
+          issues.push({
+            code: 'data-invalid',
+            level: 'error',
+            area: 'schema',
+            file: SCHEMA_NOTES_REL_PATH,
+            message: cStrings.dataInvalid(SCHEMA_NOTES_REL_PATH, err instanceof Error ? err.message : String(err)),
+          });
+        }
+        if (schemaData.dirty) {
+          issues.push({
+            code: 'data-dirty',
+            level: 'error',
+            area: 'schema',
+            file: SCHEMA_REL_PATH,
+            message: cStrings.dataDirty(SCHEMA_REL_PATH, schemaData.dirtyFiles),
+          });
+        }
+        if (deliveredFullSha && deliveredShortSha) {
+          const resolved = isGitRepo
+            ? (await resolveCommitSha(repoDir, schemaData.commit)) ?? schemaData.commit.toLowerCase()
+            : schemaData.commit.toLowerCase();
+          if (resolved !== deliveredFullSha) {
+            issues.push({
+              code: 'data-commit-mismatch',
+              level: 'error',
+              area: 'schema',
+              file: SCHEMA_REL_PATH,
+              message: cStrings.dataCommitMismatch(SCHEMA_REL_PATH, schemaData.commit.slice(0, 7), deliveredShortSha),
+            });
+          }
+        }
+        if (schemaNotes) {
+          const undocumented = new Set(schemaNotes.undocumented);
+          for (const t of schemaData.tables) {
+            const missing = t.columns
+              .filter((c) => !columnDescription(t, c.name, schemaNotes!) && !undocumented.has(`${t.name}.${c.name}`))
+              .map((c) => c.name);
+            if (missing.length > 0) {
+              issues.push({
+                code: 'schema-undescribed',
+                level: 'warning',
+                area: 'schema',
+                file: SCHEMA_NOTES_REL_PATH,
+                message: cStrings.schemaUndescribed(t.name, missing.length, missing),
+              });
+            }
+          }
+          for (const [tableName, note] of Object.entries(schemaNotes.tables)) {
+            const t = schemaData.tables.find((x) => x.name === tableName);
+            if (!t) {
+              issues.push({
+                code: 'schema-note-stale',
+                level: 'error',
+                area: 'schema',
+                file: SCHEMA_NOTES_REL_PATH,
+                message: cStrings.schemaNoteUnknownTable(tableName),
+              });
+              continue;
+            }
+            for (const col of Object.keys(note.columns)) {
+              if (!t.columns.some((c) => c.name === col)) {
+                issues.push({
+                  code: 'schema-note-stale',
+                  level: 'error',
+                  area: 'schema',
+                  file: SCHEMA_NOTES_REL_PATH,
+                  message: cStrings.schemaNoteUnknownColumn(tableName, col),
+                });
+              }
+            }
+          }
         }
       }
     }
