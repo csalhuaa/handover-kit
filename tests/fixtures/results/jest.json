@@ -1,0 +1,23 @@
+{
+  "numFailedTestSuites": 1,
+  "numFailedTests": 2,
+  "numPassedTestSuites": 2,
+  "numPassedTests": 18,
+  "numPendingTestSuites": 0,
+  "numPendingTests": 3,
+  "numRuntimeErrorTestSuites": 0,
+  "numTotalTestSuites": 3,
+  "numTotalTests": 23,
+  "openHandles": [],
+  "startTime": 1734566400000,
+  "success": false,
+  "wasInterrupted": false,
+  "testResults": [
+    {
+      "name": "/repo/src/api.test.js",
+      "startTime": 1734566400000,
+      "endTime": 1734566402450,
+      "status": "failed"
+    }
+  ]
+}

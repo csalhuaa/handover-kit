@@ -7,9 +7,16 @@ import {
   buildVariableContext,
   listDocumentMarkdownFiles,
   loadDocumentSource,
+  resolveDataBlocks,
   resolveVariables,
   type DocumentSource,
 } from './document.js';
+import {
+  FINDINGS_FILENAME,
+  loadFindings,
+  summarizeFindings,
+  type Finding,
+} from './findings.js';
 import { getStrings } from './i18n.js';
 import {
   addDocumentToManifest,
@@ -17,6 +24,7 @@ import {
   DEFAULT_MANIFEST_YAML,
   DOCUMENT_CATALOG,
   DOCUMENT_TYPES,
+  getDocumentOutputFilename,
   isDocumentType,
   LEGACY_CONFIG_FILENAME,
   loadPackage,
@@ -35,6 +43,12 @@ import { MissingImagesError, renderDocx } from './manual/render-docx.js';
 import { convertDocxToPdf, type PdfConvertResult } from './pdf/convert.js';
 import { listRecipeShots, runRecapture } from './recapture/run.js';
 import type { RecaptureOptions, RecaptureResult } from './recapture/types.js';
+import {
+  formatResultDate,
+  importTestResults,
+  loadAllResults,
+  type StoredTestResult,
+} from './results.js';
 
 export interface CliIo {
   log: (msg: string) => void;
@@ -363,6 +377,48 @@ function parseRecaptureArgs(
   return { type, dir, only, role, headed, help };
 }
 
+function parseResultsArgs(
+  args: string[],
+  locale: Locale,
+): { subcommand?: string; name?: string; file?: string; dir: string; help: boolean } {
+  const cli = getStrings(locale).cli;
+  let dir = DEFAULT_DIR;
+  let help = false;
+  const positional: string[] = [];
+
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === '--dir') {
+      const next = args[i + 1];
+      if (!next || next.startsWith('--')) {
+        throw new Error(cli.optionRequiresArg('--dir'));
+      }
+      dir = next;
+      i++;
+    } else if (arg.startsWith('--dir=')) {
+      dir = arg.slice('--dir='.length);
+    } else if (arg === '--help' || arg === '-h') {
+      help = true;
+    } else if (arg.startsWith('-')) {
+      throw new Error(cli.unknownOption('results', arg));
+    } else {
+      positional.push(arg);
+    }
+  }
+
+  if (positional.length > 3) {
+    throw new Error(cli.unknownOption('results', positional[3]));
+  }
+
+  return {
+    subcommand: positional[0],
+    name: positional[1],
+    file: positional[2],
+    dir,
+    help,
+  };
+}
+
 function detectLocaleFromDir(configDir: string): Locale {
   try {
     return loadPackage(configDir).config.locale;
@@ -633,23 +689,44 @@ function selectDocumentsForBuild(
   return [pkg.documents[0]];
 }
 
+function loadPackageData(pkg: LoadedPackage): {
+  findings: Finding[];
+  results: StoredTestResult[];
+} {
+  if (pkg.mode !== 'manifest') {
+    return { findings: [], results: [] };
+  }
+  const findings = loadFindings(path.join(pkg.dir, FINDINGS_FILENAME), pkg.config.locale);
+  const results = loadAllResults(pkg.dir, pkg.config.locale);
+  return { findings, results };
+}
+
 function prepareDocument(
   pkg: LoadedPackage,
   doc: ResolvedDocument,
   source: DocumentSource,
+  data?: { findings: Finding[]; results: StoredTestResult[] },
 ) {
   const locale = pkg.config.locale;
-  const context = buildVariableContext(pkg, doc);
+  const loaded = data ?? loadPackageData(pkg);
+  const context = buildVariableContext(pkg, doc, loaded.findings, loaded.results);
   const { markdown: resolvedMarkdown, errors: varErrors } = resolveVariables(source, context, locale);
   const parsed = parseManual(resolvedMarkdown);
-  applyGeneratedCover(parsed, pkg, doc);
+  const blockErrors = resolveDataBlocks(parsed, source, context, varErrors);
+  applyGeneratedCover(parsed, pkg, doc, context, varErrors);
   const varIssues: Issue[] = varErrors.map((err) => ({
     code: 'unresolved-variable',
     file: err.file,
     line: err.line,
     message: err.message,
   }));
-  return { resolvedMarkdown, parsed, varIssues };
+  const blockIssues: Issue[] = blockErrors.map((err) => ({
+    code: 'invalid-block',
+    file: err.file,
+    line: err.line,
+    message: err.message,
+  }));
+  return { resolvedMarkdown, parsed, varIssues, blockIssues };
 }
 
 export async function runLint(args: string[], deps: CliDeps = {}): Promise<number> {
@@ -720,6 +797,7 @@ export async function runLint(args: string[], deps: CliDeps = {}): Promise<numbe
 
   let totalErrors = 0;
   let totalWarnings = 0;
+  const pkgData = loadPackageData(pkg);
 
   for (const doc of targets) {
     const source = loadDocumentSource(doc.dir, doc.relDir);
@@ -729,7 +807,12 @@ export async function runLint(args: string[], deps: CliDeps = {}): Promise<numbe
       continue;
     }
 
-    const { resolvedMarkdown, parsed, varIssues } = prepareDocument(pkg, doc, source);
+    const { resolvedMarkdown, parsed, varIssues, blockIssues } = prepareDocument(
+      pkg,
+      doc,
+      source,
+      pkgData,
+    );
     const result = await lintManual({
       dir: configDir,
       config,
@@ -741,7 +824,7 @@ export async function runLint(args: string[], deps: CliDeps = {}): Promise<numbe
       docType: doc.type,
     });
 
-    const errors = [...varIssues, ...result.errors];
+    const errors = [...varIssues, ...blockIssues, ...result.errors];
     const warnings = result.warnings;
     totalErrors += errors.length;
     totalWarnings += warnings.length;
@@ -792,6 +875,7 @@ export async function runBuild(args: string[], deps: CliDeps = {}): Promise<numb
   }
 
   let failed = false;
+  const pkgData = loadPackageData(pkg);
 
   for (const doc of targets) {
     const source = loadDocumentSource(doc.dir, doc.relDir);
@@ -801,11 +885,21 @@ export async function runBuild(args: string[], deps: CliDeps = {}): Promise<numb
       continue;
     }
 
-    const { resolvedMarkdown, parsed, varIssues } = prepareDocument(pkg, doc, source);
+    const { resolvedMarkdown, parsed, varIssues, blockIssues } = prepareDocument(
+      pkg,
+      doc,
+      source,
+      pkgData,
+    );
 
-    if (varIssues.length > 0) {
-      printGroupedIssues(varIssues, [], pkg.config.locale, io);
-      io.error(cli.buildAbortedVars(varIssues.length));
+    if (varIssues.length > 0 || blockIssues.length > 0) {
+      printGroupedIssues([...varIssues, ...blockIssues], [], pkg.config.locale, io);
+      if (varIssues.length > 0) {
+        io.error(cli.buildAbortedVars(varIssues.length));
+      }
+      if (blockIssues.length > 0) {
+        io.error(cli.buildAbortedBlocks(blockIssues.length));
+      }
       failed = true;
       continue;
     }
@@ -834,13 +928,14 @@ export async function runBuild(args: string[], deps: CliDeps = {}): Promise<numb
 
     const outPath = out
       ? path.resolve(out)
-      : path.join(doc.dir, 'dist', 'manual.docx');
+      : path.join(doc.dir, 'dist', getDocumentOutputFilename(doc, pkg.mode));
 
     const buffer = await renderDocx({
       manual: parsed,
       config: pkg.config,
       manualDir: doc.dir,
       configDir,
+      chapterPageBreak: doc.chapterPageBreak,
     });
 
     fs.mkdirSync(path.dirname(outPath), { recursive: true });
@@ -979,7 +1074,8 @@ export async function runStatus(args: string[], deps: CliDeps = {}): Promise<num
       }
     }
 
-    const docxPath = path.join(doc.dir, 'dist', 'manual.docx');
+    const outFileName = getDocumentOutputFilename(doc, pkg.mode);
+    const docxPath = path.join(doc.dir, 'dist', outFileName);
     let lastBuildDate: string | null = null;
     if (fs.existsSync(docxPath)) {
       lastBuildDate = fs.statSync(docxPath).mtime.toISOString();
@@ -993,11 +1089,12 @@ export async function runStatus(args: string[], deps: CliDeps = {}): Promise<num
     io.log(`  ${cli.statusCallouts(parsed.counts.callouts)}`);
     io.log(`  ${cli.statusLint(lintResult.errors.length, lintResult.warnings.length)}`);
     io.log(`  ${cli.statusRecipes(recipesCount)}`);
-    io.log(`  ${cli.statusLastBuild(lastBuildDate)}`);
+    io.log(`  ${cli.statusLastBuild(lastBuildDate, outFileName)}`);
     return 0;
   }
 
   const manifest = pkg.manifest!;
+  const pkgData = loadPackageData(pkg);
   io.log(
     cli.statusPackageTitle(
       manifest.delivery.product.name,
@@ -1009,12 +1106,40 @@ export async function runStatus(args: string[], deps: CliDeps = {}): Promise<num
     io.log(`  ${cli.statusPackageCommit(manifest.delivery.source.commit)}`);
   }
 
+  const findingsSummary = summarizeFindings(pkgData.findings);
+  if (findingsSummary.total === 0) {
+    io.log(`  ${cli.statusFindingsNone}`);
+  } else {
+    io.log(
+      `  ${cli.statusFindingsSummary(findingsSummary.total, findingsSummary.open, findingsSummary.openBySeverity)}`,
+    );
+  }
+
+  if (pkgData.results.length === 0) {
+    io.log(`  ${cli.statusResultsNone}`);
+  } else {
+    io.log(`  ${cli.statusResultsHeading}`);
+    for (const r of pkgData.results) {
+      io.log(
+        `  ${cli.statusResultLine(
+          r.name,
+          r.format,
+          r,
+          r.commit.slice(0, 7),
+          formatResultDate(r.importedAt, pkg.config.locale),
+          r.dirty,
+        )}`,
+      );
+    }
+  }
+
   for (const doc of pkg.documents) {
     const statusLabel = strings.documentStatuses[doc.status];
     io.log('');
     io.log(cli.statusDocHeader(doc.type, doc.code, doc.version, statusLabel));
 
-    const docxPath = path.join(doc.dir, 'dist', 'manual.docx');
+    const outFileName = getDocumentOutputFilename(doc, pkg.mode);
+    const docxPath = path.join(doc.dir, 'dist', outFileName);
     const lastBuildDate = fs.existsSync(docxPath)
       ? fs.statSync(docxPath).mtime.toISOString()
       : null;
@@ -1022,11 +1147,16 @@ export async function runStatus(args: string[], deps: CliDeps = {}): Promise<num
     const source = loadDocumentSource(doc.dir, doc.relDir);
     if (!source) {
       io.log(`  ${cli.statusDocNoFiles}`);
-      io.log(`  ${cli.statusLastBuild(lastBuildDate)}`);
+      io.log(`  ${cli.statusLastBuild(lastBuildDate, outFileName)}`);
       continue;
     }
 
-    const { resolvedMarkdown, parsed, varIssues } = prepareDocument(pkg, doc, source);
+    const { resolvedMarkdown, parsed, varIssues, blockIssues } = prepareDocument(
+      pkg,
+      doc,
+      source,
+      pkgData,
+    );
     const lintResult = await lintManual({
       dir: configDir,
       config: pkg.config,
@@ -1046,7 +1176,9 @@ export async function runStatus(args: string[], deps: CliDeps = {}): Promise<num
     io.log(`  ${cli.statusFigures(parsed.counts.figures)}`);
     io.log(`  ${cli.statusTables(parsed.counts.tables)}`);
     io.log(`  ${cli.statusCallouts(parsed.counts.callouts)}`);
-    io.log(`  ${cli.statusLint(varIssues.length + lintResult.errors.length, lintResult.warnings.length)}`);
+    io.log(
+      `  ${cli.statusLint(varIssues.length + blockIssues.length + lintResult.errors.length, lintResult.warnings.length)}`,
+    );
 
     let recipesCount = 0;
     const capturesDir = path.join(doc.dir, 'captures');
@@ -1059,9 +1191,55 @@ export async function runStatus(args: string[], deps: CliDeps = {}): Promise<num
       }
     }
     io.log(`  ${cli.statusRecipes(recipesCount)}`);
-    io.log(`  ${cli.statusLastBuild(lastBuildDate)}`);
+    io.log(`  ${cli.statusLastBuild(lastBuildDate, outFileName)}`);
   }
 
+  return 0;
+}
+
+export async function runResults(args: string[], deps: CliDeps = {}): Promise<number> {
+  const io = deps.io ?? DEFAULT_IO;
+  const { subcommand, name, file, dir, help } = parseResultsArgs(args, 'es');
+  if (help) {
+    io.log(getStrings('es').cli.usage);
+    return 0;
+  }
+
+  const configDir = path.resolve(dir);
+  const locale = detectLocaleFromDir(configDir);
+  const cli = getStrings(locale).cli;
+
+  if (subcommand !== 'import' || !name || !file) {
+    io.error(cli.resultsMissingSubcommand);
+    return 1;
+  }
+
+  const pkg = loadPackage(configDir);
+  if (pkg.mode !== 'manifest' || !pkg.manifest) {
+    io.error(getStrings(pkg.config.locale).cli.resultsRequiresManifest);
+    return 1;
+  }
+
+  const repoRel = pkg.manifest.delivery.source?.repo ?? '../..';
+  const repoDir = path.resolve(configDir, repoRel);
+  const { outPath, result } = importTestResults({
+    packageDir: configDir,
+    name,
+    filePath: file,
+    repoDir,
+    locale: pkg.config.locale,
+  });
+
+  io.log(
+    getStrings(pkg.config.locale).results.imported(
+      result.name,
+      result.format,
+      outPath,
+      result,
+      result.commit.slice(0, 7),
+      result.dirty,
+    ),
+  );
   return 0;
 }
 
@@ -1089,6 +1267,8 @@ export async function runCli(argv: string[], deps: CliDeps = {}): Promise<number
         return await runBuild(rest, deps);
       case 'recapture':
         return await runRecaptureCommand(rest, deps);
+      case 'results':
+        return await runResults(rest, deps);
       case 'status':
         return await runStatus(rest, deps);
       default:

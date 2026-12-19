@@ -1,0 +1,15 @@
+{
+  "config": {
+    "version": "1.50.0"
+  },
+  "suites": [],
+  "errors": [],
+  "stats": {
+    "startTime": "2026-12-18T15:00:00.000Z",
+    "duration": 18423.6,
+    "expected": 24,
+    "unexpected": 1,
+    "flaky": 2,
+    "skipped": 3
+  }
+}

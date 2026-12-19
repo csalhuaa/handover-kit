@@ -176,7 +176,7 @@ describe('manifest & catalog', () => {
       VALID_MANIFEST_YAML + '  - { type: manual-usuario, version: "2.0", status: draft }\n',
       'utf8',
     );
-    expect(() => loadManifest(manifestPath)).toThrowError(/Duplicate document type/);
+    expect(() => loadManifest(manifestPath)).toThrowError(/Tipo de documento duplicado/);
 
     fs.writeFileSync(
       manifestPath,
@@ -193,7 +193,7 @@ describe('manifest & catalog', () => {
     expect(() => loadManifest(manifestPath)).toThrowError(/Credentials must not be stored/);
   });
 
-  it('rejects unquoted numeric and scientific-notation delivery.source.commit values', () => {
+  it('rejects unquoted numeric and scientific-notation delivery.source.commit values in both es and en', () => {
     const dir = makeTempDir();
     const manifestPath = path.join(dir, 'handover.yaml');
 
@@ -202,11 +202,20 @@ describe('manifest & catalog', () => {
       VALID_MANIFEST_YAML.replace('commit: "3117940"', 'commit: 3117940'),
       'utf8',
     );
-    expect(() => loadManifest(manifestPath)).toThrowError(/quoted string/i);
+    expect(() => loadManifest(manifestPath)).toThrowError(/cadena entre comillas/i);
 
     fs.writeFileSync(
       manifestPath,
       VALID_MANIFEST_YAML.replace('commit: "3117940"', 'commit: 1e10234'),
+      'utf8',
+    );
+    expect(() => loadManifest(manifestPath)).toThrowError(/cadena entre comillas/i);
+
+    fs.writeFileSync(
+      manifestPath,
+      VALID_MANIFEST_YAML
+        .replace('locale: es', 'locale: en')
+        .replace('commit: "3117940"', 'commit: 3117940'),
       'utf8',
     );
     expect(() => loadManifest(manifestPath)).toThrowError(/quoted string/i);
@@ -386,7 +395,7 @@ describe('variables resolution', () => {
     const { markdown, errors } = resolveVariables(source, context, 'es');
 
     expect(markdown).toContain('Producto: GRUTA Campo v1.0 (3117940)');
-    expect(markdown).toContain('Doc: GRUTA-MU-001 v1.1 — Manual de Usuario');
+    expect(markdown).toContain('Doc: GRUTA-MU-001 v1.1 — Manual de usuario');
     expect(markdown).toContain('Otro: GRUTA-AE-001 v2.3');
     expect(markdown).toContain('Escape: {{product.name}}');
     expect(markdown).toContain('Inline code: `{{no.reemplazar}}` y `\\{{literal}}`');
@@ -496,7 +505,7 @@ describe('new, build --all, status, and cross-document vars', () => {
     // build --all succeeds
     const build1Io = createCaptureIo();
     expect(await runCli(['build', '--all', '--no-pdf', '--dir', dir], { io: build1Io.io })).toBe(0);
-    const aeDocx = path.join(aeDir, 'dist', 'manual.docx');
+    const aeDocx = path.join(aeDir, 'dist', 'GRUTA-AE-001 Acta de entrega y conformidad v1.0.docx');
     const xml1 = await readDocxXml(aeDocx);
     expect(xml1).toContain('versión 1.1');
     expect(xml1).toContain('GRUTA-MU-001');
@@ -515,13 +524,14 @@ describe('new, build --all, status, and cross-document vars', () => {
     expect(xml2).toContain('versión 2.4');
     expect(xml2).not.toContain('versión 1.1');
 
-    // status shows both documents with code, version, status, and build date
+    // status shows both documents with code, version, status, and current-version build status
     const statusIo = createCaptureIo();
     expect(await runCli(['status', '--dir', dir], { io: statusIo.io })).toBe(0);
     const out = statusIo.logs.join('\n');
     expect(out).toContain('manual-usuario [GRUTA-MU-001] v2.4');
+    expect(out).toContain('GRUTA-MU-001 Manual de usuario v2.4.docx): sin compilar');
     expect(out).toContain('acta-entrega [GRUTA-AE-001] v1.0');
-    expect(out).not.toContain('sin compilar');
+    expect(out).toMatch(/GRUTA-AE-001 Acta de entrega y conformidad v1\.0\.docx\): \d{4}-\d{2}-\d{2}T/);
 
     // recapture <type> passes documents/<type> directory
     const mockRecapture = vi.fn(async () => ({ captured: ['shot1'], failed: [] }));

@@ -114,7 +114,17 @@ describe('CLI commands', () => {
 
     expect(code).toBe(0);
     expect(convertPdf).toHaveBeenCalledTimes(1);
-    expect(fs.existsSync(path.join(dir, 'documents', 'manual-usuario', 'dist', 'manual.docx'))).toBe(true);
+    expect(
+      fs.existsSync(
+        path.join(
+          dir,
+          'documents',
+          'manual-usuario',
+          'dist',
+          'PREFIJO-MU-001 Manual de usuario v1.0.docx',
+        ),
+      ),
+    ).toBe(true);
     expect(buildIo.logs.some((l) => l.includes('[PDF:libreoffice]') && l.includes('LibreOffice'))).toBe(true);
     // Localized Spanish message, not raw English from convert.ts
     expect(buildIo.logs.some((l) => l.includes('Aviso:'))).toBe(true);
@@ -138,7 +148,17 @@ describe('CLI commands', () => {
 
     expect(code).toBe(1);
     expect(convertPdf).not.toHaveBeenCalled();
-    expect(fs.existsSync(path.join(dir, 'documents', 'manual-usuario', 'dist', 'manual.docx'))).toBe(false);
+    expect(
+      fs.existsSync(
+        path.join(
+          dir,
+          'documents',
+          'manual-usuario',
+          'dist',
+          'PREFIJO-MU-001 Manual de usuario v1.0.docx',
+        ),
+      ),
+    ).toBe(false);
     expect(buildIo.errors.some((e) => e.includes('table-missing-caption'))).toBe(true);
   });
 
@@ -157,7 +177,17 @@ describe('CLI commands', () => {
     const code = await runCli(['build', '--dir', dir, '--no-pdf'], { io: buildIo.io });
 
     expect(code).toBe(0);
-    expect(fs.existsSync(path.join(dir, 'documents', 'manual-usuario', 'dist', 'manual.docx'))).toBe(true);
+    expect(
+      fs.existsSync(
+        path.join(
+          dir,
+          'documents',
+          'manual-usuario',
+          'dist',
+          'PREFIJO-MU-001 Manual de usuario v1.0.docx',
+        ),
+      ),
+    ).toBe(true);
     expect(buildIo.warns.some((w) => w.includes('Avisos de lint:'))).toBe(true);
   });
 

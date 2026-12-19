@@ -10,6 +10,7 @@ import {
   Footer,
   Header,
   HeadingLevel,
+  HeightRule,
   ImageRun,
   InternalHyperlink,
   LineRuleType,
@@ -132,6 +133,8 @@ export interface RenderDocxOptions {
   config: HandoverConfig;
   manualDir: string;
   configDir: string;
+  /** Insert a page break before each `##` chapter (except the first). Defaults to true. */
+  chapterPageBreak?: boolean;
 }
 
 const MAX_BOOKMARK_LEN = 40;
@@ -544,6 +547,10 @@ function buildTableBlock(
     const keepNext = keepWholeTable && rowIdx < node.rows.length - 1;
     return new TableRow({
       cantSplit: true,
+      height:
+        node.rowHeightCm !== undefined
+          ? { value: cmToTwips(node.rowHeightCm), rule: HeightRule.ATLEAST }
+          : undefined,
       children: Array.from({ length: colCount }, (_, colIdx) => {
         const cell = row[colIdx];
         return new TableCell({
@@ -715,7 +722,7 @@ export async function renderDocx(options: RenderDocxOptions): Promise<Buffer> {
     throw new MissingImagesError(missing);
   }
 
-  const { manual, config, manualDir, configDir } = options;
+  const { manual, config, manualDir, configDir, chapterPageBreak = true } = options;
   const strings = getStrings(config.locale);
   const primaryHex = normalizeHex(config.brand.primaryColor);
   const font = config.brand.font;
@@ -799,7 +806,7 @@ export async function renderDocx(options: RenderDocxOptions): Promise<Buffer> {
         const paraOpts: IParagraphOptions = {
           heading: headingLevel,
           keepNext: true,
-          pageBreakBefore: block.level === 2 && bodyChildren.length > 0,
+          pageBreakBefore: chapterPageBreak && block.level === 2 && bodyChildren.length > 0,
           children,
         };
         bodyChildren.push(new Paragraph(paraOpts));

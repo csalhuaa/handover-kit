@@ -10,6 +10,7 @@ import {
   type HandoverConfig,
   type Locale,
 } from './config.js';
+import { getStrings } from './i18n.js';
 
 export const MANIFEST_FILENAME = 'handover.yaml';
 export const LEGACY_CONFIG_FILENAME = 'handover.config.yaml';
@@ -33,6 +34,7 @@ export type DocumentLevel = 'core' | 'recommended';
 export interface DocumentCatalogEntry {
   sigla: string;
   level: DocumentLevel;
+  chapterPageBreak: boolean;
   titles: Record<Locale, string>;
 }
 
@@ -40,52 +42,65 @@ export const DOCUMENT_CATALOG: Record<DocumentType, DocumentCatalogEntry> = {
   'manual-usuario': {
     sigla: 'MU',
     level: 'core',
-    titles: { es: 'Manual de Usuario', en: 'User Manual' },
+    chapterPageBreak: true,
+    titles: { es: 'Manual de usuario', en: 'User manual' },
   },
   'manual-despliegue': {
     sigla: 'MD',
     level: 'core',
-    titles: { es: 'Manual de Despliegue', en: 'Deployment Manual' },
+    chapterPageBreak: true,
+    titles: { es: 'Manual de despliegue y operación', en: 'Deployment and operations manual' },
   },
   'informe-verificacion': {
     sigla: 'IVF',
     level: 'core',
-    titles: { es: 'Informe de Verificación', en: 'Verification Report' },
+    chapterPageBreak: false,
+    titles: { es: 'Informe de verificación funcional', en: 'Functional verification report' },
   },
   'acta-entrega': {
     sigla: 'AE',
     level: 'core',
-    titles: { es: 'Acta de Entrega', en: 'Delivery Certificate' },
+    chapterPageBreak: false,
+    titles: { es: 'Acta de entrega y conformidad', en: 'Delivery and acceptance certificate' },
   },
   'pruebas-aceptacion': {
     sigla: 'PA',
     level: 'recommended',
-    titles: { es: 'Pruebas de Aceptación', en: 'Acceptance Tests' },
+    chapterPageBreak: true,
+    titles: { es: 'Plan y casos de pruebas de aceptación', en: 'Acceptance test plan and cases' },
   },
   'notas-version': {
     sigla: 'NV',
     level: 'recommended',
-    titles: { es: 'Notas de Versión', en: 'Release Notes' },
+    chapterPageBreak: false,
+    titles: { es: 'Notas de versión', en: 'Release notes' },
   },
   'manual-tecnico': {
     sigla: 'MT',
     level: 'recommended',
-    titles: { es: 'Manual Técnico', en: 'Technical Manual' },
+    chapterPageBreak: true,
+    titles: { es: 'Manual técnico', en: 'Technical manual' },
   },
   'diccionario-datos': {
     sigla: 'DD',
     level: 'recommended',
-    titles: { es: 'Diccionario de Datos', en: 'Data Dictionary' },
+    chapterPageBreak: true,
+    titles: { es: 'Diccionario de datos', en: 'Data dictionary' },
   },
   'dependencias-licencias': {
     sigla: 'IL',
     level: 'recommended',
-    titles: { es: 'Dependencias y Licencias', en: 'Dependencies and Licenses' },
+    chapterPageBreak: false,
+    titles: {
+      es: 'Inventario de dependencias y licencias',
+      en: 'Dependencies and licenses inventory',
+    },
   },
   'guias-rapidas': {
     sigla: 'GR',
     level: 'recommended',
-    titles: { es: 'Guías Rápidas', en: 'Quick Guides' },
+    chapterPageBreak: false,
+    titles: { es: 'Guías rápidas', en: 'Quick guides' },
   },
 };
 
@@ -95,6 +110,27 @@ export function isDocumentType(value: string): value is DocumentType {
 
 export function documentCode(codePrefix: string, type: DocumentType): string {
   return `${codePrefix}-${DOCUMENT_CATALOG[type].sigla}-001`;
+}
+
+export function sanitizeFilename(name: string): string {
+  return name
+    .replace(/[<>:"/\\|?*\u0000-\u001f]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/[. ]+$/, '');
+}
+
+export function getDocumentOutputFilename(
+  doc: Pick<ResolvedDocument, 'code' | 'title' | 'version'>,
+  mode: 'manifest' | 'legacy',
+  titleOverride?: string,
+): string {
+  if (mode === 'legacy') {
+    return 'manual.docx';
+  }
+  const title = titleOverride ?? doc.title;
+  const base = sanitizeFilename(`${doc.code} ${title} v${doc.version}`);
+  return `${base}.docx`;
 }
 
 export const documentTypeSchema = z.enum(DOCUMENT_TYPES);
@@ -107,13 +143,15 @@ const stringOrDateSchema = z.union([
   z.date().transform((d) => d.toISOString().slice(0, 10)),
 ]);
 
-const commitSchema = z
-  .string({
-    required_error: 'delivery.source.commit is required',
-    invalid_type_error:
-      'Must be a quoted string (e.g. commit: "3117940"). YAML parses unquoted numeric or scientific-notation SHAs as numbers.',
-  })
-  .min(1);
+function createCommitSchema(locale: Locale) {
+  const m = getStrings(locale).manifest;
+  return z
+    .string({
+      required_error: m.commitRequired,
+      invalid_type_error: m.commitMustBeQuoted,
+    })
+    .min(1);
+}
 
 const personRefSchema = z.object({
   name: z.string().min(1),
@@ -137,36 +175,41 @@ const technicalDeliverableSchema = z.object({
   detail: z.string().optional(),
 });
 
-export const deliverySchema = z.object({
-  codePrefix: z.string().min(1, 'delivery.codePrefix is required'),
-  product: z.object({
-    name: z.string().min(1),
-    version: z.string().min(1),
-  }),
-  source: z
-    .object({
-      repo: z.string().min(1).default('../..'),
-      commit: commitSchema,
-      branch: z.string().min(1).optional(),
-    })
-    .optional(),
-  client: z.object({
-    organization: z.string().min(1),
-    representative: personRefSchema.optional(),
-  }),
-  approver: personRefSchema.optional(),
-  provider: z.object({
-    name: z.string().min(1),
-    members: z.array(z.string().min(1)).default([]),
-  }),
-  contacts: z.array(contactSchema).default([]),
-  environments: z.array(environmentSchema).default([]),
-  dates: z.object({
-    delivery: stringOrDateSchema,
-    signature: stringOrDateSchema.optional(),
-  }),
-  technicalDeliverables: z.array(technicalDeliverableSchema).default([]),
-});
+function createDeliverySchema(locale: Locale) {
+  const m = getStrings(locale).manifest;
+  return z.object({
+    codePrefix: z.string().min(1, m.codePrefixRequired),
+    product: z.object({
+      name: z.string().min(1),
+      version: z.string().min(1),
+    }),
+    source: z
+      .object({
+        repo: z.string().min(1).default('../..'),
+        commit: createCommitSchema(locale),
+        branch: z.string().min(1).optional(),
+      })
+      .optional(),
+    client: z.object({
+      organization: z.string().min(1),
+      representative: personRefSchema.optional(),
+    }),
+    approver: personRefSchema.optional(),
+    provider: z.object({
+      name: z.string().min(1),
+      members: z.array(z.string().min(1)).default([]),
+    }),
+    contacts: z.array(contactSchema).default([]),
+    environments: z.array(environmentSchema).default([]),
+    dates: z.object({
+      delivery: stringOrDateSchema,
+      signature: stringOrDateSchema.optional(),
+    }),
+    technicalDeliverables: z.array(technicalDeliverableSchema).default([]),
+  });
+}
+
+export const deliverySchema = createDeliverySchema('es');
 
 export const documentEntrySchema = z.object({
   type: documentTypeSchema,
@@ -174,35 +217,41 @@ export const documentEntrySchema = z.object({
   status: documentStatusSchema.default('draft'),
   title: z.string().min(1).optional(),
   audience: z.string().min(1).optional(),
+  chapterPageBreak: z.boolean().optional(),
 });
 
-export const handoverManifestSchema = z
-  .object({
-    locale: z.enum(['es', 'en']).default('es'),
-    brand: brandSchema.default({
-      primaryColor: '#1F3A5F',
-      font: 'Calibri',
-    }),
-    app: appSchema.default({
-      viewport: { width: 1366, height: 800 },
-      roles: [],
-    }),
-    delivery: deliverySchema,
-    documents: z.array(documentEntrySchema).default([]),
-  })
-  .superRefine((manifest, ctx) => {
-    const seen = new Set<string>();
-    manifest.documents.forEach((doc, idx) => {
-      if (seen.has(doc.type)) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          path: ['documents', idx, 'type'],
-          message: `Duplicate document type "${doc.type}" in manifest.`,
-        });
-      }
-      seen.add(doc.type);
+export function createManifestSchema(locale: Locale) {
+  const m = getStrings(locale).manifest;
+  return z
+    .object({
+      locale: z.enum(['es', 'en']).default('es'),
+      brand: brandSchema.default({
+        primaryColor: '#1F3A5F',
+        font: 'Calibri',
+      }),
+      app: appSchema.default({
+        viewport: { width: 1366, height: 800 },
+        roles: [],
+      }),
+      delivery: createDeliverySchema(locale),
+      documents: z.array(documentEntrySchema).default([]),
+    })
+    .superRefine((manifest, ctx) => {
+      const seen = new Set<string>();
+      manifest.documents.forEach((doc, idx) => {
+        if (seen.has(doc.type)) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ['documents', idx, 'type'],
+            message: m.duplicateDocType(doc.type),
+          });
+        }
+        seen.add(doc.type);
+      });
     });
-  });
+}
+
+export const handoverManifestSchema = createManifestSchema('es');
 
 export type DeliveryConfig = z.infer<typeof deliverySchema>;
 export type DocumentEntry = z.infer<typeof documentEntrySchema>;
@@ -215,6 +264,7 @@ export interface ResolvedDocument {
   status: DocumentStatus;
   title: string;
   audience?: string;
+  chapterPageBreak: boolean;
   dir: string;
   relDir: string;
 }
@@ -231,8 +281,9 @@ export interface LoadedPackage {
 
 export function loadManifest(manifestPath: string): HandoverManifest {
   const resolved = path.resolve(manifestPath);
+  const defaultM = getStrings('es').manifest;
   if (!fs.existsSync(resolved)) {
-    throw new ConfigError(resolved, 'File not found.');
+    throw new ConfigError(resolved, defaultM.fileNotFound);
   }
 
   let raw: unknown;
@@ -241,14 +292,18 @@ export function loadManifest(manifestPath: string): HandoverManifest {
     raw = YAML.parse(content);
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    throw new ConfigError(resolved, `YAML parse error: ${msg}`);
+    throw new ConfigError(resolved, defaultM.yamlParseError(msg));
   }
 
   if (raw === null || raw === undefined || typeof raw !== 'object') {
-    throw new ConfigError(resolved, 'Manifest file must contain a YAML mapping.');
+    throw new ConfigError(resolved, defaultM.mustBeMapping);
   }
 
-  const parsed = handoverManifestSchema.safeParse(raw);
+  const locale: Locale =
+    'locale' in raw && (raw as { locale?: unknown }).locale === 'en' ? 'en' : 'es';
+  const m = getStrings(locale).manifest;
+
+  const parsed = createManifestSchema(locale).safeParse(raw);
   if (!parsed.success) {
     const details = parsed.error.issues
       .map((issue) => {
@@ -256,7 +311,7 @@ export function loadManifest(manifestPath: string): HandoverManifest {
         return `  - ${field}: ${issue.message}`;
       })
       .join('\n');
-    throw new ConfigError(resolved, `Validation failed:\n${details}`);
+    throw new ConfigError(resolved, m.validationFailed(details));
   }
 
   return parsed.data;
@@ -285,6 +340,7 @@ export function loadPackage(dir: string): LoadedPackage {
       status: doc.status,
       title: doc.title ?? DOCUMENT_CATALOG[doc.type].titles[manifest.locale],
       audience: doc.audience,
+      chapterPageBreak: doc.chapterPageBreak ?? DOCUMENT_CATALOG[doc.type].chapterPageBreak,
       dir: path.join(packageDir, 'documents', doc.type),
       relDir: `documents/${doc.type}`,
     }));
@@ -315,6 +371,7 @@ export function loadPackage(dir: string): LoadedPackage {
           version: '1.0',
           status: 'draft',
           title: DOCUMENT_CATALOG['manual-usuario'].titles[config.locale],
+          chapterPageBreak: true,
           dir: path.join(packageDir, 'manual-usuario'),
           relDir: 'manual-usuario',
         },
@@ -324,7 +381,7 @@ export function loadPackage(dir: string): LoadedPackage {
 
   throw new ConfigError(
     manifestPath,
-    `File not found (neither ${MANIFEST_FILENAME} nor ${LEGACY_CONFIG_FILENAME} exists).`,
+    getStrings('es').manifest.neitherConfigExists(MANIFEST_FILENAME, LEGACY_CONFIG_FILENAME),
   );
 }
 
@@ -341,7 +398,9 @@ export function addDocumentToManifest(
   const doc = YAML.parseDocument(content);
 
   if (doc.errors.length > 0) {
-    throw new ConfigError(resolved, `YAML parse error: ${doc.errors[0].message}`);
+    const rawLocale = doc.get('locale');
+    const locale: Locale = rawLocale === 'en' ? 'en' : 'es';
+    throw new ConfigError(resolved, getStrings(locale).manifest.yamlParseError(doc.errors[0].message));
   }
 
   const existing = doc.get('documents', true);

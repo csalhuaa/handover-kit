@@ -1,9 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Locale } from './config.js';
+import { summarizeFindings, type Finding } from './findings.js';
 import { getStrings } from './i18n.js';
 import type { DeliveryConfig, LoadedPackage, ResolvedDocument } from './manifest.js';
-import type { ParsedManual } from './manual/parse.js';
+import type { BlockNode, ParsedManual, TableCellNode } from './manual/parse.js';
+import { formatResultDate, type StoredTestResult } from './results.js';
 
 /** Pattern for multi-file document parts (e.g. 00-portada.md, 01_inicio.md). */
 const NUMBERED_MD_RE = /^\d+[-_].*\.md$/i;
@@ -99,26 +101,57 @@ export function loadDocumentSource(docDir: string, relDir: string): DocumentSour
 
 export interface VariableIssue {
   file: string;
-  line: number;
+  line?: number;
   path: string;
   message: string;
 }
 
+export interface BlockIssue {
+  file: string;
+  line: number;
+  block: string;
+  message: string;
+}
+
 export interface VariableContext {
+  locale?: Locale;
+  configFile?: string;
   delivery?: DeliveryConfig;
   doc?: {
     code?: string;
     version: string;
     title: string;
+    index?: number;
   };
   docs?: Record<string, { code: string; version: string; title: string }>;
-  /** Reserved for Phase 2 (findings.yaml) */
-  findings?: Record<string, unknown>;
-  /** Reserved for Phase 2 (results/*.json) */
-  results?: Record<string, unknown>;
+  documents?: ResolvedDocument[];
+  findings?: {
+    total: number;
+    open: number;
+    fixed: number;
+  };
+  results?: Record<
+    string,
+    {
+      total: number;
+      passed: number;
+      failed: number;
+      skipped: number;
+      commit: string;
+      date: string;
+    }
+  >;
+  rawFindings?: Finding[];
+  rawResults?: StoredTestResult[];
 }
 
-export function buildVariableContext(pkg: LoadedPackage, doc: ResolvedDocument): VariableContext {
+export function buildVariableContext(
+  pkg: LoadedPackage,
+  doc: ResolvedDocument,
+  findings: Finding[] = [],
+  results: StoredTestResult[] = [],
+): VariableContext {
+  const locale = pkg.config.locale;
   const docsMap: Record<string, { code: string; version: string; title: string }> = {};
   if (pkg.mode === 'manifest') {
     for (const d of pkg.documents) {
@@ -130,14 +163,41 @@ export function buildVariableContext(pkg: LoadedPackage, doc: ResolvedDocument):
     }
   }
 
+  const summary = summarizeFindings(findings);
+  const resultsMap: NonNullable<VariableContext['results']> = {};
+  for (const r of results) {
+    resultsMap[r.name] = {
+      total: r.total,
+      passed: r.passed,
+      failed: r.failed,
+      skipped: r.skipped,
+      commit: r.commit.slice(0, 7),
+      date: formatResultDate(r.importedAt, locale),
+    };
+  }
+
+  const docIdx = pkg.documents.findIndex((d) => d.type === doc.type);
+
   return {
+    locale,
+    configFile: pkg.configFile,
     delivery: pkg.manifest?.delivery,
     doc: {
       code: doc.code || undefined,
       version: doc.version,
       title: doc.title,
+      ...(docIdx >= 0 ? { index: docIdx } : {}),
     },
     docs: docsMap,
+    documents: pkg.mode === 'manifest' ? pkg.documents : [],
+    findings: {
+      total: summary.total,
+      open: summary.open,
+      fixed: summary.fixed,
+    },
+    results: resultsMap,
+    rawFindings: findings,
+    rawResults: results,
   };
 }
 
@@ -205,8 +265,7 @@ function resolveVariablePath(varPath: string, context: VariableContext): string 
 
 function replaceVariablesOnLine(
   line: string,
-  lineNum: number,
-  source: DocumentSource,
+  getLoc: () => { file: string; line?: number },
   context: VariableContext,
   locale: Locale,
   errors: VariableIssue[],
@@ -267,10 +326,10 @@ function replaceVariablesOnLine(
           if (resolved !== undefined) {
             out += resolved;
           } else {
-            const loc = source.mapLine(lineNum);
+            const loc = getLoc();
             errors.push({
               file: loc.file,
-              line: loc.line ?? lineNum,
+              line: loc.line,
               path: rawPath,
               message: lintStrings.messages.unresolvedVariable(rawPath),
             });
@@ -287,6 +346,20 @@ function replaceVariablesOnLine(
   }
 
   return out;
+}
+
+function resolveFieldText(
+  text: string,
+  fieldLabel: string,
+  context: VariableContext,
+  locale: Locale,
+  errors?: VariableIssue[],
+): string {
+  if (!text.includes('{{')) {
+    return text;
+  }
+  const target = errors ?? [];
+  return replaceVariablesOnLine(text, () => ({ file: fieldLabel }), context, locale, target);
 }
 
 export function resolveVariables(
@@ -328,7 +401,19 @@ export function resolveVariables(
       continue;
     }
 
-    outLines.push(replaceVariablesOnLine(line, i + 1, source, context, locale, errors));
+    const lineNum = i + 1;
+    outLines.push(
+      replaceVariablesOnLine(
+        line,
+        () => {
+          const loc = source.mapLine(lineNum);
+          return { file: loc.file, line: loc.line ?? lineNum };
+        },
+        context,
+        locale,
+        errors,
+      ),
+    );
   }
 
   return {
@@ -337,28 +422,311 @@ export function resolveVariables(
   };
 }
 
+function makeCell(text: string): TableCellNode {
+  return {
+    raw: text,
+    inlines: text ? [{ type: 'text', text }] : [],
+  };
+}
+
+function makeTableNode(
+  line: number,
+  caption: string,
+  headers: string[],
+  rows: string[][],
+  rowHeightCm?: number,
+): Extract<BlockNode, { type: 'table' }> {
+  return {
+    type: 'table',
+    caption,
+    captionInlines: [{ type: 'text', text: caption }],
+    captionLine: line,
+    headers: headers.map(makeCell),
+    rows: rows.map((row) => row.map(makeCell)),
+    ...(rowHeightCm !== undefined ? { rowHeightCm } : {}),
+    line,
+  };
+}
+
+function parseFindingsFilter(args: string | undefined): 'all' | 'open' | 'fixed' | null {
+  if (!args) {
+    return 'all';
+  }
+  const match = /^(estado|status)=([a-z]+)$/.exec(args.trim());
+  if (!match) {
+    return null;
+  }
+  const [, key, value] = match;
+  if (key === 'estado') {
+    if (value === 'abierto') return 'open';
+    if (value === 'corregido') return 'fixed';
+    if (value === 'todos') return 'all';
+    return null;
+  }
+  if (value === 'open' || value === 'fixed' || value === 'all') {
+    return value;
+  }
+  return null;
+}
+
+function formatFindingFix(
+  finding: Finding,
+  resolveFindingText: (text: string, fieldPath: string) => string,
+  origIdx: number,
+): string {
+  const ref = finding.fix?.ref
+    ? resolveFindingText(finding.fix.ref, `findings[${origIdx}].fix.ref`)
+    : undefined;
+  const commit = finding.fix?.commit ? finding.fix.commit.slice(0, 7) : undefined;
+  if (ref && commit) {
+    return `${ref} (${commit})`;
+  }
+  if (ref) {
+    return ref;
+  }
+  if (commit) {
+    return commit;
+  }
+  return '—';
+}
+
+/**
+ * Expands `[[...]]` data blocks into real captioned `table` AST nodes and updates `ast.counts.tables`.
+ * Reports unknown block names or invalid arguments mapped to their original source file:line.
+ * When `varErrors` is passed, unresolved variables inside manifest/findings strings rendered by
+ * the blocks are appended there with their field path.
+ */
+export function resolveDataBlocks(
+  ast: ParsedManual,
+  source: DocumentSource,
+  context: VariableContext,
+  varErrors?: VariableIssue[],
+): BlockIssue[] {
+  const locale = context.locale ?? 'es';
+  const manifestFile = context.configFile ?? 'handover.yaml';
+  const strings = getStrings(locale);
+  const bStrings = strings.blocks;
+  const fStrings = strings.findings;
+  const errors: BlockIssue[] = [];
+
+  const rManifest = (text: string, fieldPath: string) =>
+    resolveFieldText(text, `${manifestFile} (${fieldPath})`, context, locale, varErrors);
+  const rFinding = (text: string, fieldPath: string) =>
+    resolveFieldText(text, `findings.yaml (${fieldPath})`, context, locale, varErrors);
+
+  const pushError = (block: Extract<BlockNode, { type: 'data_block' }>, message: string) => {
+    const loc = source.mapLine(block.line);
+    errors.push({
+      file: loc.file,
+      line: loc.line ?? block.line,
+      block: block.raw,
+      message,
+    });
+  };
+
+  const expanded: BlockNode[] = [];
+
+  for (const block of ast.blocks) {
+    if (block.type !== 'data_block') {
+      expanded.push(block);
+      continue;
+    }
+
+    const { name, args } = block;
+
+    if (name === 'ENTREGABLES' || name === 'DELIVERABLES') {
+      if (args) {
+        pushError(block, bStrings.errors.unexpectedArgs(name, args));
+        continue;
+      }
+      const rows: string[][] = [];
+      let idx = 1;
+      const technicalDeliverables = context.delivery?.technicalDeliverables ?? [];
+      for (let i = 0; i < technicalDeliverables.length; i++) {
+        const td = technicalDeliverables[i];
+        rows.push([
+          String(idx++),
+          '—',
+          rManifest(td.name, `delivery.technicalDeliverables[${i}].name`),
+          td.detail ? rManifest(td.detail, `delivery.technicalDeliverables[${i}].detail`) : '',
+        ]);
+      }
+      const docs = context.documents ?? [];
+      for (let i = 0; i < docs.length; i++) {
+        const doc = docs[i];
+        rows.push([
+          String(idx++),
+          doc.code,
+          rManifest(doc.title, `documents[${i}].title`),
+          `v${doc.version}`,
+        ]);
+      }
+      expanded.push(
+        makeTableNode(block.line, bStrings.captions.deliverables, bStrings.headers.deliverables, rows),
+      );
+      continue;
+    }
+
+    if (name === 'HALLAZGOS' || name === 'FINDINGS') {
+      const filter = parseFindingsFilter(args);
+      if (filter === null) {
+        pushError(block, bStrings.errors.invalidFilterArg(block.raw));
+        continue;
+      }
+      const allFindings = (context.rawFindings ?? []).map((finding, origIdx) => ({
+        finding,
+        origIdx,
+      }));
+      const filtered =
+        filter === 'all'
+          ? allFindings
+          : allFindings.filter(({ finding }) => finding.status === filter);
+      const caption =
+        filter === 'open'
+          ? bStrings.captions.findingsOpen
+          : filter === 'fixed'
+            ? bStrings.captions.findingsFixed
+            : bStrings.captions.findingsAll;
+      const rows = filtered.map(({ finding, origIdx }) => [
+        finding.id,
+        rFinding(finding.title, `findings[${origIdx}].title`),
+        fStrings.severities[finding.severity],
+        fStrings.statuses[finding.status],
+        formatFindingFix(finding, rFinding, origIdx),
+      ]);
+      expanded.push(makeTableNode(block.line, caption, bStrings.headers.findings, rows));
+      continue;
+    }
+
+    if (name === 'PRUEBAS' || name === 'TESTS') {
+      if (args) {
+        pushError(block, bStrings.errors.unexpectedArgs(name, args));
+        continue;
+      }
+      const rows = (context.rawResults ?? []).map((r) => [
+        r.name,
+        String(r.total),
+        String(r.passed),
+        String(r.failed),
+        String(r.skipped),
+        r.commit.slice(0, 7),
+        formatResultDate(r.importedAt, locale),
+      ]);
+      expanded.push(
+        makeTableNode(block.line, bStrings.captions.tests, bStrings.headers.tests, rows),
+      );
+      continue;
+    }
+
+    if (name === 'CONTACTOS' || name === 'CONTACTS') {
+      if (args) {
+        pushError(block, bStrings.errors.unexpectedArgs(name, args));
+        continue;
+      }
+      const contacts = context.delivery?.contacts ?? [];
+      const rows = contacts.map((c, i) => [
+        rManifest(c.role, `delivery.contacts[${i}].role`),
+        rManifest(c.name, `delivery.contacts[${i}].name`),
+        c.phone ? rManifest(c.phone, `delivery.contacts[${i}].phone`) : '',
+        c.email ? rManifest(c.email, `delivery.contacts[${i}].email`) : '',
+      ]);
+      expanded.push(
+        makeTableNode(block.line, bStrings.captions.contacts, bStrings.headers.contacts, rows),
+      );
+      continue;
+    }
+
+    if (name === 'PARTES' || name === 'PARTIES') {
+      if (args) {
+        pushError(block, bStrings.errors.unexpectedArgs(name, args));
+        continue;
+      }
+      const rows: string[][] = [];
+      const delivery = context.delivery;
+      if (delivery?.client.representative) {
+        const rep = delivery.client.representative;
+        rows.push([
+          rManifest(delivery.client.organization, 'delivery.client.organization'),
+          rep.role
+            ? rManifest(rep.role, 'delivery.client.representative.role')
+            : bStrings.defaultClientRole,
+          rManifest(rep.name, 'delivery.client.representative.name'),
+          '',
+          '',
+        ]);
+      }
+      if (delivery?.provider) {
+        const providerName = rManifest(delivery.provider.name, 'delivery.provider.name');
+        if (delivery.provider.members.length > 0) {
+          for (let i = 0; i < delivery.provider.members.length; i++) {
+            const member = delivery.provider.members[i];
+            rows.push([
+              providerName,
+              bStrings.defaultProviderRole,
+              rManifest(member, `delivery.provider.members[${i}]`),
+              '',
+              '',
+            ]);
+          }
+        } else {
+          rows.push([providerName, bStrings.defaultProviderRole, providerName, '', '']);
+        }
+      }
+      expanded.push(
+        makeTableNode(
+          block.line,
+          bStrings.captions.parties,
+          bStrings.headers.parties,
+          rows,
+          1.5,
+        ),
+      );
+      continue;
+    }
+
+    pushError(block, bStrings.errors.unknownBlock(block.raw));
+  }
+
+  ast.blocks = expanded;
+  ast.counts.tables = expanded.filter((b) => b.type === 'table').length;
+  return errors;
+}
+
 /**
  * Populates cover metadata from the manifest and document entry when the document
  * itself does not specify any `**Key:** value` cover lines.
+ * When `context` and `varErrors` are provided, resolves `{{...}}` variables inside
+ * rendered manifest fields and appends any unresolved-variable errors to `varErrors`.
  */
 export function applyGeneratedCover(
   parsed: ParsedManual,
   pkg: LoadedPackage,
   doc: ResolvedDocument,
+  context?: VariableContext,
+  varErrors?: VariableIssue[],
 ): void {
   if (pkg.mode !== 'manifest' || !pkg.manifest) {
     return;
   }
 
+  const locale = pkg.manifest.locale;
+  const manifestFile = pkg.configFile;
+  const docIdx = pkg.documents.findIndex((d) => d.type === doc.type);
+  const docPathPrefix = docIdx >= 0 ? `documents[${docIdx}]` : `documents[${doc.type}]`;
+  const rManifest = (text: string, fieldPath: string) =>
+    context
+      ? resolveFieldText(text, `${manifestFile} (${fieldPath})`, context, locale, varErrors)
+      : text;
+
   if (!parsed.cover.title) {
-    parsed.cover.title = doc.title;
+    parsed.cover.title = rManifest(doc.title, `${docPathPrefix}.title`);
   }
 
   if (parsed.cover.metadata.length > 0) {
     return;
   }
 
-  const strings = getStrings(pkg.manifest.locale);
+  const strings = getStrings(locale);
   const labels = strings.coverLabels;
   const delivery = pkg.manifest.delivery;
 
@@ -373,19 +741,20 @@ export function applyGeneratedCover(
 
   push(labels.code, doc.code);
   push(labels.version, doc.version);
-  push(labels.date, delivery.dates.delivery);
+  push(labels.date, rManifest(delivery.dates.delivery, 'delivery.dates.delivery'));
   if (doc.audience) {
-    push(labels.audience, doc.audience);
+    push(labels.audience, rManifest(doc.audience, `${docPathPrefix}.audience`));
   }
-  push(labels.preparedBy, delivery.provider.name);
+  push(labels.preparedBy, rManifest(delivery.provider.name, 'delivery.provider.name'));
   if (delivery.approver) {
+    const approverName = rManifest(delivery.approver.name, 'delivery.approver.name');
     const approverText = delivery.approver.role
-      ? `${delivery.approver.name} (${delivery.approver.role})`
-      : delivery.approver.name;
+      ? `${approverName} (${rManifest(delivery.approver.role, 'delivery.approver.role')})`
+      : approverName;
     push(labels.approvedBy, approverText);
   }
   push(labels.status, strings.documentStatuses[doc.status]);
   if (delivery.source?.commit) {
-    push(labels.commit, delivery.source.commit);
+    push(labels.commit, rManifest(delivery.source.commit, 'delivery.source.commit'));
   }
 }

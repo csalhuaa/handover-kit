@@ -39,6 +39,75 @@ export interface LintStrings {
   };
 }
 
+export interface ManifestStrings {
+  fileNotFound: string;
+  neitherConfigExists: (manifestFile: string, legacyFile: string) => string;
+  yamlParseError: (msg: string) => string;
+  mustBeMapping: string;
+  validationFailed: (details: string) => string;
+  commitRequired: string;
+  commitMustBeQuoted: string;
+  codePrefixRequired: string;
+  duplicateDocType: (type: string) => string;
+}
+
+export interface FindingsStrings {
+  severities: Record<'blocker' | 'high' | 'medium' | 'low', string>;
+  statuses: Record<'open' | 'fixed' | 'accepted' | 'rejected', string>;
+  validation: {
+    yamlParseError: (msg: string, line?: number) => string;
+    mustBeSequence: string;
+    validationFailed: (details: string) => string;
+    invalidId: string;
+    duplicateId: (id: string, firstLine?: number) => string;
+    commitMustBeQuoted: string;
+    fixRequiredWhenFixed: string;
+    fixCommitRequiredWhenFixed: string;
+  };
+}
+
+export interface ResultsStrings {
+  invalidSlug: (name: string) => string;
+  fileNotFound: (filePath: string) => string;
+  unsupportedFormat: (filePath: string) => string;
+  gitRepoError: (repoDir: string, details: string) => string;
+  invalidStoredFile: (filePath: string, details: string) => string;
+  imported: (
+    name: string,
+    format: string,
+    outPath: string,
+    counts: { total: number; passed: number; failed: number; skipped: number },
+    commit: string,
+    dirty: boolean,
+  ) => string;
+}
+
+export interface BlocksStrings {
+  captions: {
+    deliverables: string;
+    findingsAll: string;
+    findingsOpen: string;
+    findingsFixed: string;
+    tests: string;
+    contacts: string;
+    parties: string;
+  };
+  headers: {
+    deliverables: [string, string, string, string];
+    findings: [string, string, string, string, string];
+    tests: [string, string, string, string, string, string, string];
+    contacts: [string, string, string, string];
+    parties: [string, string, string, string, string];
+  };
+  defaultClientRole: string;
+  defaultProviderRole: string;
+  errors: {
+    unknownBlock: (raw: string) => string;
+    unexpectedArgs: (name: string, args: string) => string;
+    invalidFilterArg: (raw: string) => string;
+  };
+}
+
 export interface CliStrings {
   errorsHeading: string;
   warningsHeading: string;
@@ -51,6 +120,7 @@ export interface CliStrings {
   legacyDeprecationNotice: string;
   buildAbortedLint: (errors: number) => string;
   buildAbortedVars: (errors: number) => string;
+  buildAbortedBlocks: (errors: number) => string;
   buildWarningsCount: (warnings: number) => string;
   buildNoDocuments: string;
   buildSelectDocError: (types: string[]) => string;
@@ -66,9 +136,27 @@ export interface CliStrings {
   recaptureNoShots: string;
   recaptureCaptured: (count: number) => string;
   recaptureFailed: (count: number) => string;
+  resultsMissingSubcommand: string;
+  resultsRequiresManifest: string;
   statusTitle: string;
   statusPackageTitle: (product: string, version: string, codePrefix: string) => string;
   statusPackageCommit: (commit: string) => string;
+  statusFindingsSummary: (
+    total: number,
+    open: number,
+    bySeverity: Record<'blocker' | 'high' | 'medium' | 'low', number>,
+  ) => string;
+  statusFindingsNone: string;
+  statusResultsHeading: string;
+  statusResultsNone: string;
+  statusResultLine: (
+    name: string,
+    format: string,
+    counts: { total: number; passed: number; failed: number; skipped: number },
+    commit: string,
+    date: string,
+    dirty: boolean,
+  ) => string;
   statusDocHeader: (type: string, code: string, version: string, status: string) => string;
   statusDocNoFiles: string;
   statusChapters: (present: number, mandatory: number, total: number) => string;
@@ -78,7 +166,7 @@ export interface CliStrings {
   statusCallouts: (count: number) => string;
   statusLint: (errors: number, warnings: number) => string;
   statusRecipes: (count: number) => string;
-  statusLastBuild: (date: string | null) => string;
+  statusLastBuild: (date: string | null, fileName?: string) => string;
   initCreated: (filePath: string) => string;
   initSkipped: (filePath: string) => string;
   initDone: (created: number, skipped: number) => string;
@@ -127,6 +215,10 @@ export interface I18nStrings {
   newSkeletonChapter: string;
   newSkeletonBody: string;
   callouts: Record<CalloutKind, string>;
+  manifest: ManifestStrings;
+  findings: FindingsStrings;
+  results: ResultsStrings;
+  blocks: BlocksStrings;
   lint: LintStrings;
   recapture: RecaptureStrings;
   cli: CliStrings;
@@ -180,6 +272,91 @@ const STRINGS: Record<Locale, I18nStrings> = {
       important: 'Importante',
       caution: 'Atención',
       tip: 'Consejo',
+    },
+    manifest: {
+      fileNotFound: 'Archivo no encontrado.',
+      neitherConfigExists: (manifestFile, legacyFile) =>
+        `Archivo no encontrado (no existe ni ${manifestFile} ni ${legacyFile}).`,
+      yamlParseError: (msg) => `Error de sintaxis YAML: ${msg}`,
+      mustBeMapping: 'El manifiesto debe contener un mapeo YAML.',
+      validationFailed: (details) => `Validación fallida:\n${details}`,
+      commitRequired: 'delivery.source.commit es obligatorio.',
+      commitMustBeQuoted:
+        'Debe ser una cadena entre comillas (ej. commit: "3117940"). YAML interpreta los SHAs numéricos o en notación científica sin comillas como números.',
+      codePrefixRequired: 'delivery.codePrefix es obligatorio.',
+      duplicateDocType: (type) => `Tipo de documento duplicado "${type}" en el manifiesto.`,
+    },
+    findings: {
+      severities: {
+        blocker: 'Bloqueante',
+        high: 'Alta',
+        medium: 'Media',
+        low: 'Baja',
+      },
+      statuses: {
+        open: 'Abierto',
+        fixed: 'Corregido',
+        accepted: 'Aceptado',
+        rejected: 'Rechazado',
+      },
+      validation: {
+        yamlParseError: (msg, line) =>
+          line !== undefined
+            ? `Error de sintaxis YAML (línea ${line}): ${msg}`
+            : `Error de sintaxis YAML: ${msg}`,
+        mustBeSequence: 'findings.yaml debe contener una lista YAML de hallazgos.',
+        validationFailed: (details) => `Validación fallida:\n${details}`,
+        invalidId: 'El id debe tener el formato H-001 (H- seguido de al menos 3 dígitos).',
+        duplicateId: (id, firstLine) =>
+          firstLine !== undefined
+            ? `Id de hallazgo duplicado "${id}" (primera aparición en la línea ${firstLine}).`
+            : `Id de hallazgo duplicado "${id}".`,
+        commitMustBeQuoted:
+          'Debe ser una cadena entre comillas (ej. commit: "c31710a"). YAML interpreta los SHAs numéricos o en notación científica sin comillas como números.',
+        fixRequiredWhenFixed: 'Los hallazgos con status "fixed" requieren el campo fix.',
+        fixCommitRequiredWhenFixed: 'Los hallazgos con status "fixed" requieren fix.commit.',
+      },
+    },
+    results: {
+      invalidSlug: (name) =>
+        `Nombre de resultado inválido "${name}". Use un slug (solo minúsculas, dígitos y guiones, ej. backend-unit).`,
+      fileNotFound: (filePath) => `Archivo de resultados no encontrado: ${filePath}.`,
+      unsupportedFormat: (filePath) =>
+        `Formato de resultados no reconocido en ${filePath}. Formatos soportados: JUnit XML, Vitest JSON, Jest JSON y Playwright JSON.`,
+      gitRepoError: (repoDir, details) =>
+        `No se pudo leer el estado de Git en ${repoDir}: ${details}`,
+      invalidStoredFile: (filePath, details) =>
+        `Archivo de resultado inválido (${filePath}): ${details}`,
+      imported: (name, format, outPath, { total, passed, failed, skipped }, commit, dirty) =>
+        `Importado "${name}" (${format}) -> ${outPath} (${total} total, ${passed} aprobadas, ${failed} fallidas, ${skipped} omitidas · commit ${commit}${dirty ? ' · cambios sin confirmar' : ''})`,
+    },
+    blocks: {
+      captions: {
+        deliverables: 'Entregables',
+        findingsAll: 'Hallazgos',
+        findingsOpen: 'Hallazgos abiertos',
+        findingsFixed: 'Hallazgos corregidos',
+        tests: 'Resultados de pruebas',
+        contacts: 'Contactos',
+        parties: 'Partes y firmas',
+      },
+      headers: {
+        deliverables: ['#', 'Código', 'Entregable', 'Detalle / Versión'],
+        findings: ['ID', 'Descripción', 'Severidad', 'Estado', 'Corrección'],
+        tests: ['Conjunto', 'Total', 'Aprobadas', 'Fallidas', 'Omitidas', 'Commit', 'Fecha'],
+        contacts: ['Rol', 'Nombre', 'Teléfono', 'Correo'],
+        parties: ['Parte', 'Rol', 'Nombre', 'Firma', 'Fecha'],
+      },
+      defaultClientRole: 'Representante del cliente',
+      defaultProviderRole: 'Proveedor',
+      errors: {
+        unknownBlock: (raw) =>
+          `Bloque desconocido: "${raw}". Bloques válidos: [[ENTREGABLES]], [[HALLAZGOS]], [[PRUEBAS]], [[CONTACTOS]], [[PARTES]].`,
+        unexpectedArgs: (name, args) =>
+          `El bloque [[${name}]] no acepta argumentos (se recibió "${args}").`,
+        invalidFilterArg: (raw) =>
+          `Argumento inválido en "${raw}". Use estado=abierto|corregido|todos.`,
+      },
     },
     lint: {
       procedureBlocks: {
@@ -282,6 +459,8 @@ const STRINGS: Record<Locale, I18nStrings> = {
         `Compilación cancelada: el lint encontró ${errors} error(es). Corríjalos antes de compilar.`,
       buildAbortedVars: (errors) =>
         `Compilación cancelada: se encontraron ${errors} variable(s) sin resolver.`,
+      buildAbortedBlocks: (errors) =>
+        `Compilación cancelada: se encontraron ${errors} bloque(s) inválido(s).`,
       buildWarningsCount: (warnings) => `Avisos de lint: ${warnings}.`,
       buildNoDocuments:
         'El manifiesto no lista ningún documento. Agregue uno con "handover new <tipo>".',
@@ -301,10 +480,21 @@ const STRINGS: Record<Locale, I18nStrings> = {
       recaptureNoShots: 'No se encontraron recetas de captura que coincidan con los filtros.',
       recaptureCaptured: (count) => `Capturadas (${count}):`,
       recaptureFailed: (count) => `Fallidas (${count}):`,
+      resultsMissingSubcommand:
+        'Uso: handover results import <nombre> <archivo> [--dir docs/handover]',
+      resultsRequiresManifest:
+        'El comando "results import" requiere handover.yaml. Ejecute "handover migrate" primero.',
       statusTitle: 'Estado del manual',
       statusPackageTitle: (product, version, codePrefix) =>
         `Paquete de entrega: ${product} v${version} (${codePrefix})`,
       statusPackageCommit: (commit) => `Commit entregado: ${commit}`,
+      statusFindingsSummary: (total, open, bySeverity) =>
+        `Hallazgos: ${total} total, ${open} abierto(s) (bloqueante: ${bySeverity.blocker}, alta: ${bySeverity.high}, media: ${bySeverity.medium}, baja: ${bySeverity.low})`,
+      statusFindingsNone: 'Hallazgos: 0',
+      statusResultsHeading: 'Resultados de pruebas:',
+      statusResultsNone: 'Resultados de pruebas: ninguno',
+      statusResultLine: (name, format, { total, passed, failed, skipped }, commit, date, dirty) =>
+        `  - ${name} (${format}): ${total} total (${passed} aprobadas, ${failed} fallidas, ${skipped} omitidas) · ${commit} · ${date}${dirty ? ' · cambios sin confirmar' : ''}`,
       statusDocHeader: (type, code, version, status) =>
         `${type} [${code}] v${version} — ${status}`,
       statusDocNoFiles: 'Sin archivos .md todavía',
@@ -316,7 +506,8 @@ const STRINGS: Record<Locale, I18nStrings> = {
       statusCallouts: (count) => `Avisos (callouts): ${count}`,
       statusLint: (errors, warnings) => `Lint: ${errors} errores, ${warnings} avisos`,
       statusRecipes: (count) => `Recetas de captura: ${count}`,
-      statusLastBuild: (date) => `Último build (.docx): ${date ?? 'sin compilar'}`,
+      statusLastBuild: (date, fileName) =>
+        `Último build (${fileName ?? '.docx'}): ${date ?? 'sin compilar'}`,
       initCreated: (filePath) => `Creado: ${filePath}`,
       initSkipped: (filePath) => `Omitido (ya existe): ${filePath}`,
       initDone: (created, skipped) =>
@@ -352,6 +543,7 @@ Comandos:
                                                             Compila documento(s) a Word (.docx) y PDF
   recapture [<tipo>] [--dir docs/handover] [--only <glob>] [--role <id>] [--headed]
                                                             Ejecuta las recetas de captura
+  results import <nombre> <archivo> [--dir docs/handover]   Importa resumen de pruebas (JUnit/Vitest/Jest/Playwright)
   status [--dir docs/handover]                              Muestra el estado del paquete`,
     },
   },
@@ -387,6 +579,87 @@ Comandos:
       important: 'Important',
       caution: 'Caution',
       tip: 'Tip',
+    },
+    manifest: {
+      fileNotFound: 'File not found.',
+      neitherConfigExists: (manifestFile, legacyFile) =>
+        `File not found (neither ${manifestFile} nor ${legacyFile} exists).`,
+      yamlParseError: (msg) => `YAML parse error: ${msg}`,
+      mustBeMapping: 'Manifest file must contain a YAML mapping.',
+      validationFailed: (details) => `Validation failed:\n${details}`,
+      commitRequired: 'delivery.source.commit is required.',
+      commitMustBeQuoted:
+        'Must be a quoted string (e.g. commit: "3117940"). YAML parses unquoted numeric or scientific-notation SHAs as numbers.',
+      codePrefixRequired: 'delivery.codePrefix is required.',
+      duplicateDocType: (type) => `Duplicate document type "${type}" in manifest.`,
+    },
+    findings: {
+      severities: {
+        blocker: 'Blocker',
+        high: 'High',
+        medium: 'Medium',
+        low: 'Low',
+      },
+      statuses: {
+        open: 'Open',
+        fixed: 'Fixed',
+        accepted: 'Accepted',
+        rejected: 'Rejected',
+      },
+      validation: {
+        yamlParseError: (msg, line) =>
+          line !== undefined ? `YAML parse error (line ${line}): ${msg}` : `YAML parse error: ${msg}`,
+        mustBeSequence: 'findings.yaml must contain a YAML sequence of findings.',
+        validationFailed: (details) => `Validation failed:\n${details}`,
+        invalidId: 'id must match H-001 (H- followed by at least 3 digits).',
+        duplicateId: (id, firstLine) =>
+          firstLine !== undefined
+            ? `Duplicate finding id "${id}" (first seen on line ${firstLine}).`
+            : `Duplicate finding id "${id}".`,
+        commitMustBeQuoted:
+          'Must be a quoted string (e.g. commit: "c31710a"). YAML parses unquoted numeric or scientific-notation SHAs as numbers.',
+        fixRequiredWhenFixed: 'Findings with status "fixed" require a fix object.',
+        fixCommitRequiredWhenFixed: 'Findings with status "fixed" require fix.commit.',
+      },
+    },
+    results: {
+      invalidSlug: (name) =>
+        `Invalid result name "${name}". Use a slug (lowercase letters, digits, and hyphens only, e.g. backend-unit).`,
+      fileNotFound: (filePath) => `Results file not found: ${filePath}.`,
+      unsupportedFormat: (filePath) =>
+        `Unrecognized test results format in ${filePath}. Supported formats: JUnit XML, Vitest JSON, Jest JSON, and Playwright JSON.`,
+      gitRepoError: (repoDir, details) => `Could not read git state in ${repoDir}: ${details}`,
+      invalidStoredFile: (filePath, details) => `Invalid stored result file (${filePath}): ${details}`,
+      imported: (name, format, outPath, { total, passed, failed, skipped }, commit, dirty) =>
+        `Imported "${name}" (${format}) -> ${outPath} (${total} total, ${passed} passed, ${failed} failed, ${skipped} skipped · commit ${commit}${dirty ? ' · dirty' : ''})`,
+    },
+    blocks: {
+      captions: {
+        deliverables: 'Deliverables',
+        findingsAll: 'Findings',
+        findingsOpen: 'Open findings',
+        findingsFixed: 'Fixed findings',
+        tests: 'Test results',
+        contacts: 'Contacts',
+        parties: 'Parties and signatures',
+      },
+      headers: {
+        deliverables: ['#', 'Code', 'Deliverable', 'Detail / Version'],
+        findings: ['ID', 'Description', 'Severity', 'Status', 'Fix'],
+        tests: ['Suite', 'Total', 'Passed', 'Failed', 'Skipped', 'Commit', 'Date'],
+        contacts: ['Role', 'Name', 'Phone', 'Email'],
+        parties: ['Party', 'Role', 'Name', 'Signature', 'Date'],
+      },
+      defaultClientRole: 'Client representative',
+      defaultProviderRole: 'Provider',
+      errors: {
+        unknownBlock: (raw) =>
+          `Unknown block: "${raw}". Valid blocks: [[DELIVERABLES]], [[FINDINGS]], [[TESTS]], [[CONTACTS]], [[PARTIES]].`,
+        unexpectedArgs: (name, args) =>
+          `Block [[${name}]] does not accept arguments (got "${args}").`,
+        invalidFilterArg: (raw) =>
+          `Invalid argument in "${raw}". Use status=open|fixed|all.`,
+      },
     },
     lint: {
       procedureBlocks: {
@@ -489,6 +762,8 @@ Comandos:
         `Build aborted: lint found ${errors} error(s). Fix them before building.`,
       buildAbortedVars: (errors) =>
         `Build aborted: found ${errors} unresolved variable(s).`,
+      buildAbortedBlocks: (errors) =>
+        `Build aborted: found ${errors} invalid block(s).`,
       buildWarningsCount: (warnings) => `Lint warnings: ${warnings}.`,
       buildNoDocuments:
         'The manifest lists no documents. Add one with "handover new <type>".',
@@ -508,10 +783,21 @@ Comandos:
       recaptureNoShots: 'No capture recipes matched the provided filters.',
       recaptureCaptured: (count) => `Captured (${count}):`,
       recaptureFailed: (count) => `Failed (${count}):`,
+      resultsMissingSubcommand:
+        'Usage: handover results import <name> <file> [--dir docs/handover]',
+      resultsRequiresManifest:
+        'The "results import" command requires handover.yaml. Run "handover migrate" first.',
       statusTitle: 'Manual status',
       statusPackageTitle: (product, version, codePrefix) =>
         `Delivery package: ${product} v${version} (${codePrefix})`,
       statusPackageCommit: (commit) => `Delivered commit: ${commit}`,
+      statusFindingsSummary: (total, open, bySeverity) =>
+        `Findings: ${total} total, ${open} open (blocker: ${bySeverity.blocker}, high: ${bySeverity.high}, medium: ${bySeverity.medium}, low: ${bySeverity.low})`,
+      statusFindingsNone: 'Findings: 0',
+      statusResultsHeading: 'Test results:',
+      statusResultsNone: 'Test results: none',
+      statusResultLine: (name, format, { total, passed, failed, skipped }, commit, date, dirty) =>
+        `  - ${name} (${format}): ${total} total (${passed} passed, ${failed} failed, ${skipped} skipped) · ${commit} · ${date}${dirty ? ' · dirty' : ''}`,
       statusDocHeader: (type, code, version, status) =>
         `${type} [${code}] v${version} — ${status}`,
       statusDocNoFiles: 'No .md files yet',
@@ -523,7 +809,8 @@ Comandos:
       statusCallouts: (count) => `Callouts: ${count}`,
       statusLint: (errors, warnings) => `Lint: ${errors} errors, ${warnings} warnings`,
       statusRecipes: (count) => `Capture recipes: ${count}`,
-      statusLastBuild: (date) => `Last build (.docx): ${date ?? 'not built yet'}`,
+      statusLastBuild: (date, fileName) =>
+        `Last build (${fileName ?? '.docx'}): ${date ?? 'not built yet'}`,
       initCreated: (filePath) => `Created: ${filePath}`,
       initSkipped: (filePath) => `Skipped (already exists): ${filePath}`,
       initDone: (created, skipped) =>
@@ -559,6 +846,7 @@ Commands:
                                                             Compile document(s) to Word (.docx) and PDF
   recapture [<type>] [--dir docs/handover] [--only <glob>] [--role <id>] [--headed]
                                                             Run Playwright capture recipes
+  results import <name> <file> [--dir docs/handover]        Import test summary (JUnit/Vitest/Jest/Playwright)
   status [--dir docs/handover]                              Show delivery package status summary`,
     },
   },

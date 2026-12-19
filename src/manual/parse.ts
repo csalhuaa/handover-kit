@@ -69,8 +69,10 @@ export type BlockNode =
       captionLine?: number;
       headers: TableCellNode[];
       rows: TableCellNode[][];
+      rowHeightCm?: number;
       line: number;
     }
+  | { type: 'data_block'; name: string; args?: string; raw: string; line: number }
   | { type: 'callout'; kind: CalloutKind; inlines: InlineNode[]; line: number }
   | { type: 'page_break'; line: number };
 
@@ -101,6 +103,7 @@ const IMG_RE = /^!\[(.*?)\]\((.+?)\)\s*$/;
 const CALLOUT_RE = /^>\s*\*\*([^:*]+):\*\*\s*(.*)$/;
 const TABLE_CAPTION_RE = /^(?:Tabla|Table):\s*(.+)$/;
 const TABLE_SEP_RE = /^\|?[\s:|-]+\|?$/;
+const DATA_BLOCK_RE = /^\[\[([A-Za-zÀ-ÿ0-9_-]+)(?:\s+(.+?))?\]\]$/;
 const UNICODE_WS_RE = /\s/;
 const UNICODE_PUNCT_RE = /[\p{P}\p{S}]/u;
 
@@ -374,7 +377,8 @@ function isBodyStart(trimmed: string): boolean {
     trimmed === '[[FIGURAS]]' ||
     trimmed === '[[FIGURES]]' ||
     trimmed === '[[TABLAS]]' ||
-    trimmed === '[[TABLES]]'
+    trimmed === '[[TABLES]]' ||
+    DATA_BLOCK_RE.test(trimmed)
   );
 }
 
@@ -509,6 +513,21 @@ export function parseManual(markdown: string): ParsedManual {
       flushPara();
       warnDanglingTableCaption();
       blocks.push({ type: 'list_of_tables', line: lineNum });
+      i++;
+      continue;
+    }
+
+    const dataBlockMatch = DATA_BLOCK_RE.exec(trimmed);
+    if (dataBlockMatch) {
+      flushPara();
+      warnDanglingTableCaption();
+      blocks.push({
+        type: 'data_block',
+        name: dataBlockMatch[1],
+        args: dataBlockMatch[2]?.trim() || undefined,
+        raw: trimmed,
+        line: lineNum,
+      });
       i++;
       continue;
     }
