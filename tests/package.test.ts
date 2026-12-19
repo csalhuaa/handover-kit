@@ -279,6 +279,47 @@ describe('legacy compatibility & migrate', () => {
     expect(refuseCode).toBe(1);
     expect(refuseIo.errors.some((e) => e.includes('ya existe'))).toBe(true);
   });
+
+  it('F7: rewrites brand.logo inside manual-usuario/ and rolls back when migrate fails', async () => {
+    const dir = makeTempDir('handover-migrate-logo-');
+    const legacyManual = path.join(dir, 'manual-usuario');
+    fs.mkdirSync(path.join(legacyManual, 'assets'), { recursive: true });
+    fs.writeFileSync(path.join(legacyManual, 'manual.md'), '# Manual\n\n## 1. Inicio\n\nOk.\n', 'utf8');
+    fs.writeFileSync(path.join(legacyManual, 'assets', 'logo.png'), 'png', 'utf8');
+    fs.writeFileSync(
+      path.join(dir, 'handover.config.yaml'),
+      `organization: "Acme"
+brand:
+  logo: "manual-usuario/assets/logo.png"
+`,
+      'utf8',
+    );
+
+    // Simulate failure writing handover.yaml -> manual-usuario/ must be rolled back and config kept
+    const origWrite = fs.writeFileSync;
+    const writeSpy = vi.spyOn(fs, 'writeFileSync').mockImplementation((filePath, data, opts) => {
+      if (String(filePath).endsWith('handover.yaml')) {
+        throw new Error('disk full');
+      }
+      return origWrite(filePath, data, opts);
+    });
+    const failIo = createCaptureIo();
+    const failCode = await runCli(['migrate', '--dir', dir], { io: failIo.io });
+    writeSpy.mockRestore();
+
+    expect(failCode).toBe(1);
+    expect(fs.existsSync(path.join(dir, 'handover.config.yaml'))).toBe(true);
+    expect(fs.existsSync(path.join(dir, 'handover.yaml'))).toBe(false);
+    expect(fs.existsSync(path.join(dir, 'manual-usuario', 'manual.md'))).toBe(true);
+    expect(fs.existsSync(path.join(dir, 'documents', 'manual-usuario'))).toBe(false);
+
+    // Successful migrate rewrites brand.logo inside manual-usuario/
+    const okIo = createCaptureIo();
+    expect(await runCli(['migrate', '--dir', dir], { io: okIo.io })).toBe(0);
+    const manifest = fs.readFileSync(path.join(dir, 'handover.yaml'), 'utf8');
+    expect(manifest).toContain('logo: documents/manual-usuario/assets/logo.png');
+    expect(fs.existsSync(path.join(dir, 'documents', 'manual-usuario', 'assets', 'logo.png'))).toBe(true);
+  });
 });
 
 describe('multi-file documents & source map', () => {
@@ -415,6 +456,52 @@ describe('variables resolution', () => {
     expect(errors[0].file).toBe('documents/manual-usuario/02-b.md');
     expect(errors[0].line).toBe(2);
     expect(errors[0].path).toBe('no.existe.aqui');
+  });
+
+  it('F6: skips HTML comments in resolveVariables and rejects multiline inline values to preserve sourceMap', () => {
+    const dir = makeTempDir();
+    const multilineManifest = VALID_MANIFEST_YAML.replace(
+      'name: "GRUTA Campo"',
+      'name: "GRUTA\\nCampo"',
+    );
+    fs.writeFileSync(path.join(dir, 'handover.yaml'), multilineManifest, 'utf8');
+    const pkg = loadPackage(dir);
+    const doc = pkg.documents[0];
+    fs.mkdirSync(doc.dir, { recursive: true });
+
+    fs.writeFileSync(
+      path.join(doc.dir, '01-comments.md'),
+      [
+        '<!-- {{no.existe.comentario}} -->',
+        '<!--',
+        '{{tampoco.existe}}',
+        '-->',
+        'Inline <!-- {{ignorado}} --> y {{doc.version}}',
+        'Multilínea: {{product.name}}',
+        'Después: {{no.existe.linea7}}',
+      ].join('\n'),
+      'utf8',
+    );
+
+    const source = loadDocumentSource(doc.dir, doc.relDir)!;
+    const context = buildVariableContext(pkg, doc);
+    const { markdown, errors } = resolveVariables(source, context, 'es');
+
+    expect(markdown).toContain('<!-- {{no.existe.comentario}} -->');
+    expect(markdown).toContain('Inline <!-- {{ignorado}} --> y 1.1');
+    expect(markdown).toContain('Multilínea: {{product.name}}');
+    expect(markdown.split('\n')).toHaveLength(7);
+    expect(errors).toHaveLength(2);
+    expect(errors[0]).toMatchObject({
+      file: 'documents/manual-usuario/01-comments.md',
+      line: 6,
+      path: 'product.name',
+    });
+    expect(errors[1]).toMatchObject({
+      file: 'documents/manual-usuario/01-comments.md',
+      line: 7,
+      path: 'no.existe.linea7',
+    });
   });
 });
 

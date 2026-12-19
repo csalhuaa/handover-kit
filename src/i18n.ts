@@ -28,6 +28,7 @@ export interface LintStrings {
     invalidCaptureRecipe: (error: string) => string;
     unresolvedMarker: (marker: string) => string;
     unresolvedVariable: (varPath: string) => string;
+    multilineVariableValue: (varPath: string) => string;
     templatePlaceholder: (placeholder: string) => string;
     groupedTemplatePlaceholders: (count: number, examples: string[]) => string;
     groupedUnresolvedMarkers: (count: number, examples: string[]) => string;
@@ -485,6 +486,8 @@ const STRINGS: Record<Locale, I18nStrings> = {
           `Marcador sin resolver encontrado: "${marker}". Complételo antes de entregar el manual.`,
         unresolvedVariable: (varPath) =>
           `Variable desconocida o sin valor: "{{${varPath}}}". Verifique handover.yaml.`,
+        multilineVariableValue: (varPath) =>
+          `La variable "{{${varPath}}}" contiene saltos de línea y no puede usarse en línea.`,
         templatePlaceholder: (placeholder) =>
           `Marcador de plantilla sin completar: "${placeholder}". Reemplácelo con el valor real antes de entregar el manual.`,
         groupedTemplatePlaceholders: (count, examples) =>
@@ -837,6 +840,8 @@ Comandos:
           `Unresolved marker found: "${marker}". Resolve it before delivering the manual.`,
         unresolvedVariable: (varPath) =>
           `Unknown or empty variable: "{{${varPath}}}". Check handover.yaml.`,
+        multilineVariableValue: (varPath) =>
+          `Variable "{{${varPath}}}" contains line breaks and cannot be used inline.`,
         templatePlaceholder: (placeholder) =>
           `Unfilled template placeholder: "${placeholder}". Replace it with the real value before delivering the manual.`,
         groupedTemplatePlaceholders: (count, examples) =>

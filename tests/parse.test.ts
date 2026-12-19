@@ -92,6 +92,41 @@ sin cerrar
     expect(parsed.problems.some((p) => p.line === 5 && /Unclosed fenced code block/.test(p.message))).toBe(true);
   });
 
+  it('F8: accepts ~~~ fences and requires matching fence character and length', () => {
+    const md = `# Manual
+
+~~~~md
+## no es heading
+~~~
+sigue dentro
+~~~~
+
+~~~yaml
+key: value
+~~~
+
+\`\`\`
+sin cerrar con tilde
+~~~
+`;
+    const parsed = parseManual(md);
+    const codeBlocks = parsed.blocks.filter((b) => b.type === 'code_block');
+    expect(codeBlocks).toHaveLength(3);
+    expect(codeBlocks[0]).toEqual({
+      type: 'code_block',
+      language: 'md',
+      line: 3,
+      lines: ['## no es heading', '~~~', 'sigue dentro'],
+    });
+    expect(codeBlocks[1]).toEqual({
+      type: 'code_block',
+      language: 'yaml',
+      line: 9,
+      lines: ['key: value'],
+    });
+    expect(parsed.problems.some((p) => p.line === 13 && /Unclosed fenced code block/.test(p.message))).toBe(true);
+  });
+
   it('strips heading {#id} into anchor and detects duplicates and broken internal links', () => {
     const md = `# Manual
 

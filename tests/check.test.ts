@@ -449,8 +449,8 @@ describe('handover check', () => {
     fs.writeFileSync(path.join(aeDir, 'manual.md'), '# Acta\n\n## 1. Resumen\n\nOk.\n', 'utf8');
     await buildPackage(pkgDir);
 
-    // Touch markdown source -> stale
-    bumpMtime(path.join(ivfDir, 'manual.md'));
+    // Modify markdown source -> stale
+    fs.appendFileSync(path.join(ivfDir, 'manual.md'), '\nCambio.\n', 'utf8');
     const staleMdIo = createCaptureIo();
     expect(await runCli(['check', '--json', '--dir', pkgDir], { io: staleMdIo.io })).toBe(1);
     expect(
@@ -462,9 +462,9 @@ describe('handover check', () => {
       ),
     ).toBe(true);
 
-    // Rebuild, then touch handover.yaml -> both stale
+    // Rebuild, then modify handover.yaml -> both stale
     await buildPackage(pkgDir);
-    bumpMtime(path.join(pkgDir, 'handover.yaml'));
+    fs.appendFileSync(path.join(pkgDir, 'handover.yaml'), '# cambio\n', 'utf8');
     const staleManifestIo = createCaptureIo();
     expect(await runCli(['check', '--json', '--dir', pkgDir], { io: staleManifestIo.io })).toBe(1);
     const staleIssues = parseJsonIssues(staleManifestIo.logs);
@@ -740,5 +740,195 @@ describe('handover check', () => {
     expect(await runCli(['check', '--dir', pkgDir], { io: finalStatusIo.io })).toBe(1);
     expect(finalStatusIo.errors.filter((e) => e.includes('[template-placeholder]'))).toHaveLength(4);
     expect(finalStatusIo.errors.filter((e) => e.includes('[unresolved-marker]'))).toHaveLength(4);
+  });
+
+  it('F1: detects unresolved markers in delivery and documents[] (title, audience)', async () => {
+    const { repoDir, commitA } = initGitRepo();
+    const pkgDir = path.join(repoDir, 'docs', 'handover');
+    const docDir = path.join(pkgDir, 'documents', 'informe-verificacion');
+    fs.mkdirSync(docDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(pkgDir, 'handover.yaml'),
+      `locale: es
+brand:
+  primaryColor: "#1F4E79"
+  font: Calibri
+delivery:
+  codePrefix: TEST
+  product:
+    name: "Sistema TODO"
+    version: "1.0"
+  source:
+    repo: "../.."
+    commit: "${commitA}"
+  client:
+    organization: "Cliente [por confirmar]"
+    representative:
+      name: "Nombre por confirmar"
+      role: "TBD"
+  provider:
+    name: "Equipo Dev"
+    members: []
+  dates:
+    delivery: 2026-12-18
+documents:
+  - type: informe-verificacion
+    version: "1.0"
+    status: draft
+    title: "Informe <Titulo>"
+    audience: "Área TBD"
+`,
+      'utf8',
+    );
+    fs.writeFileSync(path.join(docDir, 'manual.md'), '# Informe\n\n## 1. Resumen\n\nOk.\n', 'utf8');
+    await buildPackage(pkgDir);
+
+    const draftIo = createCaptureIo();
+    expect(await runCli(['check', '--json', '--dir', pkgDir], { io: draftIo.io })).toBe(0);
+    const draftIssues = parseJsonIssues(draftIo.logs).filter((i) => i.code === 'manifest-placeholder');
+    expect(draftIssues.every((i) => i.level === 'warning')).toBe(true);
+    expect(draftIssues.some((i) => i.message.includes('delivery.product.name') && i.message.includes('TODO'))).toBe(true);
+    expect(draftIssues.some((i) => i.message.includes('delivery.client.organization') && i.message.includes('[por confirmar]'))).toBe(true);
+    expect(draftIssues.some((i) => i.message.includes('delivery.client.representative.name') && i.message.includes('por confirmar'))).toBe(true);
+    expect(draftIssues.some((i) => i.message.includes('delivery.client.representative.role') && i.message.includes('TBD'))).toBe(true);
+    expect(draftIssues.some((i) => i.message.includes('documents[0].title') && i.message.includes('<Titulo>'))).toBe(true);
+    expect(draftIssues.some((i) => i.message.includes('documents[0].audience') && i.message.includes('TBD'))).toBe(true);
+
+    const finalIo = createCaptureIo();
+    expect(await runCli(['check', '--final', '--json', '--dir', pkgDir], { io: finalIo.io })).toBe(1);
+    const finalIssues = parseJsonIssues(finalIo.logs).filter((i) => i.code === 'manifest-placeholder');
+    expect(finalIssues.length).toBe(draftIssues.length);
+    expect(finalIssues.every((i) => i.level === 'error')).toBe(true);
+  });
+
+  it('F4: reports all findings schema problems alongside missing fix.commit and still validates valid entries', async () => {
+    const { repoDir, commitA } = initGitRepo();
+    const pkgDir = path.join(repoDir, 'docs', 'handover');
+    const docDir = path.join(pkgDir, 'documents', 'informe-verificacion');
+    fs.mkdirSync(docDir, { recursive: true });
+    fs.writeFileSync(path.join(pkgDir, 'handover.yaml'), makeManifest({ commit: commitA }), 'utf8');
+    fs.writeFileSync(
+      path.join(docDir, 'manual.md'),
+      '# Informe\n\n## 1. Resumen\n\nVer H-001 y H-999.\n',
+      'utf8',
+    );
+    await buildPackage(pkgDir);
+    writeFindings(
+      pkgDir,
+      `- id: H-001
+  title: "Bloqueante abierto"
+  severity: blocker
+  where: "Login"
+  found: { date: 2026-12-16 }
+  status: open
+- id: H-002
+  title: "Severidad mala"
+  severity: critical
+  where: "Perfil"
+  found: { date: 2026-12-16 }
+  status: open
+- id: H-004
+  title: "Sin fix.commit"
+  severity: high
+  where: "App"
+  found: { date: 2026-12-16 }
+  status: fixed
+  fix: { ref: "PR #4" }
+`,
+    );
+
+    const io = createCaptureIo();
+    expect(await runCli(['check', '--json', '--dir', pkgDir], { io: io.io })).toBe(1);
+    const issues = parseJsonIssues(io.logs);
+
+    expect(issues.some((i) => i.code === 'finding-fix-commit-missing' && i.message.includes('H-004'))).toBe(true);
+    expect(issues.some((i) => i.code === 'findings-invalid' && i.message.includes('severity'))).toBe(true);
+    expect(issues.some((i) => i.code === 'blocker-finding-open' && i.message.includes('H-001'))).toBe(true);
+    expect(issues.some((i) => i.code === 'unknown-finding-ref' && i.message.includes('H-999'))).toBe(true);
+    expect(issues.some((i) => i.code === 'unknown-finding-ref' && i.message.includes('H-001'))).toBe(false);
+  });
+
+  it('F5: tracks build input sha256 hashes including resolved figures outside assets/, deletions, and new numbered .md files', async () => {
+    const { repoDir, commitA } = initGitRepo();
+    const pkgDir = path.join(repoDir, 'docs', 'handover');
+    const docDir = path.join(pkgDir, 'documents', 'informe-verificacion');
+    const sharedDir = path.join(pkgDir, 'shared');
+    fs.mkdirSync(docDir, { recursive: true });
+    fs.mkdirSync(sharedDir, { recursive: true });
+    fs.writeFileSync(path.join(pkgDir, 'handover.yaml'), makeManifest({ commit: commitA }), 'utf8');
+
+    // Minimal valid 1x1 PNG
+    const png1 = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+      'base64',
+    );
+    const png2 = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+      'base64',
+    );
+    const externalImg = path.join(sharedDir, 'diagram.png');
+    fs.writeFileSync(externalImg, png1);
+
+    fs.writeFileSync(
+      path.join(docDir, '01-intro.md'),
+      '# Informe\n\n## 1. Resumen\n\n![Diagrama](../../shared/diagram.png)\n',
+      'utf8',
+    );
+    fs.writeFileSync(path.join(docDir, '02-detalle.md'), '## 2. Detalle\n\nTexto.\n', 'utf8');
+    await buildPackage(pkgDir);
+
+    const pkg = loadPackage(pkgDir);
+    const outPath = path.join(docDir, 'dist', getDocumentOutputFilename(pkg.documents[0], pkg.mode));
+    expect(fs.existsSync(`${outPath}.inputs.json`)).toBe(true);
+
+    // Touching file without changing bytes is NOT stale (hashes decide)
+    bumpMtime(path.join(docDir, '01-intro.md'));
+    const touchIo = createCaptureIo();
+    expect(await runCli(['check', '--json', '--dir', pkgDir], { io: touchIo.io })).toBe(0);
+    expect(parseJsonIssues(touchIo.logs).some((i) => i.code === 'doc-stale')).toBe(false);
+
+    // Modifying figure image outside assets/ -> stale
+    fs.writeFileSync(externalImg, png2);
+    const modImgIo = createCaptureIo();
+    expect(await runCli(['check', '--json', '--dir', pkgDir], { io: modImgIo.io })).toBe(1);
+    expect(
+      parseJsonIssues(modImgIo.logs).some(
+        (i) => i.code === 'doc-stale' && i.message.includes('shared/diagram.png'),
+      ),
+    ).toBe(true);
+
+    // Rebuild, then delete numbered .md -> stale
+    await buildPackage(pkgDir);
+    const part2 = path.join(docDir, '02-detalle.md');
+    fs.unlinkSync(part2);
+    const delMdIo = createCaptureIo();
+    expect(await runCli(['check', '--json', '--dir', pkgDir], { io: delMdIo.io })).toBe(1);
+    expect(
+      parseJsonIssues(delMdIo.logs).some(
+        (i) => i.code === 'doc-stale' && i.message.includes('02-detalle.md'),
+      ),
+    ).toBe(true);
+
+    // Rebuild, then add a new numbered .md -> stale
+    await buildPackage(pkgDir);
+    fs.writeFileSync(path.join(docDir, '03-extra.md'), '## 3. Extra\n\nNuevo.\n', 'utf8');
+    const addMdIo = createCaptureIo();
+    expect(await runCli(['check', '--json', '--dir', pkgDir], { io: addMdIo.io })).toBe(1);
+    expect(
+      parseJsonIssues(addMdIo.logs).some(
+        (i) => i.code === 'doc-stale' && i.message.includes('03-extra.md'),
+      ),
+    ).toBe(true);
+
+    // Rebuild, then delete external figure image -> stale
+    await buildPackage(pkgDir);
+    fs.unlinkSync(externalImg);
+    const delImgIo = createCaptureIo();
+    expect(await runCli(['check', '--json', '--dir', pkgDir], { io: delImgIo.io })).toBe(1);
+    expect(
+      parseJsonIssues(delImgIo.logs).some(
+        (i) => i.code === 'doc-stale' && i.message.includes('shared/diagram.png'),
+      ),
+    ).toBe(true);
   });
 });

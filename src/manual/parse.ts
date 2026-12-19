@@ -372,7 +372,7 @@ function splitTableRow(row: string): string[] {
 function isBodyStart(trimmed: string): boolean {
   return (
     trimmed.startsWith('## ') ||
-    trimmed.startsWith('```') ||
+    /^(`{3,}|~{3,})/.test(trimmed) ||
     trimmed === '[[TOC]]' ||
     trimmed === '[[FIGURAS]]' ||
     trimmed === '[[FIGURES]]' ||
@@ -532,16 +532,21 @@ export function parseManual(markdown: string): ParsedManual {
       continue;
     }
 
-    if (trimmed.startsWith('```')) {
+    const fenceMatch = /^(`{3,}|~{3,})/.exec(trimmed);
+    if (fenceMatch) {
       flushPara();
       warnDanglingTableCaption();
-      const language = trimmed.slice(3).trim() || undefined;
+      const fenceMarker = fenceMatch[1];
+      const fenceChar = fenceMarker[0];
+      const fenceLen = fenceMarker.length;
+      const closeFenceRe = new RegExp(`^${fenceChar}{${fenceLen},}\\s*$`);
+      const language = trimmed.slice(fenceLen).trim() || undefined;
       const codeLines: string[] = [];
       const startLine = lineNum;
       i++;
       let closed = false;
       while (i < lines.length) {
-        if (lines[i].trim().startsWith('```')) {
+        if (closeFenceRe.test(lines[i].trim())) {
           closed = true;
           i++;
           break;

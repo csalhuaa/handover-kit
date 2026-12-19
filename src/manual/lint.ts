@@ -251,7 +251,7 @@ const UNRESOLVED_MARKER_PATTERNS: RegExp[] = [
   /\btodo:/gi,
 ];
 
-function findUnresolvedMarkersOnLine(line: string): string[] {
+export function findUnresolvedMarkersOnLine(line: string): string[] {
   const matches: string[] = [];
   const coveredRanges: Array<[number, number]> = [];
 

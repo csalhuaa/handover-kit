@@ -364,6 +364,29 @@ describe('results parsing & import', () => {
     expect(() => parseTestResults('not json or xml', 'bad.txt')).toThrowError(ResultsError);
   });
 
+  it('F2: counts direct testcase children of a suite that also has nested testsuites without double counting', () => {
+    const xml =
+      '<testsuite name="root" tests="3" failures="1"><testcase name="direct"><failure message="boom"/></testcase><testsuite name="nested" tests="2" failures="0"><testcase name="n1"/><testcase name="n2"/></testsuite></testsuite>';
+    expect(parseTestResults(xml, 'mixed.xml')).toEqual({
+      format: 'junit',
+      total: 3,
+      passed: 2,
+      failed: 1,
+      skipped: 0,
+    });
+  });
+
+  it('F3: parses JUnit tags whose quoted attribute values contain ">"', () => {
+    const xml = '<testsuite name="A -> B" tests="5" failures="1"><testcase name="t1"/></testsuite>';
+    expect(parseTestResults(xml, 'arrow.xml')).toEqual({
+      format: 'junit',
+      total: 5,
+      passed: 4,
+      failed: 1,
+      skipped: 0,
+    });
+  });
+
   it('imports results with real git HEAD commit and dirty flag via CLI', async () => {
     const { repoDir, commit } = initTempGitRepo();
     const pkgDir = path.join(repoDir, 'docs', 'handover');

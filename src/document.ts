@@ -270,12 +270,26 @@ function replaceVariablesOnLine(
   context: VariableContext,
   locale: Locale,
   errors: VariableIssue[],
+  commentState?: { inComment: boolean },
+  rejectMultiline = false,
 ): string {
   const lintStrings = getStrings(locale).lint;
   let out = '';
   let i = 0;
 
   while (i < line.length) {
+    if (commentState?.inComment) {
+      const end = line.indexOf('-->', i);
+      if (end === -1) {
+        out += line.slice(i);
+        return out;
+      }
+      out += line.slice(i, end + 3);
+      commentState.inComment = false;
+      i = end + 3;
+      continue;
+    }
+
     const ch = line[i];
 
     // Inline code span: preserve verbatim
@@ -310,6 +324,14 @@ function replaceVariablesOnLine(
       continue;
     }
 
+    // HTML comment: preserve verbatim and skip variables inside
+    if (commentState && ch === '<' && line.startsWith('<!--', i)) {
+      out += '<!--';
+      commentState.inComment = true;
+      i += 4;
+      continue;
+    }
+
     // Escaped literal: \{{ -> {{
     if (ch === '\\' && line[i + 1] === '{' && line[i + 2] === '{') {
       out += '{{';
@@ -325,7 +347,18 @@ function replaceVariablesOnLine(
         if (rawPath.length > 0) {
           const resolved = resolveVariablePath(rawPath, context);
           if (resolved !== undefined) {
-            out += resolved;
+            if (rejectMultiline && /[\r\n]/.test(resolved)) {
+              const loc = getLoc();
+              errors.push({
+                file: loc.file,
+                line: loc.line,
+                path: rawPath,
+                message: lintStrings.messages.multilineVariableValue(rawPath),
+              });
+              out += line.slice(i, closeIdx + 2);
+            } else {
+              out += resolved;
+            }
           } else {
             const loc = getLoc();
             errors.push({
@@ -374,27 +407,30 @@ export function resolveVariables(
 
   let codeFenceChar: string | null = null;
   let codeFenceLen = 0;
+  const commentState = { inComment: false };
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
-    const trimmed = line.trim();
-    const fenceMatch = /^(`{3,}|~{3,})/.exec(trimmed);
+    if (!commentState.inComment) {
+      const trimmed = line.trim();
+      const fenceMatch = /^(`{3,}|~{3,})/.exec(trimmed);
 
-    if (fenceMatch) {
-      const marker = fenceMatch[1];
-      if (!codeFenceChar) {
-        codeFenceChar = marker[0];
-        codeFenceLen = marker.length;
-      } else if (
-        marker[0] === codeFenceChar &&
-        marker.length >= codeFenceLen &&
-        new RegExp(`^${codeFenceChar}{${codeFenceLen},}\\s*$`).test(trimmed)
-      ) {
-        codeFenceChar = null;
-        codeFenceLen = 0;
+      if (fenceMatch) {
+        const marker = fenceMatch[1];
+        if (!codeFenceChar) {
+          codeFenceChar = marker[0];
+          codeFenceLen = marker.length;
+        } else if (
+          marker[0] === codeFenceChar &&
+          marker.length >= codeFenceLen &&
+          new RegExp(`^${codeFenceChar}{${codeFenceLen},}\\s*$`).test(trimmed)
+        ) {
+          codeFenceChar = null;
+          codeFenceLen = 0;
+        }
+        outLines.push(line);
+        continue;
       }
-      outLines.push(line);
-      continue;
     }
 
     if (codeFenceChar) {
@@ -413,6 +449,8 @@ export function resolveVariables(
         context,
         locale,
         errors,
+        commentState,
+        true,
       ),
     );
   }

@@ -107,7 +107,7 @@ function parseJunitXml(content: string, sourceFile: string, locale: Locale): Par
     .replace(/<!\[CDATA\[[\s\S]*?\]\]>/g, '')
     .replace(/<\?[\s\S]*?\?>/g, '');
 
-  const tagRe = /<(\/?)(testsuites|testsuite|testcase|failure|error|skipped)\b([^>]*)>/gi;
+  const tagRe = /<(\/?)(testsuites|testsuite|testcase|failure|error|skipped)\b((?:"[^"]*"|'[^']*'|[^>"'])*)>/gi;
   const stack: JunitSuiteFrame[] = [];
   let seenAnySuite = false;
   let rootTestsuitesAttrs: Record<string, string> | undefined;
@@ -142,6 +142,13 @@ function parseJunitXml(content: string, sourceFile: string, locale: Locale): Par
       totalTimeSec += timeAttr;
       hasTime = true;
     }
+  };
+
+  const accumulateDirectCases = (frame: JunitSuiteFrame) => {
+    total += frame.caseCount;
+    failures += frame.failureCount;
+    errors += frame.errorCount;
+    skipped += frame.skippedCount;
   };
 
   let match: RegExpExecArray | null;
@@ -180,8 +187,12 @@ function parseJunitXml(content: string, sourceFile: string, locale: Locale): Par
         }
       } else {
         const frame = stack.pop();
-        if (frame && !frame.hasChildSuite) {
-          accumulateLeaf(frame);
+        if (frame) {
+          if (frame.hasChildSuite) {
+            accumulateDirectCases(frame);
+          } else {
+            accumulateLeaf(frame);
+          }
         }
       }
       continue;
@@ -206,7 +217,9 @@ function parseJunitXml(content: string, sourceFile: string, locale: Locale): Par
   // Handle unclosed <testsuite> frames gracefully if XML was slightly truncated
   while (stack.length > 0) {
     const frame = stack.pop()!;
-    if (!frame.hasChildSuite) {
+    if (frame.hasChildSuite) {
+      accumulateDirectCases(frame);
+    } else {
       accumulateLeaf(frame);
     }
   }

@@ -1,7 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { checkPackage, groupCheckIssues, type CheckIssue } from './check.js';
+import {
+  checkPackage,
+  groupCheckIssues,
+  writeBuildInputsManifest,
+  type CheckIssue,
+} from './check.js';
 import { ConfigError, loadConfig, type HandoverConfig, type Locale } from './config.js';
 import {
   listDocumentMarkdownFiles,
@@ -637,6 +642,22 @@ export async function runNew(args: string[], deps: CliDeps = {}): Promise<number
   return 0;
 }
 
+function rewriteMigratedLogoPath(
+  logo: string | undefined,
+  configDir: string,
+  legacyManualDir: string,
+): string | undefined {
+  if (!logo) {
+    return logo;
+  }
+  const resolvedLogo = path.resolve(configDir, logo);
+  const relToLegacy = path.relative(legacyManualDir, resolvedLogo);
+  if (relToLegacy !== '' && !relToLegacy.startsWith('..') && !path.isAbsolute(relToLegacy)) {
+    return path.posix.join('documents/manual-usuario', relToLegacy.replace(/\\/g, '/'));
+  }
+  return logo;
+}
+
 export async function runMigrate(args: string[], deps: CliDeps = {}): Promise<number> {
   const io = deps.io ?? DEFAULT_IO;
   const { dir, help } = parseDirOnlyArgs('migrate', args, 'es');
@@ -665,22 +686,66 @@ export async function runMigrate(args: string[], deps: CliDeps = {}): Promise<nu
     return 1;
   }
 
-  if (fs.existsSync(legacyManualDir) && fs.existsSync(targetManualDir)) {
+  const hasLegacyManual = fs.existsSync(legacyManualDir);
+  if (hasLegacyManual && fs.existsSync(targetManualDir)) {
     io.error(cli.migrateTargetExists(targetManualDir));
     return 1;
   }
 
-  const manifestYaml = buildManifestYamlFromLegacy(config);
-  fs.writeFileSync(manifestPath, manifestYaml, 'utf8');
-  fs.unlinkSync(legacyConfigPath);
-  io.log(cli.migrateMoved(legacyConfigPath, manifestPath));
+  const createdDocumentsDir = hasLegacyManual && !fs.existsSync(targetDocumentsDir);
+  const rewrittenLogo = hasLegacyManual
+    ? rewriteMigratedLogoPath(config.brand.logo, configDir, legacyManualDir)
+    : config.brand.logo;
+  const migratedConfig =
+    rewrittenLogo !== config.brand.logo
+      ? { ...config, brand: { ...config.brand, logo: rewrittenLogo } }
+      : config;
+  const manifestYaml = buildManifestYamlFromLegacy(migratedConfig);
 
-  if (fs.existsSync(legacyManualDir)) {
-    fs.mkdirSync(targetDocumentsDir, { recursive: true });
-    fs.renameSync(legacyManualDir, targetManualDir);
-    io.log(cli.migrateMoved(legacyManualDir, targetManualDir));
+  let movedManual = false;
+  let wroteManifest = false;
+  try {
+    if (hasLegacyManual) {
+      fs.mkdirSync(targetDocumentsDir, { recursive: true });
+      fs.renameSync(legacyManualDir, targetManualDir);
+      movedManual = true;
+    }
+
+    fs.writeFileSync(manifestPath, manifestYaml, 'utf8');
+    wroteManifest = true;
+
+    fs.unlinkSync(legacyConfigPath);
+  } catch (err) {
+    if (wroteManifest) {
+      try {
+        fs.unlinkSync(manifestPath);
+      } catch {
+        // best-effort rollback
+      }
+    }
+    if (movedManual) {
+      try {
+        fs.renameSync(targetManualDir, legacyManualDir);
+        if (createdDocumentsDir) {
+          fs.rmdirSync(targetDocumentsDir);
+        }
+      } catch {
+        // best-effort rollback
+      }
+    } else if (createdDocumentsDir) {
+      try {
+        fs.rmdirSync(targetDocumentsDir);
+      } catch {
+        // best-effort rollback
+      }
+    }
+    throw err;
   }
 
+  if (movedManual) {
+    io.log(cli.migrateMoved(legacyManualDir, targetManualDir));
+  }
+  io.log(cli.migrateMoved(legacyConfigPath, manifestPath));
   io.log(cli.migrateDone(manifestPath));
   return 0;
 }
@@ -953,6 +1018,7 @@ export async function runBuild(args: string[], deps: CliDeps = {}): Promise<numb
 
     fs.mkdirSync(path.dirname(outPath), { recursive: true });
     fs.writeFileSync(outPath, buffer);
+    writeBuildInputsManifest(outPath, pkg, doc, source, parsed);
 
     io.log(cli.buildSuccess(outPath, parsed.counts));
 

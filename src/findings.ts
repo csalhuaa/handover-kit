@@ -20,7 +20,7 @@ const stringOrDateSchema = z.union([
   z.date().transform((d) => d.toISOString().slice(0, 10)),
 ]);
 
-function createFindingSchema(locale: Locale) {
+export function createFindingSchema(locale: Locale) {
   const v = getStrings(locale).findings.validation;
   return z
     .object({

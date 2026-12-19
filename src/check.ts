@@ -1,14 +1,26 @@
 import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import YAML, { isMap, isNode, isSeq, LineCounter } from 'yaml';
 import type { Locale } from './config.js';
-import { loadDocumentSource, prepareDocument } from './document.js';
-import { FINDINGS_FILENAME, FindingsError, loadFindings, type Finding } from './findings.js';
+import { loadDocumentSource, prepareDocument, type DocumentSource } from './document.js';
+import {
+  createFindingSchema,
+  FINDINGS_FILENAME,
+  FindingsError,
+  loadFindings,
+  type Finding,
+} from './findings.js';
 import { getStrings } from './i18n.js';
-import { getDocumentOutputFilename, type LoadedPackage } from './manifest.js';
-import { findTemplatePlaceholdersOnLine, lintManual } from './manual/lint.js';
+import { getDocumentOutputFilename, type LoadedPackage, type ResolvedDocument } from './manifest.js';
+import {
+  findTemplatePlaceholdersOnLine,
+  findUnresolvedMarkersOnLine,
+  lintManual,
+} from './manual/lint.js';
+import { resolveFigureImagePath, type ParsedManual } from './manual/parse.js';
 import {
   RESULTS_DIRNAME,
   storedTestResultSchema,
@@ -145,52 +157,105 @@ function inspectFindings(
     return { findings, loadFailed: false, lineNumbers, issues: [] };
   } catch (err) {
     const cStrings = getStrings(locale).check;
+    const vStrings = getStrings(locale).findings.validation;
     const issues: CheckIssue[] = [];
-    let foundSpecificMissingFixCommit = false;
 
     if (parsedYaml && parsedYaml.doc.errors.length === 0 && isSeq(parsedYaml.doc.contents)) {
       const rawItems = parsedYaml.doc.toJS();
       if (Array.isArray(rawItems)) {
+        const findingSchema = createFindingSchema(locale);
+        const validFindings: Finding[] = [];
+        const seenIds = new Map<string, number | undefined>();
+
         rawItems.forEach((rawItem, idx) => {
-          if (rawItem && typeof rawItem === 'object' && !Array.isArray(rawItem)) {
-            const obj = rawItem as Record<string, unknown>;
-            if (obj.status === 'fixed') {
-              const fix = obj.fix;
-              const hasCommit =
-                fix !== null &&
-                typeof fix === 'object' &&
-                !Array.isArray(fix) &&
-                typeof (fix as Record<string, unknown>).commit === 'string' &&
-                ((fix as Record<string, unknown>).commit as string).trim().length > 0;
-              if (!hasCommit) {
-                foundSpecificMissingFixCommit = true;
-                const id = typeof obj.id === 'string' ? obj.id : `#${idx + 1}`;
-                const line = getLineForPath(parsedYaml.doc, parsedYaml.lineCounter, [idx, 'fix']);
-                issues.push({
-                  code: 'finding-fix-commit-missing',
-                  level: 'error',
-                  area: 'findings',
-                  file: FINDINGS_FILENAME,
-                  ...(line !== undefined ? { line } : {}),
-                  message: cStrings.findingFixCommitMissing(id),
-                });
-              }
+          const obj =
+            rawItem && typeof rawItem === 'object' && !Array.isArray(rawItem)
+              ? (rawItem as Record<string, unknown>)
+              : null;
+          const id = obj && typeof obj.id === 'string' ? obj.id : `#${idx + 1}`;
+          let reportedMissingFixCommit = false;
+
+          if (obj && obj.status === 'fixed') {
+            const fix = obj.fix;
+            const hasCommit =
+              fix !== null &&
+              typeof fix === 'object' &&
+              !Array.isArray(fix) &&
+              typeof (fix as Record<string, unknown>).commit === 'string' &&
+              ((fix as Record<string, unknown>).commit as string).trim().length > 0;
+            if (!hasCommit) {
+              reportedMissingFixCommit = true;
+              const line = getLineForPath(parsedYaml.doc, parsedYaml.lineCounter, [idx, 'fix']);
+              issues.push({
+                code: 'finding-fix-commit-missing',
+                level: 'error',
+                area: 'findings',
+                file: FINDINGS_FILENAME,
+                ...(line !== undefined ? { line } : {}),
+                message: cStrings.findingFixCommitMissing(id),
+              });
             }
           }
+
+          const parsed = findingSchema.safeParse(rawItem);
+          if (parsed.success) {
+            if (seenIds.has(parsed.data.id)) {
+              const line = getLineForPath(parsedYaml.doc, parsedYaml.lineCounter, [idx, 'id']);
+              issues.push({
+                code: 'findings-invalid',
+                level: 'error',
+                area: 'findings',
+                file: FINDINGS_FILENAME,
+                ...(line !== undefined ? { line } : {}),
+                message: vStrings.duplicateId(parsed.data.id, seenIds.get(parsed.data.id)),
+              });
+            } else {
+              seenIds.set(
+                parsed.data.id,
+                getLineForPath(parsedYaml.doc, parsedYaml.lineCounter, [idx, 'id']),
+              );
+              validFindings.push(parsed.data);
+            }
+            return;
+          }
+
+          for (const issue of parsed.error.issues) {
+            const fieldPath = issue.path.join('.');
+            const isMissingFixCustom =
+              reportedMissingFixCommit &&
+              issue.code === 'custom' &&
+              (fieldPath === 'fix' || fieldPath === 'fix.commit');
+            if (isMissingFixCustom) {
+              continue;
+            }
+            const line = getLineForPath(parsedYaml.doc, parsedYaml.lineCounter, [
+              idx,
+              ...issue.path,
+            ]);
+            const fullField = fieldPath ? `${idx}.${fieldPath}` : `${idx}`;
+            issues.push({
+              code: 'findings-invalid',
+              level: 'error',
+              area: 'findings',
+              file: FINDINGS_FILENAME,
+              ...(line !== undefined ? { line } : {}),
+              message: `${fullField}: ${issue.message}`,
+            });
+          }
         });
+
+        return { findings: validFindings, loadFailed: false, lineNumbers, issues };
       }
     }
 
-    if (!foundSpecificMissingFixCommit) {
-      const msg = err instanceof FindingsError ? err.message : String(err);
-      issues.push({
-        code: 'findings-invalid',
-        level: 'error',
-        area: 'findings',
-        file: FINDINGS_FILENAME,
-        message: msg,
-      });
-    }
+    const msg = err instanceof FindingsError ? err.message : String(err);
+    issues.push({
+      code: 'findings-invalid',
+      level: 'error',
+      area: 'findings',
+      file: FINDINGS_FILENAME,
+      message: msg,
+    });
 
     return { findings: [], loadFailed: true, lineNumbers, issues };
   }
@@ -274,12 +339,127 @@ function listFilesRecursiveAbs(rootDir: string): string[] {
   return out;
 }
 
+export const INPUTS_MANIFEST_SUFFIX = '.inputs.json';
+
+export interface BuildInputsManifest {
+  inputs: Record<string, string>;
+}
+
+function hashFileSha256(absPath: string): string {
+  return createHash('sha256').update(fs.readFileSync(absPath)).digest('hex');
+}
+
+export function collectDocumentInputs(
+  pkg: LoadedPackage,
+  doc: ResolvedDocument,
+  source: DocumentSource | null,
+  parsed?: ParsedManual,
+): Record<string, string> {
+  const candidateSet = new Set<string>();
+  const addFile = (absPath: string) => {
+    const resolved = path.resolve(absPath);
+    if (fs.existsSync(resolved) && fs.statSync(resolved).isFile()) {
+      candidateSet.add(resolved);
+    }
+  };
+
+  if (source) {
+    for (const rel of source.files) {
+      addFile(path.join(pkg.dir, rel));
+    }
+  }
+  for (const absPath of listFilesRecursiveAbs(path.join(doc.dir, 'assets'))) {
+    addFile(absPath);
+  }
+  if (parsed) {
+    for (const block of parsed.blocks) {
+      if (block.type === 'figure') {
+        for (const img of block.images) {
+          addFile(resolveFigureImagePath(doc.dir, img.path));
+        }
+      }
+    }
+  }
+  addFile(pkg.configPath);
+  addFile(path.join(pkg.dir, FINDINGS_FILENAME));
+
+  const resultsDir = path.join(pkg.dir, RESULTS_DIRNAME);
+  if (fs.existsSync(resultsDir) && fs.statSync(resultsDir).isDirectory()) {
+    for (const entry of fs.readdirSync(resultsDir, { withFileTypes: true })) {
+      if (entry.isFile() && entry.name.toLowerCase().endsWith('.json')) {
+        addFile(path.join(resultsDir, entry.name));
+      }
+    }
+  }
+  if (pkg.config.brand.logo) {
+    addFile(path.resolve(pkg.dir, pkg.config.brand.logo));
+  }
+
+  const inputs: Record<string, string> = {};
+  const sorted = [...candidateSet]
+    .map((absPath) => ({
+      absPath,
+      relPath: path.relative(pkg.dir, absPath).replace(/\\/g, '/'),
+    }))
+    .sort((a, b) => (a.relPath < b.relPath ? -1 : a.relPath > b.relPath ? 1 : 0));
+
+  for (const { absPath, relPath } of sorted) {
+    inputs[relPath] = hashFileSha256(absPath);
+  }
+  return inputs;
+}
+
+export function writeBuildInputsManifest(
+  outPath: string,
+  pkg: LoadedPackage,
+  doc: ResolvedDocument,
+  source: DocumentSource,
+  parsed: ParsedManual,
+): void {
+  const manifest: BuildInputsManifest = {
+    inputs: collectDocumentInputs(pkg, doc, source, parsed),
+  };
+  fs.writeFileSync(`${outPath}${INPUTS_MANIFEST_SUFFIX}`, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
+}
+
+function readBuildInputsManifest(outPath: string): BuildInputsManifest | null {
+  const inputsPath = `${outPath}${INPUTS_MANIFEST_SUFFIX}`;
+  if (!fs.existsSync(inputsPath)) {
+    return null;
+  }
+  try {
+    const raw = JSON.parse(fs.readFileSync(inputsPath, 'utf8')) as unknown;
+    if (
+      raw &&
+      typeof raw === 'object' &&
+      !Array.isArray(raw) &&
+      'inputs' in raw &&
+      raw.inputs &&
+      typeof raw.inputs === 'object' &&
+      !Array.isArray(raw.inputs)
+    ) {
+      const entries = Object.entries(raw.inputs as Record<string, unknown>);
+      if (entries.every(([, v]) => typeof v === 'string')) {
+        return { inputs: raw.inputs as Record<string, string> };
+      }
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 function findNewestSource(
   pkg: LoadedPackage,
   sourceAbsFiles: string[],
   assetsDir: string,
+  figureAbsFiles: string[] = [],
 ): { relPath: string; mtimeMs: number } | null {
-  const candidates: string[] = [...sourceAbsFiles, ...listFilesRecursiveAbs(assetsDir)];
+  const candidates: string[] = [
+    ...sourceAbsFiles,
+    ...listFilesRecursiveAbs(assetsDir),
+    ...figureAbsFiles,
+  ];
   if (fs.existsSync(pkg.configPath)) {
     candidates.push(pkg.configPath);
   }
@@ -311,6 +491,50 @@ function findNewestSource(
     }
   }
   return newest;
+}
+
+function detectStaleOutput(
+  pkg: LoadedPackage,
+  doc: ResolvedDocument,
+  outPath: string,
+  source: DocumentSource | null,
+  parsed?: ParsedManual,
+): string | null {
+  const saved = readBuildInputsManifest(outPath);
+  if (saved) {
+    const current = collectDocumentInputs(pkg, doc, source, parsed);
+    for (const [relPath, oldHash] of Object.entries(saved.inputs)) {
+      if (!(relPath in current) || current[relPath] !== oldHash) {
+        return relPath;
+      }
+    }
+    for (const relPath of Object.keys(current)) {
+      if (!(relPath in saved.inputs)) {
+        return relPath;
+      }
+    }
+    return null;
+  }
+
+  const outMtime = fs.statSync(outPath).mtimeMs;
+  const sourceAbsFiles = source
+    ? source.files.map((rel) => path.join(pkg.dir, rel))
+    : [];
+  const figureAbsFiles: string[] = [];
+  if (parsed) {
+    for (const block of parsed.blocks) {
+      if (block.type === 'figure') {
+        for (const img of block.images) {
+          const abs = resolveFigureImagePath(doc.dir, img.path);
+          if (fs.existsSync(abs) && fs.statSync(abs).isFile()) {
+            figureAbsFiles.push(abs);
+          }
+        }
+      }
+    }
+  }
+  const newest = findNewestSource(pkg, sourceAbsFiles, path.join(doc.dir, 'assets'), figureAbsFiles);
+  return newest && newest.mtimeMs > outMtime ? newest.relPath : null;
 }
 
 function stripHtmlCommentsLine(line: string, state: { inComment: boolean }): string {
@@ -364,7 +588,10 @@ function collectManifestPlaceholders(
 
   const visit = (value: unknown, yamlPath: Array<string | number>) => {
     if (typeof value === 'string') {
-      const matches = findTemplatePlaceholdersOnLine(value);
+      const matches = [
+        ...findTemplatePlaceholdersOnLine(value),
+        ...findUnresolvedMarkersOnLine(value),
+      ];
       if (matches.length > 0) {
         const line = parsedYaml
           ? getLineForPath(parsedYaml.doc, parsedYaml.lineCounter, yamlPath)
@@ -397,6 +624,14 @@ function collectManifestPlaceholders(
   };
 
   visit(pkg.manifest.delivery, ['delivery']);
+  pkg.manifest.documents.forEach((doc, idx) => {
+    if (doc.title !== undefined) {
+      visit(doc.title, ['documents', idx, 'title']);
+    }
+    if (doc.audience !== undefined) {
+      visit(doc.audience, ['documents', idx, 'audience']);
+    }
+  });
   return issues;
 }
 
@@ -645,7 +880,14 @@ export async function checkPackage(options: CheckPackageOptions): Promise<CheckR
     const outPath = path.join(doc.dir, 'dist', outFileName);
     const relOutPath = `${doc.relDir}/dist/${outFileName}`;
 
-    // Rule 5: output exists and is newer than sources
+    const prepared = source
+      ? prepareDocument(pkg, doc, source, {
+          findings: findingsState.findings,
+          results: resultsState.results,
+        })
+      : null;
+
+    // Rule 5: output exists and matches build inputs manifest (or mtime fallback)
     if (!fs.existsSync(outPath)) {
       issues.push({
         code: 'doc-not-built',
@@ -655,23 +897,19 @@ export async function checkPackage(options: CheckPackageOptions): Promise<CheckR
         message: cStrings.docNotBuilt(doc.type, outFileName),
       });
     } else {
-      const outMtime = fs.statSync(outPath).mtimeMs;
-      const sourceAbsFiles = source
-        ? source.files.map((rel) => path.join(pkg.dir, rel))
-        : [];
-      const newest = findNewestSource(pkg, sourceAbsFiles, path.join(doc.dir, 'assets'));
-      if (newest && newest.mtimeMs > outMtime) {
+      const staleInput = detectStaleOutput(pkg, doc, outPath, source, prepared?.parsed);
+      if (staleInput) {
         issues.push({
           code: 'doc-stale',
           level: 'error',
           area: doc.type,
           file: relOutPath,
-          message: cStrings.docStale(doc.type, outFileName, newest.relPath),
+          message: cStrings.docStale(doc.type, outFileName, staleInput),
         });
       }
     }
 
-    if (!source) {
+    if (!source || !prepared) {
       issues.push({
         code: 'doc-source-missing',
         level: 'error',
@@ -683,10 +921,7 @@ export async function checkPackage(options: CheckPackageOptions): Promise<CheckR
     }
 
     // Rule 6: unresolved variables and unknown blocks (reuse build resolver without rendering)
-    const { resolvedMarkdown, parsed, varIssues, blockIssues } = prepareDocument(pkg, doc, source, {
-      findings: findingsState.findings,
-      results: resultsState.results,
-    });
+    const { resolvedMarkdown, parsed, varIssues, blockIssues } = prepared;
 
     for (const err of varIssues) {
       issues.push({
