@@ -1,0 +1,123 @@
+---
+name: manual-usuario
+description: Crea o actualiza el manual de usuario profesional de una aplicación web (Word y PDF, con capturas reales), siguiendo una estructura basada en ISO/IEC/IEEE 26514. Úsalo cuando pidan un manual de usuario, una guía para usuarios finales, documentación de uso por rol, o actualizar las capturas o el contenido de un manual existente.
+---
+
+# Manual de usuario
+
+Produces a user manual for the end users of a web application, with real screenshots and one procedure per task, by role. The output is a Word document (`.docx`) and a PDF ready to hand to the client. Each screenshot keeps a recipe, so the next version can be refreshed with `handover recapture`.
+
+The person asking reviews and approves. You do the work: explore, capture, write, build and check. Write the manual in the language set in `locale`. The examples here are in Spanish.
+
+## Requirements
+
+- The `handover` CLI (handover-kit) and `playwright-cli` installed.
+- The application running, with test data and one test account per role.
+- Credentials only in environment variables, never in files.
+
+## 1. Set up and interview (short, before touching anything)
+
+1. Run `handover init` in the project root. It creates `docs/handover/` from the template. It never overwrites files.
+2. Ask only what the code cannot tell you, in a single round:
+   - Who is the client or organization, and who prepares the manual?
+   - Who are the readers, and what is their technical level?
+   - What is the application URL, and which roles have test accounts?
+   - Are there test data that look real, or must you create them?
+   - What does the manual not cover? For example, installation or external systems.
+   - What document code and version should it carry, and who approves it?
+3. Fill in `docs/handover/handover.config.yaml`: organization, author, `brand` (logo and primary color, if the client has them), `app.baseUrl`, `app.roles`.
+4. Tell the user which environment variables to set for each role. Do not ask them to paste passwords into the chat.
+
+## 2. Inventory from the code
+
+Read routes, menus, role and permission guards, forms and validations. Write down:
+
+- The features of each role, and which tasks all roles share.
+- The exact labels of buttons, menus and fields, as the user sees them.
+- The exact validation and error messages. These feed «Si algo falla» and chapter 8.
+- The system rules, such as states, limits and conditions. These feed chapter 6.
+- The role × action permission matrix, if there is more than one role.
+
+## 3. Plan (approval required)
+
+Map every task to the template chapters (see `docs/handover/manual-usuario/manual.md`):
+
+- **Chapter 3:** tasks common to everyone, written once.
+- **Chapter 4:** the core business workflow, if there is one.
+- **Chapter 5:** tasks specific to each role. Do not repeat what chapters 3 and 4 already cover; reference them.
+
+Show the plan to the user as a table: chapter, task, roles, main screen. Wait for approval before writing.
+
+## 4. Explore and capture, task by task
+
+For each task in the plan:
+
+1. Open the app and log in as the role: `playwright-cli open <baseUrl>`, then fill and click with the roles and labels you see in `playwright-cli snapshot`. Set the window size from the config with `playwright-cli resize 1366 800`.
+2. **Do the task for real** in the app, so you can confirm every step and every message before writing them. Document only what you verified. Never invent features.
+3. Capture each screen the reader needs to recognize.
+   - Save it with `playwright-cli screenshot --filename docs/handover/manual-usuario/assets/<area>-<pantalla>.png`.
+   - Use names that describe what they show, such as `comun-login.png` or `jgp-calendario-mes.png`.
+   - Crop to an element (`screenshot <target>`) for dropdowns, dialogs or banners.
+4. **Write the recipe right away** in `captures/<area>.capture.mjs`: role, path, the steps in `before(page)` that recreate the state (open a modal, pick a tab, fill a field), plus `clip` and `mask` when needed. Use stable Playwright locators (`getByRole`, `getByLabel`, `getByText`), never coordinates. Then check it with `handover recapture --only <nombre>`. A screenshot whose recipe does not reproduce it is not finished.
+   - The login lives in `captures/_login.capture.mjs`.
+   - Images that do not come from the app, such as diagrams, logos or a generated PDF, go in `captures/static.txt`.
+5. **Data in screenshots:** fictitious only. Cover anything sensitive (ID numbers, emails, tokens) with `mask`. Say in chapter 1 that the screenshots use test data.
+
+## 5. Writing
+
+Use the template's 5-block procedure, in this order, in every task:
+
+```markdown
+#### 5.2.1 Programar una visita
+
+**Quién:** Especialista, Jefe de Gestión.
+
+**Antes de empezar:** la institución debe estar registrada (sección 5.3.7).
+
+**Pasos:**
+
+1. En el menú lateral elija «Calendario».
+2. Haga clic en «Nueva visita».
+
+![Formulario de nueva visita](assets/esp-visita-nueva.png)
+
+**Resultado:** la visita aparece en el calendario en estado «Programada».
+
+**Si algo falla:** si aparece «La institución ya tiene una visita ese día», elija otra fecha. Vea más casos en el capítulo 8.
+```
+
+Writing rules:
+
+- Address the reader formally (usted), unless the client asks for "tú". Use the imperative: "Haga clic", "Elija", "Escriba".
+- One action per numbered step. If a step has sub-options, use a second-level list.
+- Put buttons, menus, fields and tabs in «comillas angulares», exactly as they appear on screen. Write menu paths with `→`: «Reportes» → «Fichas Completadas».
+- Name icon-only buttons by the tooltip text.
+- Copy error messages exactly as they appear in the code or on screen.
+- Write in plain language: no technical jargon, and no names of tables, endpoints or code.
+- Each figure goes right after the step it illustrates. Its caption says what it shows, not "Captura 3".
+- Every table has `Tabla: <título>` on the line before it.
+- Callouts: `> **Nota:**` (useful), `> **Importante:**` (to avoid errors or data loss), `> **Atención:**` (risk), `> **Consejo:**` (a shortcut). Use them sparingly.
+- Cross-references by number ("sección 4.2", "tabla 13") are fine. After any reordering, check them with `handover lint --refs`.
+- Chapter 8 collects problems and messages in tables. Chapter 10 defines every term the reader might not know.
+
+## 6. Check and deliver
+
+1. Run `handover lint` and fix every error. Review each warning: broken references, non-consecutive numbering, missing blocks, orphan images, pending markers.
+2. Run `handover build` to produce the `.docx` and the PDF. The PDF uses Word if it is installed, otherwise LibreOffice.
+3. **Look at the result.** Render several pages of the PDF to images and review the cover, the table of contents, a full procedure, a long table and the troubleshooting chapter. Look for cut-off or blurry images, tables broken across pages, empty pages, and headings left alone at the bottom of a page.
+4. Hand over the PDF and a summary to the user, then iterate on their review. Every change goes into `manual.md` or into a recipe, never by hand in the `.docx`.
+5. When the version is closed, update the version history and the metadata on the cover.
+
+## Updating an existing manual
+
+1. Run `handover recapture` and review the screenshots that changed or failed. A failed recipe usually means the screen changed: fix the recipe, then the text.
+2. Read the code changes since the last version (`git log` from the version date). Update the affected tasks and add the new ones following the plan in step 3.
+3. Run `handover lint --refs`, `handover build`, a visual check, and add a version history entry.
+
+If the old manual is in another format, such as Word or Google Docs, migrate it to `manual.md` first, keeping the structure and content. Then apply the steps above.
+
+## Never
+
+- Put credentials or real personal data in `manual.md`, recipes, screenshots or logs.
+- Document something you did not verify in the running app.
+- Edit the generated `.docx` or PDF by hand.

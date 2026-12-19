@@ -1,39 +1,30 @@
 {
-  "name": "handover-mcp",
-  "version": "1.0.0",
-  "description": "Deterministic MCP Server for ISO 26514/29110 Handover Documentation, Playwright HUD Capture, and Driver.js Tours",
+  "name": "handover-kit",
+  "version": "2.0.0",
+  "description": "Kit de entrega de software: CLI para generar manuales de usuario profesionales en Word (.docx) desde Markdown",
   "type": "module",
   "bin": {
-    "handover-mcp": "./dist/index.js",
     "handover": "./dist/cli.js"
   },
+  "files": [
+    "dist",
+    "templates"
+  ],
   "scripts": {
     "build": "tsup",
-    "dev": "tsx src/index.ts",
-    "capture": "tsx src/cli.ts capture",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit",
-    "demo": "tsx examples/demo-portal/run-dogfooding.ts",
-    "demo:enterprise": "tsx examples/demo-portal/run-full-handover.ts"
+    "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@medv/finder": "^3.1.0",
-    "@modelcontextprotocol/sdk": "^1.7.0",
-    "handlebars": "^4.7.8",
-    "pdf-lib": "^1.17.1",
-    "pg": "^8.23.1",
+    "docx": "^9.5.0",
+    "image-size": "^2.0.2",
     "playwright": "^1.50.0",
-    "proper-lockfile": "^4.1.2",
-    "sharp": "^0.33.5",
-    "write-file-atomic": "^5.0.1",
-    "zod": "^3.25.0",
-    "zod-to-json-schema": "^3.24.3"
+    "yaml": "^2.7.0",
+    "zod": "^3.25.0"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",
-    "@types/pg": "^8.23.1",
-    "@types/proper-lockfile": "^4.1.4",
-    "@types/write-file-atomic": "^4.0.3",
+    "jszip": "^3.10.1",
     "tsup": "^8.3.6",
     "tsx": "^4.19.2",
     "typescript": "^5.7.3",

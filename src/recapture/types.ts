@@ -1,0 +1,67 @@
+import type { Page } from 'playwright';
+
+export interface RecaptureViewport {
+  width: number;
+  height: number;
+}
+
+export interface RecaptureRoleConfig {
+  id: string;
+  name: string;
+  userEnv: string;
+  passwordEnv: string;
+}
+
+export interface RecaptureAppConfig {
+  baseUrl: string;
+  viewport: RecaptureViewport;
+  roles: RecaptureRoleConfig[];
+}
+
+export interface ShotClip {
+  locator: string;
+  padding?: number;
+}
+
+export interface CaptureShot {
+  name: string;
+  path: string;
+  before?: (page: Page) => Promise<void> | void;
+  clip?: ShotClip;
+  mask?: string[];
+  fullPage?: boolean;
+}
+
+export interface CaptureRecipe {
+  role?: string;
+  shots: CaptureShot[];
+}
+
+export interface LoginCredentials {
+  user: string;
+  password: string;
+}
+
+export type LoginFn = (page: Page, credentials: LoginCredentials) => Promise<void> | void;
+
+export interface LoginModule {
+  login: LoginFn;
+}
+
+export interface RecaptureOptions {
+  manualDir: string;
+  app: RecaptureAppConfig;
+  only?: string;
+  role?: string;
+  headless?: boolean;
+}
+
+export interface RecaptureFailure {
+  name: string;
+  error: string;
+}
+
+export interface RecaptureResult {
+  captured: string[];
+  failed: RecaptureFailure[];
+}

@@ -1,0 +1,206 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { runCli, type CliIo } from '../src/commands.js';
+
+const tempDirs: string[] = [];
+
+function makeTempDir(prefix = 'handover-cli-'): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
+
+function createCaptureIo(): { io: CliIo; logs: string[]; warns: string[]; errors: string[] } {
+  const logs: string[] = [];
+  const warns: string[] = [];
+  const errors: string[] = [];
+  return {
+    io: {
+      log: (m) => logs.push(m),
+      warn: (m) => warns.push(m),
+      error: (m) => errors.push(m),
+    },
+    logs,
+    warns,
+    errors,
+  };
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop()!;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+describe('CLI commands', () => {
+  it('init creates expected files and never overwrites existing ones', async () => {
+    const dir = makeTempDir();
+    const first = createCaptureIo();
+
+    const code1 = await runCli(['init', '--dir', dir], { io: first.io });
+    expect(code1).toBe(0);
+
+    const configPath = path.join(dir, 'handover.config.yaml');
+    const manualPath = path.join(dir, 'manual-usuario', 'manual.md');
+    const assetsDir = path.join(dir, 'manual-usuario', 'assets');
+    const loginPath = path.join(dir, 'manual-usuario', 'captures', '_login.capture.mjs');
+    const staticPath = path.join(dir, 'manual-usuario', 'captures', 'static.txt');
+
+    expect(fs.existsSync(configPath)).toBe(true);
+    expect(fs.existsSync(manualPath)).toBe(true);
+    expect(fs.existsSync(assetsDir)).toBe(true);
+    expect(fs.existsSync(loginPath)).toBe(true);
+    expect(fs.existsSync(staticPath)).toBe(true);
+
+    // Customize manual.md and re-run init
+    fs.writeFileSync(manualPath, '# Custom content\n', 'utf8');
+    const second = createCaptureIo();
+    const code2 = await runCli(['init', '--dir', dir], { io: second.io });
+    expect(code2).toBe(0);
+    expect(fs.readFileSync(manualPath, 'utf8')).toBe('# Custom content\n');
+    expect(second.logs.some((l) => l.includes('Omitido'))).toBe(true);
+  });
+
+  it('build succeeds on fresh init template with mocked PDF converter and localized output', async () => {
+    const dir = makeTempDir();
+    const initIo = createCaptureIo();
+    expect(await runCli(['init', '--dir', dir], { io: initIo.io })).toBe(0);
+
+    const convertPdf = vi.fn(async (_docx: string, pdfPath: string) => {
+      fs.writeFileSync(pdfPath, '%PDF-1.4\n', 'utf8');
+      return { method: 'libreoffice' as const, fieldsUpdated: false, message: 'raw english' };
+    });
+
+    const buildIo = createCaptureIo();
+    const code = await runCli(['build', '--dir', dir], {
+      io: buildIo.io,
+      convertPdf,
+    });
+
+    expect(code).toBe(0);
+    expect(convertPdf).toHaveBeenCalledTimes(1);
+    expect(fs.existsSync(path.join(dir, 'manual-usuario', 'dist', 'manual.docx'))).toBe(true);
+    expect(buildIo.logs.some((l) => l.includes('[PDF:libreoffice]') && l.includes('LibreOffice'))).toBe(true);
+    // Localized Spanish message, not raw English from convert.ts
+    expect(buildIo.logs.some((l) => l.includes('Aviso:'))).toBe(true);
+  });
+
+  it('build aborts when lint finds errors and does not write manual.docx', async () => {
+    const dir = makeTempDir();
+    const initIo = createCaptureIo();
+    expect(await runCli(['init', '--dir', dir], { io: initIo.io })).toBe(0);
+
+    // Introduce a lint error (table without caption)
+    const manualPath = path.join(dir, 'manual-usuario', 'manual.md');
+    fs.appendFileSync(manualPath, '\n| A | B |\n|---|---|\n| 1 | 2 |\n', 'utf8');
+
+    const convertPdf = vi.fn();
+    const buildIo = createCaptureIo();
+    const code = await runCli(['build', '--dir', dir], {
+      io: buildIo.io,
+      convertPdf,
+    });
+
+    expect(code).toBe(1);
+    expect(convertPdf).not.toHaveBeenCalled();
+    expect(fs.existsSync(path.join(dir, 'manual-usuario', 'dist', 'manual.docx'))).toBe(false);
+    expect(buildIo.errors.some((e) => e.includes('table-missing-caption'))).toBe(true);
+  });
+
+  it('build succeeds when only procedure-missing-block warnings exist', async () => {
+    const dir = makeTempDir();
+    expect(await runCli(['init', '--dir', dir], { io: createCaptureIo().io })).toBe(0);
+
+    const manualPath = path.join(dir, 'manual-usuario', 'manual.md');
+    fs.appendFileSync(
+      manualPath,
+      '\n#### 3.1.2 Procedimiento incompleto\n\n**Pasos:**\n\n1. Haga clic en «Aceptar».\n',
+      'utf8',
+    );
+
+    const buildIo = createCaptureIo();
+    const code = await runCli(['build', '--dir', dir, '--no-pdf'], { io: buildIo.io });
+
+    expect(code).toBe(0);
+    expect(fs.existsSync(path.join(dir, 'manual-usuario', 'dist', 'manual.docx'))).toBe(true);
+    expect(buildIo.warns.some((w) => w.includes('Avisos de lint:'))).toBe(true);
+  });
+
+  it('lint --refs prints each numeric reference with file:line and resolved target', async () => {
+    const dir = makeTempDir();
+    expect(await runCli(['init', '--dir', dir], { io: createCaptureIo().io })).toBe(0);
+
+    const manualPath = path.join(dir, 'manual-usuario', 'manual.md');
+    fs.appendFileSync(
+      manualPath,
+      '\nConsulte la sección 1.5, la tabla 1 y la tabla 99.\n',
+      'utf8',
+    );
+
+    const lintIo = createCaptureIo();
+    const code = await runCli(['lint', '--dir', dir, '--refs'], { io: lintIo.io });
+
+    expect(code).toBe(0);
+    expect(lintIo.logs.some((l) => l.includes('sección 1.5 -> 1.5 Convenciones de este manual'))).toBe(true);
+    expect(lintIo.logs.some((l) => l.includes('tabla 1 -> Documentos relacionados'))).toBe(true);
+    expect(lintIo.logs.some((l) => l.includes('tabla 99 -> (no encontrada)'))).toBe(true);
+  });
+
+  it('status smoke test reports chapters, procedures, figures, tables, lint, recipes, and build date', async () => {
+    const dir = makeTempDir();
+    await runCli(['init', '--dir', dir], { io: createCaptureIo().io });
+
+    const beforeIo = createCaptureIo();
+    const codeBefore = await runCli(['status', '--dir', dir], { io: beforeIo.io });
+    expect(codeBefore).toBe(0);
+    expect(beforeIo.logs.some((l) => l.includes('Capítulos obligatorios:'))).toBe(true);
+    expect(beforeIo.logs.some((l) => l.includes('Procedimientos: 1'))).toBe(true);
+    expect(beforeIo.logs.some((l) => l.includes('sin compilar'))).toBe(true);
+
+    // Build with --no-pdf and check status again
+    await runCli(['build', '--dir', dir, '--no-pdf'], { io: createCaptureIo().io });
+    const afterIo = createCaptureIo();
+    const codeAfter = await runCli(['status', '--dir', dir], { io: afterIo.io });
+    expect(codeAfter).toBe(0);
+    expect(afterIo.logs.some((l) => l.includes('sin compilar'))).toBe(false);
+  });
+
+  it('recapture reports error when app.baseUrl is missing and returns exit 1 on failed shots', async () => {
+    const dir = makeTempDir();
+    fs.writeFileSync(
+      path.join(dir, 'handover.config.yaml'),
+      'locale: en\norganization: "Demo"\n',
+      'utf8',
+    );
+
+    const noUrlIo = createCaptureIo();
+    expect(await runCli(['recapture', '--dir', dir], { io: noUrlIo.io })).toBe(1);
+    expect(noUrlIo.errors.some((e) => e.includes('app.baseUrl'))).toBe(true);
+
+    fs.writeFileSync(
+      path.join(dir, 'handover.config.yaml'),
+      'locale: en\norganization: "Demo"\napp:\n  baseUrl: http://localhost:3000\n',
+      'utf8',
+    );
+
+    const mockRecapture = vi.fn(async () => ({
+      captured: ['home'],
+      failed: [{ name: 'broken', error: 'timeout' }],
+    }));
+
+    const failIo = createCaptureIo();
+    const code = await runCli(['recapture', '--dir', dir, '--only', '*', '--headed'], {
+      io: failIo.io,
+      recapture: mockRecapture,
+    });
+    expect(code).toBe(1);
+    expect(mockRecapture).toHaveBeenCalledWith(
+      expect.objectContaining({ only: '*', headless: false }),
+    );
+    expect(failIo.logs.some((l) => l.includes('Captured (1):'))).toBe(true);
+    expect(failIo.errors.some((e) => e.includes('Failed (1):'))).toBe(true);
+  });
+});

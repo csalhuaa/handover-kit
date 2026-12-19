@@ -1,12 +1,11 @@
 import { defineConfig } from 'tsup';
 
 export default defineConfig({
-  entry: ['src/index.ts', 'src/cli.ts'],
+  entry: ['src/cli.ts'],
   format: ['esm'],
   target: 'node22',
   outDir: 'dist',
   clean: true,
   dts: true,
-  publicDir: 'src/compiler/templates',
-  shims: true
+  shims: true,
 });
