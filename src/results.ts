@@ -19,9 +19,11 @@ export const storedTestResultSchema = z.object({
   passed: z.number().int().nonnegative(),
   failed: z.number().int().nonnegative(),
   skipped: z.number().int().nonnegative(),
+  files: z.number().int().nonnegative().optional(),
   durationMs: z.number().int().nonnegative().optional(),
   commit: z.string().min(1),
   dirty: z.boolean(),
+  dirtyFiles: z.array(z.string()).max(20).optional(),
   importedAt: z.string().min(1),
 });
 
@@ -33,6 +35,7 @@ export interface ParsedTestCounts {
   passed: number;
   failed: number;
   skipped: number;
+  files?: number;
   durationMs?: number;
 }
 
@@ -116,10 +119,12 @@ function parseJunitXml(content: string, sourceFile: string, locale: Locale): Par
   let failures = 0;
   let errors = 0;
   let skipped = 0;
+  let leafSuites = 0;
   let totalTimeSec = 0;
   let hasTime = false;
 
   const accumulateLeaf = (frame: JunitSuiteFrame) => {
+    leafSuites++;
     const testsAttr = parseNonNegIntAttr(frame.attrs, 'tests');
     const failuresAttr = parseNonNegIntAttr(frame.attrs, 'failures');
     const errorsAttr = parseNonNegIntAttr(frame.attrs, 'errors');
@@ -248,8 +253,28 @@ function parseJunitXml(content: string, sourceFile: string, locale: Locale): Par
     passed,
     failed,
     skipped,
+    ...(seenAnySuite ? { files: leafSuites } : {}),
     ...(hasTime ? { durationMs: Math.round(totalTimeSec * 1000) } : {}),
   };
+}
+
+function countPlaywrightFiles(suites: unknown[]): number {
+  const fileSet = new Set<string>();
+  const visit = (node: unknown) => {
+    if (!isRecord(node)) return;
+    if (typeof node.file === 'string' && node.file.trim().length > 0) {
+      fileSet.add(node.file);
+    }
+    if (Array.isArray(node.suites)) {
+      for (const child of node.suites) {
+        visit(child);
+      }
+    }
+  };
+  for (const s of suites) {
+    visit(s);
+  }
+  return fileSet.size > 0 ? fileSet.size : suites.length;
 }
 
 function computeSuiteDurationMs(obj: Record<string, unknown>): number | undefined {
@@ -309,6 +334,10 @@ function parseJsonResults(content: string, sourceFile: string, locale: Locale): 
       raw.stats.duration >= 0
         ? Math.round(raw.stats.duration)
         : undefined;
+    const files =
+      Array.isArray(raw.suites) && raw.suites.length > 0
+        ? countPlaywrightFiles(raw.suites)
+        : undefined;
 
     return {
       format: 'playwright',
@@ -316,6 +345,7 @@ function parseJsonResults(content: string, sourceFile: string, locale: Locale): 
       passed,
       failed,
       skipped,
+      ...(files !== undefined ? { files } : {}),
       ...(durationMs !== undefined ? { durationMs } : {}),
     };
   }
@@ -342,6 +372,12 @@ function parseJsonResults(content: string, sourceFile: string, locale: Locale): 
     const todo =
       typeof raw.numTodoTests === 'number' ? Math.max(0, Math.round(raw.numTodoTests)) : 0;
     const skipped = pending + todo;
+    const files =
+      typeof raw.numTotalTestSuites === 'number' &&
+      Number.isFinite(raw.numTotalTestSuites) &&
+      raw.numTotalTestSuites >= 0
+        ? Math.round(raw.numTotalTestSuites)
+        : undefined;
     const durationMs = computeSuiteDurationMs(raw);
 
     return {
@@ -350,6 +386,7 @@ function parseJsonResults(content: string, sourceFile: string, locale: Locale): 
       passed,
       failed,
       skipped,
+      ...(files !== undefined ? { files } : {}),
       ...(durationMs !== undefined ? { durationMs } : {}),
     };
   }
@@ -372,7 +409,11 @@ export function parseTestResults(
   throw new ResultsError(getStrings(locale).results.unsupportedFormat(sourceFile));
 }
 
-export function readGitInfo(repoDir: string, locale: Locale = 'es'): { commit: string; dirty: boolean } {
+export function readGitInfo(
+  repoDir: string,
+  locale: Locale = 'es',
+  excludeDir?: string,
+): { commit: string; dirty: boolean; dirtyFiles?: string[] } {
   const resolvedRepo = path.resolve(repoDir);
   try {
     const commit = execFileSync('git', ['rev-parse', 'HEAD'], {
@@ -380,14 +421,36 @@ export function readGitInfo(repoDir: string, locale: Locale = 'es'): { commit: s
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
     }).trim();
-    const porcelain = execFileSync('git', ['status', '--porcelain'], {
+    const statusArgs = ['status', '--porcelain', '--', '.'];
+    if (excludeDir) {
+      const topLevel = execFileSync('git', ['rev-parse', '--show-toplevel'], {
+        cwd: resolvedRepo,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+      }).trim();
+      const rel = path.relative(topLevel, path.resolve(excludeDir)).replace(/\\/g, '/').replace(/\/+$/, '');
+      if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) {
+        const relFromRepo = path
+          .relative(resolvedRepo, path.resolve(topLevel, rel))
+          .replace(/\\/g, '/')
+          .replace(/\/+$/, '');
+        if (relFromRepo && !relFromRepo.startsWith('..') && !path.isAbsolute(relFromRepo)) {
+          statusArgs.push(`:(exclude)${relFromRepo}`);
+        }
+      }
+    }
+    const porcelain = execFileSync('git', statusArgs, {
       cwd: resolvedRepo,
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
-    }).trim();
+    });
+    const rawLines = porcelain.split(/\r?\n/).filter((line) => line.length > 0);
+    const dirty = rawLines.length > 0;
+    const dirtyFiles = dirty ? rawLines.slice(0, 20).map((line) => line.slice(3).trim()) : undefined;
     return {
       commit,
-      dirty: porcelain.length > 0,
+      dirty,
+      ...(dirtyFiles ? { dirtyFiles } : {}),
     };
   } catch (err) {
     const details = err instanceof Error ? err.message : String(err);
@@ -422,7 +485,7 @@ export function importTestResults(
   const content = fs.readFileSync(resolvedFile, 'utf8');
   const sourceFile = path.basename(resolvedFile);
   const counts = parseTestResults(content, sourceFile, locale);
-  const git = readGitInfo(options.repoDir, locale);
+  const git = readGitInfo(options.repoDir, locale, options.packageDir);
 
   const result: StoredTestResult = {
     name: options.name,
@@ -432,9 +495,11 @@ export function importTestResults(
     passed: counts.passed,
     failed: counts.failed,
     skipped: counts.skipped,
+    ...(counts.files !== undefined ? { files: counts.files } : {}),
     ...(counts.durationMs !== undefined ? { durationMs: counts.durationMs } : {}),
     commit: git.commit,
     dirty: git.dirty,
+    ...(git.dirtyFiles && git.dirtyFiles.length > 0 ? { dirtyFiles: git.dirtyFiles } : {}),
     importedAt: options.importedAt ?? new Date().toISOString(),
   };
 

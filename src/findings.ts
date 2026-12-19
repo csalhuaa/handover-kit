@@ -25,6 +25,7 @@ export function createFindingSchema(locale: Locale) {
   return z
     .object({
       id: z.string().regex(FINDING_ID_RE, v.invalidId),
+      legacyId: z.string().min(1).optional(),
       title: z.string().min(1),
       severity: z.enum(FINDING_SEVERITIES),
       where: z.string().min(1),

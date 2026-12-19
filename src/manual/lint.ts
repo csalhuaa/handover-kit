@@ -304,6 +304,70 @@ function stripHtmlComments(line: string, state: { inComment: boolean }): string 
   return out;
 }
 
+export function findVariablesInInlineCodeOnLine(lineWithoutComments: string): string[] {
+  const found: string[] = [];
+  let i = 0;
+
+  while (i < lineWithoutComments.length) {
+    if (lineWithoutComments[i] !== '`') {
+      i++;
+      continue;
+    }
+
+    let tickEnd = i;
+    while (tickEnd < lineWithoutComments.length && lineWithoutComments[tickEnd] === '`') {
+      tickEnd++;
+    }
+    const tickCount = tickEnd - i;
+
+    let searchFrom = tickEnd;
+    let closeIdx = -1;
+    while (searchFrom < lineWithoutComments.length) {
+      const nextTick = lineWithoutComments.indexOf('`', searchFrom);
+      if (nextTick === -1) break;
+      let runEnd = nextTick;
+      while (runEnd < lineWithoutComments.length && lineWithoutComments[runEnd] === '`') {
+        runEnd++;
+      }
+      if (runEnd - nextTick === tickCount) {
+        closeIdx = nextTick;
+        break;
+      }
+      searchFrom = runEnd;
+    }
+
+    if (closeIdx === -1) {
+      i = tickEnd;
+      continue;
+    }
+
+    const span = lineWithoutComments.slice(tickEnd, closeIdx);
+    let j = 0;
+    while (j < span.length) {
+      if (span[j] === '\\' && span[j + 1] === '{' && span[j + 2] === '{') {
+        j += 3;
+        continue;
+      }
+      if (span[j] === '{' && span[j + 1] === '{') {
+        const varEnd = span.indexOf('}}', j + 2);
+        if (varEnd !== -1) {
+          const rawPath = span.slice(j + 2, varEnd).trim();
+          if (rawPath.length > 0) {
+            found.push(rawPath);
+          }
+          j = varEnd + 2;
+          continue;
+        }
+      }
+      j++;
+    }
+
+    i = closeIdx + tickCount;
+  }
+
+  return found;
+}
+
 export function findTemplatePlaceholdersOnLine(lineWithoutCommentsOrCode: string): string[] {
   const matches: string[] = [];
   TEMPLATE_PLACEHOLDER_RE.lastIndex = 0;
@@ -666,6 +730,15 @@ export async function lintManual(options: LintManualOptions): Promise<LintResult
     const withoutComments = stripHtmlComments(raw, commentState);
     if (!withoutComments.trim()) {
       continue;
+    }
+
+    // Variables inside inline code spans are kept literally by design — warn unless escaped (\{{)
+    for (const varPath of findVariablesInInlineCodeOnLine(withoutComments)) {
+      warnings.push({
+        code: 'variable-in-code',
+        ...loc(lineNum),
+        message: lintStrings.messages.variableInCode(varPath),
+      });
     }
 
     // Template placeholders check (outside code blocks/spans and HTML comments)

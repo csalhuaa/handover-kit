@@ -41,12 +41,7 @@ Está dirigido al personal técnico responsable de administrar los servidores, l
 
 ### 1.5 Documentos relacionados
 
-Tabla: Documentos relacionados del paquete de entrega
-| Código | Documento | Versión | Relación |
-|---|---|---|---|
-| {{docs.manual-usuario.code}} | Manual de usuario | {{docs.manual-usuario.version}} | Uso diario del sistema por rol |
-| {{docs.informe-verificacion.code}} | Informe de verificación funcional | {{docs.informe-verificacion.version}} | Alcance, pruebas y hallazgos verificados sobre el commit entregado |
-| {{docs.acta-entrega.code}} | Acta de entrega y conformidad | {{docs.acta-entrega.version}} | Formalización de entregables, observaciones y conformidad |
+[[DOCUMENTOS]]
 
 ## 2. Arquitectura del sistema
 

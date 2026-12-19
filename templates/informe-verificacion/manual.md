@@ -7,7 +7,7 @@
 
 ## 1. Objetivo y alcance
 
-<!-- guía: Defina el propósito del informe, la versión exacta verificada (commit) y el alcance funcional evaluado. Evidencia necesaria: handover.yaml (producto, rama, commit, fecha) y lista de módulos/requisitos acordados para la entrega. -->
+<!-- guía: Defina el propósito del informe, la versión exacta verificada (commit) y el alcance funcional evaluado. Evidencia necesaria: handover.yaml (producto, rama, commit, fecha) y lista de módulos/requisitos acordados para la entrega. Nota: las referencias cruzadas docs.acta-entrega.*, docs.manual-usuario.* y docs.manual-despliegue.* requieren que esos documentos existan en documents: en handover.yaml (si alguno no forma parte del paquete, elimine o reemplace la referencia). -->
 
 Este informe deja constancia de la verificación realizada sobre **{{product.name}}** (versión {{product.version}}) antes de su entrega a **{{client.organization}}**, del método empleado, de los resultados obtenidos y de los hallazgos identificados. Sirve de sustento técnico al Acta de entrega y conformidad ({{docs.acta-entrega.code}}, versión {{docs.acta-entrega.version}}).
 
@@ -19,8 +19,9 @@ Tabla: Identificación de la versión verificada
 | Producto y versión | {{product.name}} v{{product.version}} |
 | Rama y commit verificados | Rama {{source.branch}}, commit {{source.commit}} |
 | Fecha de entrega | {{dates.delivery}} |
-| Documentos de referencia | {{docs.manual-usuario.code}} (v{{docs.manual-usuario.version}}) y {{docs.manual-despliegue.code}} (v{{docs.manual-despliegue.version}}) |
 | Integración continua | <Flujo/pipeline de CI, número de ejecución o enlace y fecha; verificar en el historial de CI del commit entregado> |
+
+[[DOCUMENTOS]]
 
 ### 1.2 Alcance funcional verificado
 
@@ -73,7 +74,7 @@ Tabla: Criterios de resultado aplicados
 
 [[PRUEBAS]]
 
-<Opcional: una vez importadas las suites en `results/`, reemplace este marcador por un resumen narrativo que cite los conteos mediante variables exactas como `{{results.<nombre>.total}}`, `{{results.<nombre>.passed}}`, `{{results.<nombre>.failed}}`, `{{results.<nombre>.skipped}}`, `{{results.<nombre>.commit}}` y `{{results.<nombre>.date}}`, y explique la causa de cualquier prueba omitida.>
+<Opcional: una vez importadas las suites en results/, reemplace este marcador por un resumen narrativo que cite los conteos mediante las variables results.<nombre>.total, results.<nombre>.passed, results.<nombre>.failed, results.<nombre>.skipped, results.<nombre>.commit y results.<nombre>.date (escritas entre llaves dobles, sin comillas invertidas), y explique la causa de cualquier prueba omitida.>
 
 ### 3.2 Cobertura por módulo y rol
 

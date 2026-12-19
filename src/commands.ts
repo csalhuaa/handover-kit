@@ -512,14 +512,25 @@ function copyDirNoOverwrite(
 function buildMinimalSkeleton(type: keyof typeof DOCUMENT_CATALOG, locale: Locale): string {
   const strings = getStrings(locale);
   const title = DOCUMENT_CATALOG[type].titles[locale];
+  const { purpose, contents, references } = strings.newSkeleton;
   return `# ${title}
 # {{product.name}}
 
 [[TOC]]
 
-## 1. ${strings.newSkeletonChapter}
+## 1. ${purpose.title}
 
-${strings.newSkeletonBody}
+<!-- ${purpose.guide} -->
+
+## 2. ${contents.title}
+
+<!-- ${contents.guide} -->
+
+## 3. ${references.title}
+
+<!-- ${references.guide} -->
+
+${references.block}
 `;
 }
 
@@ -615,6 +626,7 @@ export async function runNew(args: string[], deps: CliDeps = {}): Promise<number
     created += res.created;
     skipped += res.skipped;
   } else {
+    io.warn(pkgCli.newNoTemplateNotice(type));
     const existingMd = listDocumentMarkdownFiles(docDir);
     const targetMd = path.join(docDir, 'manual.md');
     if (existingMd.length > 0 || fs.existsSync(targetMd)) {
@@ -1001,6 +1013,8 @@ export async function runBuild(args: string[], deps: CliDeps = {}): Promise<numb
     }
 
     if (lintResult.warnings.length > 0) {
+      const displayedWarnings = groupNoisyWarnings(lintResult.warnings, pkg.config.locale);
+      printGroupedIssues([], displayedWarnings, pkg.config.locale, io);
       io.warn(cli.buildWarningsCount(lintResult.warnings.length));
     }
 

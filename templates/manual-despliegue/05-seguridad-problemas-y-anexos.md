@@ -54,12 +54,11 @@ Tabla: Problemas frecuentes, causas y soluciones
 
 ### 12.1 Documentos de referencia
 
-Tabla: Referencias del paquete y documentación externa
-| Código o fuente | Documento | Versión / referencia | Uso |
+[[DOCUMENTOS]]
+
+Tabla: Documentación externa de referencia
+| Fuente | Documento | Versión / referencia | Uso |
 |---|---|---|---|
-| {{docs.manual-usuario.code}} | Manual de usuario | {{docs.manual-usuario.version}} | Operación funcional por rol y administración desde la interfaz |
-| {{docs.informe-verificacion.code}} | Informe de verificación funcional | {{docs.informe-verificacion.version}} | Evidencia de pruebas y hallazgos sobre el commit {{source.commit}} |
-| {{docs.acta-entrega.code}} | Acta de entrega y conformidad | {{docs.acta-entrega.version}} | Alcance formal entregado y acuerdos de soporte |
 | <Documentación oficial de tecnologías clave, p. ej., panel de despliegue, proxy, base de datos> | <Nombre de la guía oficial> | <Versión aplicable> | <Consulta de procedimientos del proveedor de infraestructura> |
 
 ### 12.2 Contactos de soporte y operación

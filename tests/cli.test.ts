@@ -226,6 +226,14 @@ describe('CLI commands', () => {
       ),
     ).toBe(true);
     expect(buildIo.warns.some((w) => w.includes('Avisos de lint:'))).toBe(true);
+    expect(buildIo.warns.some((w) => w.includes('Avisos ('))).toBe(true);
+    expect(buildIo.warns.some((w) => w.includes('[procedure-missing-block]'))).toBe(true);
+
+    const lintIo = createCaptureIo();
+    expect(await runCli(['lint', '--dir', dir], { io: lintIo.io })).toBe(0);
+    const lintCountMatch = /0 errores, (\d+) avisos/.exec(lintIo.logs.join('\n'));
+    const buildCountMatch = /Avisos de lint: (\d+)\./.exec(buildIo.warns.join('\n'));
+    expect(buildCountMatch?.[1]).toBe(lintCountMatch?.[1]);
   });
 
   it('lint --refs prints each numeric reference with file:line and resolved target', async () => {

@@ -539,6 +539,22 @@ describe('generated cover', () => {
     expect(parsed.cover.metadata[0].key).toBe('Código propio');
     expect(parsed.cover.metadata[0].value).toBe('GRUTA-CUSTOM');
   });
+
+  it('defaults Dirigido a to client.organization when document has no audience', () => {
+    const dir = makeTempDir();
+    fs.writeFileSync(
+      path.join(dir, 'handover.yaml'),
+      VALID_MANIFEST_YAML.replace(', audience: "Operadores"', ''),
+      'utf8',
+    );
+    const pkg = loadPackage(dir);
+    const doc = pkg.documents[0];
+
+    const parsed = parseManual('# Manual de Usuario\n# GRUTA Campo\n\n[[TOC]]\n\n## 1. Inicio\n');
+    applyGeneratedCover(parsed, pkg, doc);
+    const byKey = new Map(parsed.cover.metadata.map((m) => [m.key, m.value]));
+    expect(byKey.get('Dirigido a')).toBe('GRUTA S.A.C.');
+  });
 });
 
 describe('new, build --all, status, and cross-document vars', () => {

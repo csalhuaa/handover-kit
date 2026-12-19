@@ -33,13 +33,13 @@ Mediante la presente acta se deja constancia de que **{{provider.name}}** entreg
 
 ## 4. Resumen de verificación
 
-<!-- guía: Cite el informe de verificación por código y versión y refleje los resultados oficiales importados en results/. No copie conteos manualmente; una vez importadas las suites, puede añadir cifras puntuales mediante variables de resultado (total, passed, failed, skipped, commit, date). -->
+<!-- guía: Cite el informe de verificación por código y versión y refleje los resultados oficiales importados en results/. No copie conteos manualmente; una vez importadas las suites, puede añadir cifras puntuales mediante variables de resultado (total, passed, failed, skipped, commit, date). Nota: las variables docs.informe-verificacion.* requieren que informe-verificacion exista en documents: en handover.yaml. -->
 
 La verificación previa a esta entrega se documenta en el **Informe de verificación funcional** ({{docs.informe-verificacion.code}}, versión {{docs.informe-verificacion.version}}), ejecutado sobre el commit {{source.commit}}.
 
 [[PRUEBAS]]
 
-<Opcional: resuma en una oración el resultado clave usando los nombres reales de suite importados en `results/`, por ejemplo: `{{results.<nombre>.passed}}` de `{{results.<nombre>.total}}` pruebas aprobadas (`{{results.<nombre>.failed}}` fallidas, `{{results.<nombre>.skipped}}` omitidas) sobre el commit `{{results.<nombre>.commit}}`.>
+<Opcional: resuma en una oración el resultado clave usando los nombres reales de suite importados en results/ y las variables results.<nombre>.passed, results.<nombre>.total, results.<nombre>.failed, results.<nombre>.skipped y results.<nombre>.commit (escritas entre llaves dobles, sin comillas invertidas).>
 
 Estado consolidado de hallazgos registrados en `findings.yaml`: **{{findings.total}}** en total, **{{findings.fixed}}** corregido(s) y **{{findings.open}}** abierto(s).
 

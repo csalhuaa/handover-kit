@@ -29,6 +29,7 @@ export interface LintStrings {
     unresolvedMarker: (marker: string) => string;
     unresolvedVariable: (varPath: string) => string;
     multilineVariableValue: (varPath: string) => string;
+    variableInCode: (varPath: string) => string;
     templatePlaceholder: (placeholder: string) => string;
     groupedTemplatePlaceholders: (count: number, examples: string[]) => string;
     groupedUnresolvedMarkers: (count: number, examples: string[]) => string;
@@ -90,6 +91,7 @@ export interface ResultsStrings {
 export interface BlocksStrings {
   captions: {
     deliverables: string;
+    documents: string;
     findingsAll: string;
     findingsOpen: string;
     findingsFixed: string;
@@ -100,8 +102,10 @@ export interface BlocksStrings {
   };
   headers: {
     deliverables: [string, string, string, string];
+    documents: [string, string, string, string];
     findings: [string, string, string, string, string];
     tests: [string, string, string, string, string, string, string];
+    testsWithFiles: [string, string, string, string, string, string, string, string];
     contacts: [string, string, string, string];
     environments: [string, string, string];
     parties: [string, string, string, string, string];
@@ -124,7 +128,7 @@ export interface CheckStrings {
   sourceHeadDiffers: (headShort: string, deliveredShort: string) => string;
   resultInvalid: (details: string) => string;
   resultCommitMismatch: (name: string, resultShort: string, deliveredShort: string) => string;
-  resultDirty: (name: string) => string;
+  resultDirty: (name: string, dirtyFiles?: string[]) => string;
   findingFixCommitMissing: (id: string) => string;
   findingFixCommitUnknown: (id: string, commit: string, repoDir: string) => string;
   findingFixNotInDelivery: (id: string, fixCommit: string, deliveredShort: string) => string;
@@ -203,6 +207,7 @@ export interface CliStrings {
   newRequiresManifest: string;
   newManifestAdded: (type: string, manifestPath: string) => string;
   newManifestExists: (type: string, manifestPath: string) => string;
+  newNoTemplateNotice: (type: string) => string;
   newDone: (type: string, created: number, skipped: number) => string;
   migrateNoLegacyConfig: (legacyPath: string) => string;
   migrateTargetExists: (targetPath: string) => string;
@@ -241,8 +246,11 @@ export interface I18nStrings {
     status: string;
     commit: string;
   };
-  newSkeletonChapter: string;
-  newSkeletonBody: string;
+  newSkeleton: {
+    purpose: { title: string; guide: string };
+    contents: { title: string; guide: string };
+    references: { title: string; guide: string; block: string };
+  };
   callouts: Record<CalloutKind, string>;
   manifest: ManifestStrings;
   findings: FindingsStrings;
@@ -295,8 +303,21 @@ const STRINGS: Record<Locale, I18nStrings> = {
       status: 'Estado',
       commit: 'Commit entregado',
     },
-    newSkeletonChapter: 'Resumen',
-    newSkeletonBody: 'Complete el contenido de este documento.',
+    newSkeleton: {
+      purpose: {
+        title: 'Propósito',
+        guide: 'guía: Describa el propósito de este documento, su alcance y el público al que va dirigido.',
+      },
+      contents: {
+        title: 'Contenido',
+        guide: 'guía: Desarrolle el contenido principal de este documento con las secciones, tablas o procedimientos que correspondan.',
+      },
+      references: {
+        title: 'Referencias',
+        guide: 'guía: Liste los documentos relacionados y las fuentes de referencia. Puede conservar [[DOCUMENTOS]] para mostrar automáticamente los demás documentos del paquete.',
+        block: '[[DOCUMENTOS]]',
+      },
+    },
     callouts: {
       note: 'Nota',
       important: 'Importante',
@@ -365,6 +386,7 @@ const STRINGS: Record<Locale, I18nStrings> = {
     blocks: {
       captions: {
         deliverables: 'Entregables',
+        documents: 'Documentos relacionados',
         findingsAll: 'Hallazgos',
         findingsOpen: 'Hallazgos abiertos',
         findingsFixed: 'Hallazgos corregidos',
@@ -375,8 +397,10 @@ const STRINGS: Record<Locale, I18nStrings> = {
       },
       headers: {
         deliverables: ['#', 'Código', 'Entregable', 'Detalle / Versión'],
+        documents: ['Código', 'Documento', 'Versión', 'Estado'],
         findings: ['ID', 'Descripción', 'Severidad', 'Estado', 'Corrección'],
         tests: ['Conjunto', 'Total', 'Aprobadas', 'Fallidas', 'Omitidas', 'Commit', 'Fecha'],
+        testsWithFiles: ['Conjunto', 'Archivos', 'Total', 'Aprobadas', 'Fallidas', 'Omitidas', 'Commit', 'Fecha'],
         contacts: ['Rol', 'Nombre', 'Teléfono', 'Correo'],
         environments: ['Entorno', 'Dirección', 'Observaciones'],
         parties: ['Parte', 'Rol', 'Nombre', 'Firma', 'Fecha'],
@@ -385,7 +409,7 @@ const STRINGS: Record<Locale, I18nStrings> = {
       defaultProviderRole: 'Proveedor',
       errors: {
         unknownBlock: (raw) =>
-          `Bloque desconocido: "${raw}". Bloques válidos: [[ENTREGABLES]], [[HALLAZGOS]], [[PRUEBAS]], [[CONTACTOS]], [[ENTORNOS]], [[PARTES]].`,
+          `Bloque desconocido: "${raw}". Bloques válidos: [[ENTREGABLES]], [[DOCUMENTOS]], [[HALLAZGOS]], [[PRUEBAS]], [[CONTACTOS]], [[ENTORNOS]], [[PARTES]].`,
         unexpectedArgs: (name, args) =>
           `El bloque [[${name}]] no acepta argumentos (se recibió "${args}").`,
         invalidFilterArg: (raw) =>
@@ -407,8 +431,11 @@ const STRINGS: Record<Locale, I18nStrings> = {
         `Archivo de resultado inválido: ${details}. Vuelva a importarlo con "handover results import".`,
       resultCommitMismatch: (name, resultShort, deliveredShort) =>
         `El resultado "${name}" corresponde al commit ${resultShort}, distinto al entregado (${deliveredShort}). Reimportelo desde el commit entregado con "handover results import ${name} <archivo>".`,
-      resultDirty: (name) =>
-        `El resultado "${name}" fue importado con cambios sin confirmar (dirty=true). Confirme los cambios, vuelva a ejecutar las pruebas y reimporte con "handover results import ${name} <archivo>".`,
+      resultDirty: (name, dirtyFiles) => {
+        const filesPart =
+          dirtyFiles && dirtyFiles.length > 0 ? `: ${dirtyFiles.join(', ')}` : '';
+        return `El resultado "${name}" fue importado con cambios sin confirmar (dirty=true)${filesPart}. Confirme los cambios, vuelva a ejecutar las pruebas y reimporte con "handover results import ${name} <archivo>".`;
+      },
       findingFixCommitMissing: (id) =>
         `El hallazgo ${id} tiene status "fixed" pero no define fix.commit. Agregue fix.commit (entre comillas) en findings.yaml.`,
       findingFixCommitUnknown: (id, commit, repoDir) =>
@@ -488,6 +515,8 @@ const STRINGS: Record<Locale, I18nStrings> = {
           `Variable desconocida o sin valor: "{{${varPath}}}". Verifique handover.yaml.`,
         multilineVariableValue: (varPath) =>
           `La variable "{{${varPath}}}" contiene saltos de línea y no puede usarse en línea.`,
+        variableInCode: (varPath) =>
+          `La variable "{{${varPath}}}" está dentro de código en línea y se mantendrá literal. Quite las comillas invertidas si desea reemplazarla o escápela como "\\{{${varPath}}}" si es intencional.`,
         templatePlaceholder: (placeholder) =>
           `Marcador de plantilla sin completar: "${placeholder}". Reemplácelo con el valor real antes de entregar el manual.`,
         groupedTemplatePlaceholders: (count, examples) =>
@@ -599,6 +628,8 @@ const STRINGS: Record<Locale, I18nStrings> = {
         `Agregado "${type}" a ${manifestPath}.`,
       newManifestExists: (type, manifestPath) =>
         `"${type}" ya está listado en ${manifestPath}.`,
+      newNoTemplateNotice: (type) =>
+        `Aviso: el tipo "${type}" aún no tiene una plantilla específica; se creó un esqueleto genérico.`,
       newDone: (type, created, skipped) =>
         `Documento "${type}" listo: ${created} archivo(s) creado(s), ${skipped} omitido(s).`,
       migrateNoLegacyConfig: (legacyPath) =>
@@ -653,8 +684,21 @@ Comandos:
       status: 'Status',
       commit: 'Delivered commit',
     },
-    newSkeletonChapter: 'Summary',
-    newSkeletonBody: 'Complete the content of this document.',
+    newSkeleton: {
+      purpose: {
+        title: 'Purpose',
+        guide: 'guide: Describe the purpose of this document, its scope, and its intended audience.',
+      },
+      contents: {
+        title: 'Contents',
+        guide: 'guide: Develop the main content of this document with the sections, tables, or procedures that apply.',
+      },
+      references: {
+        title: 'References',
+        guide: 'guide: List related documents and reference sources. You can keep [[DOCUMENTS]] to automatically list the other documents in the package.',
+        block: '[[DOCUMENTS]]',
+      },
+    },
     callouts: {
       note: 'Note',
       important: 'Important',
@@ -719,6 +763,7 @@ Comandos:
     blocks: {
       captions: {
         deliverables: 'Deliverables',
+        documents: 'Related documents',
         findingsAll: 'Findings',
         findingsOpen: 'Open findings',
         findingsFixed: 'Fixed findings',
@@ -729,8 +774,10 @@ Comandos:
       },
       headers: {
         deliverables: ['#', 'Code', 'Deliverable', 'Detail / Version'],
+        documents: ['Code', 'Document', 'Version', 'Status'],
         findings: ['ID', 'Description', 'Severity', 'Status', 'Fix'],
         tests: ['Suite', 'Total', 'Passed', 'Failed', 'Skipped', 'Commit', 'Date'],
+        testsWithFiles: ['Suite', 'Files', 'Total', 'Passed', 'Failed', 'Skipped', 'Commit', 'Date'],
         contacts: ['Role', 'Name', 'Phone', 'Email'],
         environments: ['Environment', 'URL', 'Notes'],
         parties: ['Party', 'Role', 'Name', 'Signature', 'Date'],
@@ -739,7 +786,7 @@ Comandos:
       defaultProviderRole: 'Provider',
       errors: {
         unknownBlock: (raw) =>
-          `Unknown block: "${raw}". Valid blocks: [[DELIVERABLES]], [[FINDINGS]], [[TESTS]], [[CONTACTS]], [[ENVIRONMENTS]], [[PARTIES]].`,
+          `Unknown block: "${raw}". Valid blocks: [[DELIVERABLES]], [[DOCUMENTS]], [[FINDINGS]], [[TESTS]], [[CONTACTS]], [[ENVIRONMENTS]], [[PARTIES]].`,
         unexpectedArgs: (name, args) =>
           `Block [[${name}]] does not accept arguments (got "${args}").`,
         invalidFilterArg: (raw) =>
@@ -761,8 +808,11 @@ Comandos:
         `Invalid test result file: ${details}. Re-import it with "handover results import".`,
       resultCommitMismatch: (name, resultShort, deliveredShort) =>
         `Result "${name}" was recorded at commit ${resultShort}, which differs from delivered commit (${deliveredShort}). Re-import it from the delivered commit with "handover results import ${name} <file>".`,
-      resultDirty: (name) =>
-        `Result "${name}" was imported with uncommitted changes (dirty=true). Commit changes, re-run tests, and re-import with "handover results import ${name} <file>".`,
+      resultDirty: (name, dirtyFiles) => {
+        const filesPart =
+          dirtyFiles && dirtyFiles.length > 0 ? `: ${dirtyFiles.join(', ')}` : '';
+        return `Result "${name}" was imported with uncommitted changes (dirty=true)${filesPart}. Commit changes, re-run tests, and re-import with "handover results import ${name} <file>".`;
+      },
       findingFixCommitMissing: (id) =>
         `Finding ${id} has status "fixed" but is missing fix.commit. Add fix.commit (quoted) in findings.yaml.`,
       findingFixCommitUnknown: (id, commit, repoDir) =>
@@ -842,6 +892,8 @@ Comandos:
           `Unknown or empty variable: "{{${varPath}}}". Check handover.yaml.`,
         multilineVariableValue: (varPath) =>
           `Variable "{{${varPath}}}" contains line breaks and cannot be used inline.`,
+        variableInCode: (varPath) =>
+          `Variable "{{${varPath}}}" is inside an inline code span and will be kept verbatim. Remove the backticks to resolve it, or escape it as "\\{{${varPath}}}" if intentional.`,
         templatePlaceholder: (placeholder) =>
           `Unfilled template placeholder: "${placeholder}". Replace it with the real value before delivering the manual.`,
         groupedTemplatePlaceholders: (count, examples) =>
@@ -953,6 +1005,8 @@ Comandos:
         `Added "${type}" to ${manifestPath}.`,
       newManifestExists: (type, manifestPath) =>
         `"${type}" is already listed in ${manifestPath}.`,
+      newNoTemplateNotice: (type) =>
+        `Notice: document type "${type}" does not have a specific template yet; created a generic skeleton.`,
       newDone: (type, created, skipped) =>
         `Document "${type}" ready: ${created} file(s) created, ${skipped} skipped.`,
       migrateNoLegacyConfig: (legacyPath) =>

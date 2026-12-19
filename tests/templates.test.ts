@@ -245,4 +245,55 @@ documents:
     expect(aeText).toContain('https://pruebas.example.invalid');
     expect(aeText).toContain('Entorno temporal con datos ficticios');
   });
+
+  it('init + new for all 10 types produces 0 lint errors and generic skeleton with notice for types without templates', async () => {
+    const dir = makeTempDir();
+    expect(await runCli(['init', '--dir', dir], { io: createCaptureIo().io })).toBe(0);
+
+    const noTemplateTypes = [
+      'pruebas-aceptacion',
+      'notas-version',
+      'manual-tecnico',
+      'diccionario-datos',
+      'dependencias-licencias',
+      'guias-rapidas',
+    ] as const;
+
+    const withTemplateTypes = [
+      'manual-despliegue',
+      'informe-verificacion',
+      'acta-entrega',
+    ] as const;
+
+    for (const type of withTemplateTypes) {
+      const io = createCaptureIo();
+      expect(await runCli(['new', type, '--dir', dir], { io: io.io })).toBe(0);
+    }
+
+    for (const type of noTemplateTypes) {
+      const io = createCaptureIo();
+      expect(await runCli(['new', type, '--dir', dir], { io: io.io })).toBe(0);
+      expect(io.warns.some((w) => w.includes(type) && w.includes('plantilla'))).toBe(true);
+
+      const md = fs.readFileSync(path.join(dir, 'documents', type, 'manual.md'), 'utf8');
+      expect(md).toContain('[[TOC]]');
+      expect(md).toContain('<!-- guía:');
+      expect(md).toContain('## 1. Propósito');
+      expect(md).toContain('## 2. Contenido');
+      expect(md).toContain('## 3. Referencias');
+      expect(md).not.toContain('**Código del documento:**');
+      expect(md).not.toContain('Iniciar sesión en el sistema');
+    }
+
+    // manual-usuario template must not have hand-written **Clave:** cover lines
+    const muMd = fs.readFileSync(path.join(dir, 'documents', 'manual-usuario', 'manual.md'), 'utf8');
+    expect(muMd).not.toContain('**Código del documento:**');
+    expect(muMd).not.toContain('**Dirigido a:**');
+
+    const lintIo = createCaptureIo();
+    const lintCode = await runCli(['lint', '--dir', dir], { io: lintIo.io });
+    expect(lintIo.errors).toEqual([]);
+    expect(lintCode).toBe(0);
+    expect(lintIo.warns.filter((w) => w.includes('variable-in-code'))).toEqual([]);
+  });
 });

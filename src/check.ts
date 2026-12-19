@@ -339,7 +339,12 @@ function listFilesRecursiveAbs(rootDir: string): string[] {
   return out;
 }
 
+export const BUILD_META_DIRNAME = '.build';
 export const INPUTS_MANIFEST_SUFFIX = '.inputs.json';
+
+export function getBuildInputsManifestPath(outPath: string): string {
+  return path.join(path.dirname(outPath), BUILD_META_DIRNAME, `${path.basename(outPath)}${INPUTS_MANIFEST_SUFFIX}`);
+}
 
 export interface BuildInputsManifest {
   inputs: Record<string, string>;
@@ -419,12 +424,20 @@ export function writeBuildInputsManifest(
   const manifest: BuildInputsManifest = {
     inputs: collectDocumentInputs(pkg, doc, source, parsed),
   };
-  fs.writeFileSync(`${outPath}${INPUTS_MANIFEST_SUFFIX}`, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
+  const inputsPath = getBuildInputsManifestPath(outPath);
+  fs.mkdirSync(path.dirname(inputsPath), { recursive: true });
+  fs.writeFileSync(inputsPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
 }
 
 function readBuildInputsManifest(outPath: string): BuildInputsManifest | null {
-  const inputsPath = `${outPath}${INPUTS_MANIFEST_SUFFIX}`;
-  if (!fs.existsSync(inputsPath)) {
+  const newPath = getBuildInputsManifestPath(outPath);
+  const legacyPath = `${outPath}${INPUTS_MANIFEST_SUFFIX}`;
+  const inputsPath = fs.existsSync(newPath)
+    ? newPath
+    : fs.existsSync(legacyPath)
+      ? legacyPath
+      : null;
+  if (!inputsPath) {
     return null;
   }
   try {
@@ -759,7 +772,7 @@ export async function checkPackage(options: CheckPackageOptions): Promise<CheckR
           level: 'error',
           area: 'results',
           file: relFile,
-          message: cStrings.resultDirty(r.name),
+          message: cStrings.resultDirty(r.name, r.dirtyFiles),
         });
       }
 
@@ -887,11 +900,14 @@ export async function checkPackage(options: CheckPackageOptions): Promise<CheckR
         })
       : null;
 
+    const buildStatusLevel: CheckIssueLevel =
+      final || doc.status === 'final' ? 'error' : 'warning';
+
     // Rule 5: output exists and matches build inputs manifest (or mtime fallback)
     if (!fs.existsSync(outPath)) {
       issues.push({
         code: 'doc-not-built',
-        level: 'error',
+        level: buildStatusLevel,
         area: doc.type,
         file: relOutPath,
         message: cStrings.docNotBuilt(doc.type, outFileName),
@@ -901,7 +917,7 @@ export async function checkPackage(options: CheckPackageOptions): Promise<CheckR
       if (staleInput) {
         issues.push({
           code: 'doc-stale',
-          level: 'error',
+          level: buildStatusLevel,
           area: doc.type,
           file: relOutPath,
           message: cStrings.docStale(doc.type, outFileName, staleInput),

@@ -281,9 +281,26 @@ describe('handover check', () => {
     fs.writeFileSync(path.join(pkgDir, 'handover.yaml'), makeManifest({ commit: commitB }), 'utf8');
     fs.writeFileSync(path.join(docDir, 'manual.md'), CLEAN_DOC_MD, 'utf8');
 
-    // Imported at commit A (stale) + dirty result + invalid JSON
+    // Imported at commit A (stale) + dirty result with dirtyFiles + invalid JSON
     writeResult(pkgDir, 'backend', commitA, false);
-    writeResult(pkgDir, 'e2e', commitB, true);
+    fs.mkdirSync(path.join(pkgDir, 'results'), { recursive: true });
+    fs.writeFileSync(
+      path.join(pkgDir, 'results', 'e2e.json'),
+      JSON.stringify({
+        name: 'e2e',
+        sourceFile: 'junit.xml',
+        format: 'junit',
+        total: 10,
+        passed: 10,
+        failed: 0,
+        skipped: 0,
+        commit: commitB,
+        dirty: true,
+        dirtyFiles: ['src/app.ts', 'src/login.ts'],
+        importedAt: '2026-12-18T12:00:00.000Z',
+      }),
+      'utf8',
+    );
     fs.writeFileSync(path.join(pkgDir, 'results', 'broken.json'), '{not-json', 'utf8');
 
     await buildPackage(pkgDir).catch(() => {
@@ -309,7 +326,9 @@ describe('handover check', () => {
         (i) =>
           i.code === 'result-dirty' &&
           i.level === 'error' &&
-          i.file === 'results/e2e.json',
+          i.file === 'results/e2e.json' &&
+          i.message.includes('src/app.ts') &&
+          i.message.includes('src/login.ts'),
       ),
     ).toBe(true);
     expect(
@@ -436,11 +455,15 @@ describe('handover check', () => {
     );
     fs.writeFileSync(path.join(ivfDir, 'manual.md'), CLEAN_DOC_MD, 'utf8');
 
-    // Before build: ivf never built, acta-entrega dir missing
+    // Before build: ivf never built (warning for draft, error with --final), acta-entrega dir missing (error)
     const beforeIo = createCaptureIo();
     expect(await runCli(['check', '--json', '--dir', pkgDir], { io: beforeIo.io })).toBe(1);
     const beforeIssues = parseJsonIssues(beforeIo.logs);
-    expect(beforeIssues.some((i) => i.code === 'doc-not-built' && i.area === 'informe-verificacion')).toBe(true);
+    expect(
+      beforeIssues.some(
+        (i) => i.code === 'doc-not-built' && i.level === 'warning' && i.area === 'informe-verificacion',
+      ),
+    ).toBe(true);
     expect(beforeIssues.some((i) => i.code === 'doc-dir-missing' && i.area === 'acta-entrega')).toBe(true);
 
     // Create acta-entrega and build both
@@ -449,27 +472,57 @@ describe('handover check', () => {
     fs.writeFileSync(path.join(aeDir, 'manual.md'), '# Acta\n\n## 1. Resumen\n\nOk.\n', 'utf8');
     await buildPackage(pkgDir);
 
-    // Modify markdown source -> stale
+    // Modify markdown source -> stale (warning for draft, exit 0)
     fs.appendFileSync(path.join(ivfDir, 'manual.md'), '\nCambio.\n', 'utf8');
     const staleMdIo = createCaptureIo();
-    expect(await runCli(['check', '--json', '--dir', pkgDir], { io: staleMdIo.io })).toBe(1);
+    expect(await runCli(['check', '--json', '--dir', pkgDir], { io: staleMdIo.io })).toBe(0);
     expect(
       parseJsonIssues(staleMdIo.logs).some(
         (i) =>
           i.code === 'doc-stale' &&
+          i.level === 'warning' &&
           i.area === 'informe-verificacion' &&
           i.message.includes('handover build informe-verificacion'),
       ),
     ).toBe(true);
 
-    // Rebuild, then modify handover.yaml -> both stale
-    await buildPackage(pkgDir);
-    fs.appendFileSync(path.join(pkgDir, 'handover.yaml'), '# cambio\n', 'utf8');
-    const staleManifestIo = createCaptureIo();
-    expect(await runCli(['check', '--json', '--dir', pkgDir], { io: staleManifestIo.io })).toBe(1);
-    const staleIssues = parseJsonIssues(staleManifestIo.logs);
-    expect(staleIssues.some((i) => i.code === 'doc-stale' && i.area === 'informe-verificacion')).toBe(true);
-    expect(staleIssues.some((i) => i.code === 'doc-stale' && i.area === 'acta-entrega')).toBe(true);
+    // With --final -> stale is an error (exit 1)
+    const staleFinalIo = createCaptureIo();
+    expect(await runCli(['check', '--final', '--json', '--dir', pkgDir], { io: staleFinalIo.io })).toBe(1);
+    expect(
+      parseJsonIssues(staleFinalIo.logs).some(
+        (i) =>
+          i.code === 'doc-stale' &&
+          i.level === 'error' &&
+          i.area === 'informe-verificacion',
+      ),
+    ).toBe(true);
+
+    // With doc status: final (without --final) -> stale is an error (exit 1)
+    fs.writeFileSync(
+      path.join(pkgDir, 'handover.yaml'),
+      makeManifest({
+        commit: commitA,
+        docs: [
+          { type: 'informe-verificacion', version: '1.0', status: 'final' },
+          { type: 'acta-entrega', version: '1.0', status: 'review' },
+        ],
+      }),
+      'utf8',
+    );
+    const staleDocFinalIo = createCaptureIo();
+    expect(await runCli(['check', '--json', '--dir', pkgDir], { io: staleDocFinalIo.io })).toBe(1);
+    const staleIssues = parseJsonIssues(staleDocFinalIo.logs);
+    expect(
+      staleIssues.some(
+        (i) => i.code === 'doc-stale' && i.level === 'error' && i.area === 'informe-verificacion',
+      ),
+    ).toBe(true);
+    expect(
+      staleIssues.some(
+        (i) => i.code === 'doc-stale' && i.level === 'warning' && i.area === 'acta-entrega',
+      ),
+    ).toBe(true);
 
     // Verify stale output path matches current version filename
     const pkg = loadPackage(pkgDir);
@@ -878,8 +931,11 @@ documents:
     await buildPackage(pkgDir);
 
     const pkg = loadPackage(pkgDir);
-    const outPath = path.join(docDir, 'dist', getDocumentOutputFilename(pkg.documents[0], pkg.mode));
-    expect(fs.existsSync(`${outPath}.inputs.json`)).toBe(true);
+    const outFile = getDocumentOutputFilename(pkg.documents[0], pkg.mode);
+    const outPath = path.join(docDir, 'dist', outFile);
+    const newInputsPath = path.join(docDir, 'dist', '.build', `${outFile}.inputs.json`);
+    expect(fs.existsSync(newInputsPath)).toBe(true);
+    expect(fs.existsSync(`${outPath}.inputs.json`)).toBe(false);
 
     // Touching file without changing bytes is NOT stale (hashes decide)
     bumpMtime(path.join(docDir, '01-intro.md'));
@@ -887,13 +943,22 @@ documents:
     expect(await runCli(['check', '--json', '--dir', pkgDir], { io: touchIo.io })).toBe(0);
     expect(parseJsonIssues(touchIo.logs).some((i) => i.code === 'doc-stale')).toBe(false);
 
-    // Modifying figure image outside assets/ -> stale
+    // Legacy location (<outPath>.inputs.json) is still read for compatibility
+    const legacyInputsPath = `${outPath}.inputs.json`;
+    fs.renameSync(newInputsPath, legacyInputsPath);
+    const legacyTouchIo = createCaptureIo();
+    expect(await runCli(['check', '--json', '--dir', pkgDir], { io: legacyTouchIo.io })).toBe(0);
+    expect(parseJsonIssues(legacyTouchIo.logs).some((i) => i.code === 'doc-stale')).toBe(false);
+    fs.unlinkSync(legacyInputsPath);
+    await buildPackage(pkgDir);
+
+    // Modifying figure image outside assets/ -> stale (warning for draft, error with --final)
     fs.writeFileSync(externalImg, png2);
     const modImgIo = createCaptureIo();
-    expect(await runCli(['check', '--json', '--dir', pkgDir], { io: modImgIo.io })).toBe(1);
+    expect(await runCli(['check', '--json', '--dir', pkgDir], { io: modImgIo.io })).toBe(0);
     expect(
       parseJsonIssues(modImgIo.logs).some(
-        (i) => i.code === 'doc-stale' && i.message.includes('shared/diagram.png'),
+        (i) => i.code === 'doc-stale' && i.level === 'warning' && i.message.includes('shared/diagram.png'),
       ),
     ).toBe(true);
 
@@ -902,10 +967,10 @@ documents:
     const part2 = path.join(docDir, '02-detalle.md');
     fs.unlinkSync(part2);
     const delMdIo = createCaptureIo();
-    expect(await runCli(['check', '--json', '--dir', pkgDir], { io: delMdIo.io })).toBe(1);
+    expect(await runCli(['check', '--json', '--dir', pkgDir], { io: delMdIo.io })).toBe(0);
     expect(
       parseJsonIssues(delMdIo.logs).some(
-        (i) => i.code === 'doc-stale' && i.message.includes('02-detalle.md'),
+        (i) => i.code === 'doc-stale' && i.level === 'warning' && i.message.includes('02-detalle.md'),
       ),
     ).toBe(true);
 
@@ -913,10 +978,10 @@ documents:
     await buildPackage(pkgDir);
     fs.writeFileSync(path.join(docDir, '03-extra.md'), '## 3. Extra\n\nNuevo.\n', 'utf8');
     const addMdIo = createCaptureIo();
-    expect(await runCli(['check', '--json', '--dir', pkgDir], { io: addMdIo.io })).toBe(1);
+    expect(await runCli(['check', '--json', '--dir', pkgDir], { io: addMdIo.io })).toBe(0);
     expect(
       parseJsonIssues(addMdIo.logs).some(
-        (i) => i.code === 'doc-stale' && i.message.includes('03-extra.md'),
+        (i) => i.code === 'doc-stale' && i.level === 'warning' && i.message.includes('03-extra.md'),
       ),
     ).toBe(true);
 
@@ -927,7 +992,7 @@ documents:
     expect(await runCli(['check', '--json', '--dir', pkgDir], { io: delImgIo.io })).toBe(1);
     expect(
       parseJsonIssues(delImgIo.logs).some(
-        (i) => i.code === 'doc-stale' && i.message.includes('shared/diagram.png'),
+        (i) => i.code === 'doc-stale' && i.level === 'warning' && i.message.includes('shared/diagram.png'),
       ),
     ).toBe(true);
   });

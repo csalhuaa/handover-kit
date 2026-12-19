@@ -119,6 +119,7 @@ export interface VariableContext {
   configFile?: string;
   delivery?: DeliveryConfig;
   doc?: {
+    type?: string;
     code?: string;
     version: string;
     title: string;
@@ -184,6 +185,7 @@ export function buildVariableContext(
     configFile: pkg.configFile,
     delivery: pkg.manifest?.delivery,
     doc: {
+      type: doc.type,
       code: doc.code || undefined,
       version: doc.version,
       title: doc.title,
@@ -627,7 +629,9 @@ export function resolveDataBlocks(
             ? bStrings.captions.findingsFixed
             : bStrings.captions.findingsAll;
       const rows = filtered.map(({ finding, origIdx }) => [
-        finding.id,
+        finding.legacyId
+          ? `${finding.id}\n${rFinding(finding.legacyId, `findings[${origIdx}].legacyId`)}`
+          : finding.id,
         rFinding(finding.title, `findings[${origIdx}].title`),
         fStrings.severities[finding.severity],
         fStrings.statuses[finding.status],
@@ -637,22 +641,57 @@ export function resolveDataBlocks(
       continue;
     }
 
+    if (name === 'DOCUMENTOS' || name === 'DOCUMENTS') {
+      if (args) {
+        pushError(block, bStrings.errors.unexpectedArgs(name, args));
+        continue;
+      }
+      const currentType = context.doc?.type;
+      const docs = context.documents ?? [];
+      const rows: string[][] = [];
+      for (let i = 0; i < docs.length; i++) {
+        const d = docs[i];
+        if (currentType && d.type === currentType) {
+          continue;
+        }
+        rows.push([
+          d.code,
+          rManifest(d.title, `documents[${i}].title`),
+          `v${d.version}`,
+          strings.documentStatuses[d.status],
+        ]);
+      }
+      expanded.push(
+        makeTableNode(block.line, bStrings.captions.documents, bStrings.headers.documents, rows),
+      );
+      continue;
+    }
+
     if (name === 'PRUEBAS' || name === 'TESTS') {
       if (args) {
         pushError(block, bStrings.errors.unexpectedArgs(name, args));
         continue;
       }
-      const rows = (context.rawResults ?? []).map((r) => [
-        r.name,
-        String(r.total),
-        String(r.passed),
-        String(r.failed),
-        String(r.skipped),
-        r.commit.slice(0, 7),
-        formatResultDate(r.importedAt, locale),
-      ]);
+      const rawResults = context.rawResults ?? [];
+      const includeFiles = rawResults.some((r) => r.files !== undefined);
+      const headers = includeFiles ? bStrings.headers.testsWithFiles : bStrings.headers.tests;
+      const rows = rawResults.map((r) => {
+        const base = [
+          r.name,
+          String(r.total),
+          String(r.passed),
+          String(r.failed),
+          String(r.skipped),
+          r.commit.slice(0, 7),
+          formatResultDate(r.importedAt, locale),
+        ];
+        if (includeFiles) {
+          base.splice(1, 0, r.files !== undefined ? String(r.files) : '—');
+        }
+        return base;
+      });
       expanded.push(
-        makeTableNode(block.line, bStrings.captions.tests, bStrings.headers.tests, rows),
+        makeTableNode(block.line, bStrings.captions.tests, headers, rows),
       );
       continue;
     }
@@ -805,6 +844,8 @@ export function applyGeneratedCover(
   push(labels.date, rManifest(delivery.dates.delivery, 'delivery.dates.delivery'));
   if (doc.audience) {
     push(labels.audience, rManifest(doc.audience, `${docPathPrefix}.audience`));
+  } else if (delivery.client.organization) {
+    push(labels.audience, rManifest(delivery.client.organization, 'delivery.client.organization'));
   }
   push(labels.preparedBy, rManifest(delivery.provider.name, 'delivery.provider.name'));
   if (delivery.approver) {

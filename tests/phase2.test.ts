@@ -302,6 +302,7 @@ describe('results parsing & import', () => {
       passed: 8,
       failed: 2,
       skipped: 2,
+      files: 2,
       durationMs: 4321,
     });
 
@@ -315,6 +316,7 @@ describe('results parsing & import', () => {
       passed: 12,
       failed: 1,
       skipped: 2,
+      files: 4,
       durationMs: 1500,
     });
 
@@ -328,6 +330,7 @@ describe('results parsing & import', () => {
       passed: 18,
       failed: 2,
       skipped: 3,
+      files: 3,
       durationMs: 2450,
     });
 
@@ -343,6 +346,18 @@ describe('results parsing & import', () => {
       skipped: 3,
       durationMs: 18424,
     });
+
+    const pwWithSuites = parseTestResults(
+      JSON.stringify({
+        stats: { expected: 5, unexpected: 0, skipped: 0, flaky: 0, duration: 1000 },
+        suites: [
+          { title: 'a', file: 'tests/a.spec.ts', suites: [{ title: 'nested', file: 'tests/a.spec.ts' }] },
+          { title: 'b', file: 'tests/b.spec.ts' },
+        ],
+      }),
+      'pw-suites.json',
+    );
+    expect(pwWithSuites.files).toBe(2);
   });
 
   it('handles nested JUnit testsuites and rejects unsupported formats', () => {
@@ -358,6 +373,7 @@ describe('results parsing & import', () => {
       passed: 2,
       failed: 1,
       skipped: 1,
+      files: 2,
       durationMs: 1700,
     });
 
@@ -373,6 +389,7 @@ describe('results parsing & import', () => {
       passed: 2,
       failed: 1,
       skipped: 0,
+      files: 1,
     });
   });
 
@@ -384,6 +401,7 @@ describe('results parsing & import', () => {
       passed: 4,
       failed: 1,
       skipped: 0,
+      files: 1,
     });
   });
 
@@ -392,13 +410,18 @@ describe('results parsing & import', () => {
     const pkgDir = path.join(repoDir, 'docs', 'handover');
     fs.mkdirSync(pkgDir, { recursive: true });
     fs.writeFileSync(path.join(pkgDir, 'handover.yaml'), buildManifest('es', '../..', commit), 'utf8');
-    // Commit handover.yaml so repo is clean
+    fs.writeFileSync(path.join(repoDir, '.gitignore'), 'ignored.log\n', 'utf8');
+    // Commit handover.yaml and .gitignore so repo is clean
     execFileSync('git', ['add', '.'], { cwd: repoDir, stdio: 'ignore' });
     execFileSync('git', ['commit', '-m', 'Add handover manifest'], { cwd: repoDir, stdio: 'ignore' });
     const headCommit = execFileSync('git', ['rev-parse', 'HEAD'], {
       cwd: repoDir,
       encoding: 'utf8',
     }).trim();
+
+    // Changes inside handover package dir and gitignored paths must NOT mark result dirty
+    fs.writeFileSync(path.join(pkgDir, 'draft-note.md'), 'editing handover\n', 'utf8');
+    fs.writeFileSync(path.join(repoDir, 'ignored.log'), 'temp log\n', 'utf8');
 
     const junitFile = path.resolve('tests/fixtures/results/junit.xml');
     const cleanIo = createCaptureIo();
@@ -418,13 +441,18 @@ describe('results parsing & import', () => {
       passed: 8,
       failed: 2,
       skipped: 2,
+      files: 2,
       commit: headCommit,
       dirty: false,
     });
+    expect(storedClean.dirtyFiles).toBeUndefined();
     expect(storedClean.importedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
 
-    // Now make the repo dirty and import Playwright results
+    // Now make the repo dirty outside handover dir (> 20 files to verify cap) and import Playwright results
     fs.writeFileSync(path.join(repoDir, 'dirty.txt'), 'uncommitted change\n', 'utf8');
+    for (let i = 1; i <= 25; i++) {
+      fs.writeFileSync(path.join(repoDir, `extra-${String(i).padStart(2, '0')}.txt`), 'x\n', 'utf8');
+    }
     const pwFile = path.resolve('tests/fixtures/results/playwright.json');
     const dirtyIo = createCaptureIo();
     const code2 = await runCli(['results', 'import', 'e2e-web', pwFile, '--dir', pkgDir], {
@@ -436,6 +464,9 @@ describe('results parsing & import', () => {
     expect(loaded).toHaveLength(2);
     const e2e = loaded.find((r) => r.name === 'e2e-web')!;
     expect(e2e.dirty).toBe(true);
+    expect(e2e.dirtyFiles).toHaveLength(20);
+    expect(e2e.dirtyFiles).toContain('dirty.txt');
+    expect(e2e.dirtyFiles?.some((f) => f.includes('draft-note.md'))).toBe(false);
     expect(e2e.commit).toBe(headCommit);
     expect(e2e.format).toBe('playwright');
   });
@@ -1093,5 +1124,114 @@ describe('turn 2 refinements: manifest vars, catalog titles, chapterPageBreak, o
     expect(enText).toContain('URL');
     expect(enText).toContain('Notes');
     expect(enText).toContain('Live instance');
+  });
+
+  it('expands [[DOCUMENTOS]]/[[DOCUMENTS]], shows Archivos column in [[PRUEBAS]] when files is present, and renders finding legacyId under id', async () => {
+    const dir = makeTempDir();
+    fs.writeFileSync(path.join(dir, 'handover.yaml'), buildManifest('es', dir, 'abc1234'), 'utf8');
+    const findingsWithLegacy = `- id: H-001
+  legacyId: "Hallazgo 3"
+  title: "Error con id legado"
+  severity: high
+  where: "Módulo A"
+  found: { date: 2026-12-18 }
+  status: open
+`;
+    fs.writeFileSync(path.join(dir, 'findings.yaml'), findingsWithLegacy, 'utf8');
+    const aeDir = path.join(dir, 'documents', 'acta-entrega');
+    fs.mkdirSync(aeDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(aeDir, 'manual.md'),
+      '# Acta\n\n## 1. Docs\n\n[[DOCUMENTOS]]\n\n## 2. Pruebas\n\n[[PRUEBAS]]\n\n## 3. Hallazgos\n\n[[HALLAZGOS]]\n',
+      'utf8',
+    );
+
+    const pkg = loadPackage(dir);
+    const doc = pkg.documents.find((d) => d.type === 'acta-entrega')!;
+    const source = loadDocumentSource(doc.dir, doc.relDir)!;
+    const findings = loadFindings(path.join(dir, 'findings.yaml'), 'es');
+
+    // Without files in results -> no Archivos column
+    const astNoFiles = parseManual(source.markdown);
+    resolveDataBlocks(
+      astNoFiles,
+      source,
+      buildVariableContext(pkg, doc, findings, [
+        {
+          name: 'smoke',
+          sourceFile: 'smoke.json',
+          format: 'playwright',
+          total: 5,
+          passed: 5,
+          failed: 0,
+          skipped: 0,
+          commit: 'abc1234',
+          dirty: false,
+          importedAt: '2026-12-18T12:00:00.000Z',
+        },
+      ]),
+    );
+    const testsNoFiles = astNoFiles.blocks.find((b) => b.type === 'table' && b.caption === 'Resultados de pruebas');
+    expect(testsNoFiles && testsNoFiles.type === 'table' && testsNoFiles.headers.map((h) => h.raw)).not.toContain('Archivos');
+
+    // [[DOCUMENTOS]] excludes current document (acta-entrega) and includes manual-usuario with localized status
+    const docsTable = astNoFiles.blocks.find((b) => b.type === 'table' && b.caption === 'Documentos relacionados');
+    expect(docsTable && docsTable.type === 'table').toBe(true);
+    if (docsTable && docsTable.type === 'table') {
+      expect(docsTable.rows).toHaveLength(1);
+      expect(docsTable.rows[0].map((c) => c.raw)).toEqual([
+        'GRUTA-MU-001',
+        'Manual de usuario',
+        'v1.2',
+        'Final',
+      ]);
+    }
+
+    // With files in results -> Archivos column appears, legacyId renders under id in docx as 2 paragraphs
+    fs.mkdirSync(path.join(dir, 'results'), { recursive: true });
+    fs.writeFileSync(
+      path.join(dir, 'results', 'unit.json'),
+      JSON.stringify({
+        name: 'unit',
+        sourceFile: 'junit.xml',
+        format: 'junit',
+        total: 10,
+        passed: 10,
+        failed: 0,
+        skipped: 0,
+        files: 3,
+        commit: 'abc1234',
+        dirty: false,
+        importedAt: '2026-12-18T12:00:00.000Z',
+      }),
+      'utf8',
+    );
+    fs.writeFileSync(
+      path.join(dir, 'results', 'e2e.json'),
+      JSON.stringify({
+        name: 'e2e',
+        sourceFile: 'playwright.json',
+        format: 'playwright',
+        total: 4,
+        passed: 4,
+        failed: 0,
+        skipped: 0,
+        commit: 'abc1234',
+        dirty: false,
+        importedAt: '2026-12-18T12:00:00.000Z',
+      }),
+      'utf8',
+    );
+
+    const buildIo = createCaptureIo();
+    expect(await runCli(['build', 'acta-entrega', '--no-pdf', '--dir', dir], { io: buildIo.io })).toBe(0);
+    const aeDocx = path.join(aeDir, 'dist', 'GRUTA-AE-001 Acta de entrega y conformidad v1.0.docx');
+    const xml = await readDocxXml(aeDocx);
+    const text = xmlTextContent(xml);
+    expect(text).toContain('Archivos');
+    expect(text).toContain('H-001');
+    expect(text).toContain('Hallazgo 3');
+    // H-001 and Hallazgo 3 are in separate <w:p> paragraphs inside the same <w:tc>
+    expect(xml).toMatch(/<w:tc>[\s\S]*?<w:p>[\s\S]*?H-001[\s\S]*?<\/w:p>\s*<w:p>[\s\S]*?Hallazgo 3[\s\S]*?<\/w:p>[\s\S]*?<\/w:tc>/);
   });
 });

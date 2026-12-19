@@ -812,4 +812,23 @@ Tabla: Historial
 
     expect(result.warnings.filter((w) => w.code === 'procedure-missing-block')).toHaveLength(0);
   });
+
+  it('warns with variable-in-code for {{...}} inside inline code spans unless escaped', async () => {
+    const dir = makeTempDir();
+    const config = makeConfig();
+    const md = `${COMPLETE_MINIMAL_ES_MANUAL}
+Ejemplo sin escapar: \`{{product.name}}\` y \`{{results.unit.passed}}\`.
+Ejemplo escapado: \`\\{{product.name}}\`.
+\`\`\`md
+{{product.version}}
+\`\`\`
+`;
+    const ast = parseManual(md);
+    const result = await lintManual({ dir, config, ast, markdownText: md });
+
+    const varInCode = result.warnings.filter((w) => w.code === 'variable-in-code');
+    expect(varInCode).toHaveLength(2);
+    expect(varInCode[0].message).toContain('{{product.name}}');
+    expect(varInCode[1].message).toContain('{{results.unit.passed}}');
+  });
 });

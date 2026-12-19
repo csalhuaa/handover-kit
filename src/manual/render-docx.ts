@@ -443,8 +443,8 @@ function computeTableColumnWidthsTwips(
 ): number[] {
   const largo = headers.map((header, colIdx) => {
     const maxLen = Math.max(
-      cellPlainText(header).length,
-      ...rows.map((r) => cellPlainText(r[colIdx]).length),
+      ...cellPlainText(header).split('\n').map((l) => l.length),
+      ...rows.flatMap((r) => cellPlainText(r[colIdx]).split('\n').map((l) => l.length)),
     );
     return Math.min(60, Math.max(8, maxLen));
   });
@@ -561,15 +561,36 @@ function buildTableBlock(
             left: 100,
             right: 100,
           },
-          children: [
-            new Paragraph({
-              keepNext: keepNext || undefined,
-              spacing: { after: ptToTwips(1) },
-              children: cell
-                ? renderInlines(cell.inlines, { sizePt: 9.5, linkColor: primaryHex })
-                : [],
-            }),
-          ],
+          children:
+            cell &&
+            cell.inlines.length === 1 &&
+            cell.inlines[0].type === 'text' &&
+            cell.inlines[0].text.includes('\n')
+              ? cell.inlines[0].text.split('\n').map(
+                  (line, lineIdx, arr) =>
+                    new Paragraph({
+                      keepNext: keepNext || undefined,
+                      spacing: { after: lineIdx === arr.length - 1 ? ptToTwips(1) : 0 },
+                      children: line
+                        ? [
+                            new TextRun({
+                              text: line,
+                              size: ptToHalfPt(lineIdx === 0 ? 9.5 : 8),
+                              color: lineIdx === 0 ? undefined : '666666',
+                            }),
+                          ]
+                        : [],
+                    }),
+                )
+              : [
+                  new Paragraph({
+                    keepNext: keepNext || undefined,
+                    spacing: { after: ptToTwips(1) },
+                    children: cell
+                      ? renderInlines(cell.inlines, { sizePt: 9.5, linkColor: primaryHex })
+                      : [],
+                  }),
+                ],
         });
       }),
     });

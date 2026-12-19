@@ -1,14 +1,6 @@
 # Manual de Usuario
 # {{product.name}}
 
-**Código del documento:** {{doc.code}}
-**Versión del documento:** {{doc.version}}
-**Fecha:** {{dates.delivery}}
-**Dirigido a:** <público objetivo o roles>
-**Elaborado por:** {{provider.name}}
-**Revisado y aprobado por:** {{approver.name}}
-**Estado:** <Borrador / En revisión / Aprobado>
-
 [[TOC]]
 
 ## Índice de figuras
