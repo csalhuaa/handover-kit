@@ -2,8 +2,8 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { API_REL_PATH, extractApi, loadApiData } from './api.js';
-import { extractDependencies, loadDependenciesData, DEPENDENCIES_REL_PATH } from './dependencies.js';
-import { readGitInfo, type GitInfo } from './git.js';
+import { extractDependencies, loadDependenciesData, mostlyUnlicensed, DEPENDENCIES_REL_PATH } from './dependencies.js';
+import { readGitInfo, sameCodeTree, type GitInfo } from './git.js';
 import { getStrings } from './i18n.js';
 import type { LoadedPackage } from './manifest.js';
 import { loadAllResults } from './results.js';
@@ -44,9 +44,9 @@ function defaultDockerAvailable(): boolean {
   return r.status === 0;
 }
 
-function sameState(data: StoredState, git: GitInfo): boolean {
+function sameState(data: StoredState, git: GitInfo, repoDir: string, packageDir: string): boolean {
   return (
-    data.commit === git.commit &&
+    (data.commit === git.commit || sameCodeTree(repoDir, data.commit, git.commit, packageDir)) &&
     data.dirty === git.dirty &&
     (data.dirtyFiles ?? []).join('\n') === (git.dirtyFiles ?? []).join('\n')
   );
@@ -72,35 +72,75 @@ function existingDir(repoDir: string, candidates: string[]): string | undefined 
   });
 }
 
-function schemaHints(repoDir: string): string[] {
+const SCAN_SKIP = new Set(['node_modules', '.git', 'dist', 'build', 'coverage']);
+const SCAN_MAX_DEPTH = 3;
+
+/** Lists directories and files (relative, '/' separated) up to SCAN_MAX_DEPTH segments deep. */
+function scanRepo(repoDir: string, packageDir: string): { dirs: string[]; files: string[] } {
+  const dirs: string[] = [];
+  const files: string[] = [];
+  const pkgAbs = path.resolve(packageDir);
+  const walk = (rel: string, depth: number): void => {
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(path.join(repoDir, rel), { withFileTypes: true });
+    } catch {
+      return;
+    }
+    entries.sort((x, y) => x.name.localeCompare(y.name));
+    for (const e of entries) {
+      const childRel = rel ? `${rel}/${e.name}` : e.name;
+      if (e.isDirectory()) {
+        if (SCAN_SKIP.has(e.name) || path.resolve(repoDir, childRel) === pkgAbs) continue;
+        if (childRel === 'docs/handover') continue;
+        dirs.push(childRel);
+        if (depth + 1 < SCAN_MAX_DEPTH) walk(childRel, depth + 1);
+      } else if (e.isFile()) {
+        files.push(childRel);
+      }
+    }
+  };
+  walk('', 0);
+  return { dirs, files };
+}
+
+const byDepth = (a: string, b: string): number =>
+  a.split('/').length - b.split('/').length || a.localeCompare(b);
+
+function schemaHints(repoDir: string, packageDir: string): string[] {
   const hints: string[] = [];
-  const prisma = existingFile(repoDir, ['prisma/schema.prisma']);
-  if (prisma) hints.push(prisma);
-  const dir = existingDir(repoDir, ['prisma/migrations', 'migrations', 'db/migrations', 'database/migrations', 'supabase/migrations', 'src/migrations']);
-  if (dir) hints.push(`${dir}/`);
-  const cfg = existingFile(repoDir, [
-    'knexfile.js', 'knexfile.ts', 'knexfile.cjs', 'knexfile.mjs',
-    'drizzle.config.ts', 'drizzle.config.js', 'drizzle.config.mjs',
-    'ormconfig.json', 'ormconfig.js', 'ormconfig.ts', '.sequelizerc',
-    'src/data-source.ts', 'data-source.ts',
-  ]);
+  const { dirs, files } = scanRepo(repoDir, packageDir);
+  const prismaFiles = files.filter((f) => /(^|\/)prisma\/schema\.prisma$/.test(f)).sort(byDepth);
+  const extra = existingFile(repoDir, ['prisma/schema.prisma']);
+  if (extra && !prismaFiles.includes(extra)) prismaFiles.unshift(extra);
+  hints.push(...prismaFiles);
+  const migDirs = dirs
+    .filter((d) => /(^|\/)migrations$/.test(d))
+    .sort(byDepth);
+  hints.push(...migDirs.map((d) => `${d}/`));
+  const cfg = files
+    .filter((f) =>
+      /(^|\/)(knexfile\.(js|ts|cjs|mjs)|drizzle\.config\.(ts|js|mjs)|ormconfig\.(json|js|ts)|\.sequelizerc|data-source\.ts)$/.test(f),
+    )
+    .sort(byDepth)[0];
   if (cfg) hints.push(cfg);
   return hints;
 }
 
 function schemaSnippet(hints: string[]): string {
-  if (hints.includes('prisma/schema.prisma')) {
-    return 'schema:\n  migrate: "npx prisma migrate deploy"\n  env:\n    DATABASE_URL: "{url}"';
+  const prisma = hints.find((h) => h.endsWith('prisma/schema.prisma'));
+  if (prisma) {
+    const flag = prisma === 'prisma/schema.prisma' ? '' : ` --schema ${prisma}`;
+    return `schema:\n  migrate: "npx prisma migrate deploy${flag}"\n  env:\n    DATABASE_URL: "{url}"`;
   }
   return 'schema:\n  migrate: "<your migration command>"\n  env:\n    DATABASE_URL: "{url}"';
 }
 
-function apiCandidate(repoDir: string): string | undefined {
-  const names = ['openapi', 'swagger'];
-  const exts = ['json', 'yaml', 'yml'];
-  const dirs = ['', 'docs/', 'doc/', 'api/', 'spec/', 'specs/'];
-  const list = dirs.flatMap((d) => names.flatMap((n) => exts.map((e) => `${d}${n}.${e}`)));
-  return existingFile(repoDir, list);
+function apiCandidate(repoDir: string, packageDir: string): string | undefined {
+  const { files } = scanRepo(repoDir, packageDir);
+  return files
+    .filter((f) => /(^|\/)(openapi|swagger)\.(json|ya?ml)$/i.test(f))
+    .sort(byDepth)[0];
 }
 
 function resolveCommit(repoDir: string, ref: string): string | null {
@@ -146,7 +186,7 @@ export async function runSync(options: SyncOptions): Promise<number> {
 
   const deliveredRef = manifest.delivery.source?.commit;
   const delivered = deliveredRef ? resolveCommit(repoDir, deliveredRef) : null;
-  if (git && delivered && git.commit !== delivered) {
+  if (git && delivered && git.commit !== delivered && !sameCodeTree(repoDir, git.commit, delivered, packageDir)) {
     options.warn(t.headNotDelivered(git.commit.slice(0, 7), delivered.slice(0, 7)));
   }
 
@@ -161,7 +201,7 @@ export async function runSync(options: SyncOptions): Promise<number> {
     }
     if (!data) return t.reason.missing;
     if (!git) return t.reason.unknownRepoState;
-    if (!sameState(data, git)) {
+    if (!sameState(data, git, repoDir, packageDir)) {
       const from = `${data.commit.slice(0, 7)}${data.dirty ? '+dirty' : ''}`;
       const to = `${git.commit.slice(0, 7)}${git.dirty ? '+dirty' : ''}`;
       return t.reason.changed(from, to);
@@ -211,6 +251,9 @@ export async function runSync(options: SyncOptions): Promise<number> {
             productVersion: manifest.delivery.product.version,
             excludeWorkspaces: manifest.dependencies?.exclude,
           });
+          if (res.summary.nodeModulesMissing && mostlyUnlicensed(res.data)) {
+            options.warn(getStrings(locale).check.depsInstallHint);
+          }
           return t.detail(res.data.commit, res.data.dirty);
         },
       );
@@ -221,9 +264,11 @@ export async function runSync(options: SyncOptions): Promise<number> {
   if (selected('schema')) {
     const cfg = manifest.schema;
     if (!cfg) {
-      const hints = schemaHints(repoDir);
+      const hints = schemaHints(repoDir, packageDir);
       if (hints.length > 0 && !fs.existsSync(path.join(packageDir, SCHEMA_REL_PATH))) {
         report('suggestion', 'schema', t.suggestSchema(hints, schemaSnippet(hints)));
+      } else if (hints.length === 0) {
+        options.log(t.noSchemaDetected);
       }
     } else {
       const reason = staleReason(() => loadSchemaData(packageDir, locale));
@@ -248,9 +293,11 @@ export async function runSync(options: SyncOptions): Promise<number> {
   if (selected('api')) {
     const cfg = manifest.api;
     if (!cfg) {
-      const found = apiCandidate(repoDir);
+      const found = apiCandidate(repoDir, packageDir);
       if (found && !fs.existsSync(path.join(packageDir, API_REL_PATH))) {
         report('suggestion', 'api', t.suggestApi(found, `api:\n  openapi: ${found}`));
+      } else if (!found) {
+        options.log(t.noApiDetected);
       }
     } else {
       await handle('api', staleReason(() => loadApiData(packageDir, locale)), async () => {

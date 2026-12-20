@@ -692,7 +692,7 @@ describe('handover check', () => {
 
     const humanIo = createCaptureIo();
     expect(await runCli(['check', '--dir', pkgDir], { io: humanIo.io })).toBe(1);
-    expect(humanIo.logs.at(-1)).toMatch(/^\d+ errores, \d+ avisos$/);
+    expect(humanIo.logs[0]).toMatch(/^\d+ errores, \d+ avisos$/);
     // Errors are printed to io.error; warnings to io.warn
     expect(humanIo.errors.length).toBeGreaterThan(0);
     expect(humanIo.warns.length).toBeGreaterThan(0);
@@ -758,7 +758,7 @@ describe('handover check', () => {
     expect(umLines[0]).toContain('línea 9 "[por confirmar]"');
     expect(umLines[0]).toContain('línea 10 "[por confirmar]"');
     expect(umLines[0]).not.toContain('línea 11');
-    expect(groupedIo.logs.at(-1)).toBe('0 errores, 8 avisos');
+    expect(groupedIo.logs[0]).toBe('0 errores, 8 avisos');
 
     // --verbose prints every individual warning
     const verboseIo = createCaptureIo();

@@ -439,9 +439,10 @@ function parseRecaptureArgs(
 function parseResultsArgs(
   args: string[],
   locale: Locale,
-): { subcommand?: string; name?: string; file?: string; dir: string; help: boolean } {
+): { subcommand?: string; name?: string; file?: string; dir: string; commit?: string; help: boolean } {
   const cli = getStrings(locale).cli;
   let dir = DEFAULT_DIR;
+  let commit: string | undefined;
   let help = false;
   const positional: string[] = [];
 
@@ -456,6 +457,15 @@ function parseResultsArgs(
       i++;
     } else if (arg.startsWith('--dir=')) {
       dir = arg.slice('--dir='.length);
+    } else if (arg === '--commit') {
+      const next = args[i + 1];
+      if (!next || next.startsWith('--')) {
+        throw new Error(cli.optionRequiresArg('--commit'));
+      }
+      commit = next;
+      i++;
+    } else if (arg.startsWith('--commit=')) {
+      commit = arg.slice('--commit='.length);
     } else if (arg === '--help' || arg === '-h') {
       help = true;
     } else if (arg.startsWith('-')) {
@@ -474,6 +484,7 @@ function parseResultsArgs(
     name: positional[1],
     file: positional[2],
     dir,
+    ...(commit ? { commit } : {}),
     help,
   };
 }
@@ -1080,7 +1091,15 @@ export async function runLint(args: string[], deps: CliDeps = {}): Promise<numbe
     config = pkg.config;
     locale = config.locale;
     warnIfLegacy(pkg, io);
-  } catch {
+  } catch (err) {
+    // A config file exists but is invalid: report that instead of falling back to the legacy path.
+    if (
+      fs.existsSync(path.join(configDir, MANIFEST_FILENAME)) ||
+      fs.existsSync(path.join(configDir, LEGACY_CONFIG_FILENAME))
+    ) {
+      io.error(err instanceof Error ? err.message : String(err));
+      return 1;
+    }
     pkg = undefined;
     config = undefined;
   }
@@ -1629,7 +1648,7 @@ export async function runStatus(args: string[], deps: CliDeps = {}): Promise<num
 
 export async function runResults(args: string[], deps: CliDeps = {}): Promise<number> {
   const io = deps.io ?? DEFAULT_IO;
-  const { subcommand, name, file, dir, help } = parseResultsArgs(args, 'es');
+  const { subcommand, name, file, dir, commit, help } = parseResultsArgs(args, 'es');
   if (help) {
     io.log(getStrings('es').cli.usage);
     return 0;
@@ -1658,6 +1677,7 @@ export async function runResults(args: string[], deps: CliDeps = {}): Promise<nu
     filePath: file,
     repoDir,
     locale: pkg.config.locale,
+    ...(commit ? { commit } : {}),
   });
 
   io.log(
@@ -1670,6 +1690,9 @@ export async function runResults(args: string[], deps: CliDeps = {}): Promise<nu
       result.dirty,
     ),
   );
+  if (commit) {
+    io.warn(getStrings(pkg.config.locale).results.explicitCommitNotice(result.commit.slice(0, 7)));
+  }
   return 0;
 }
 
@@ -1822,6 +1845,35 @@ function formatCheckIssueLine(issue: CheckIssue): string {
   return `  [${issue.level}] ${loc}[${issue.code}] ${issue.message}${hint}`;
 }
 
+const REPEATED_ISSUE_LIMIT = 5;
+const REPEATED_ISSUE_SHOWN = 3;
+
+/** When a code repeats more than 5 times in one file, keep the first 3 and add a "… N more" line. */
+export function collapseRepeatedIssues<
+  T extends { code: string; file?: string; level: 'error' | 'warning'; area: string; message: string },
+>(issues: T[], moreIssues: (count: number) => string): T[] {
+  const counts = new Map<string, number>();
+  const keyOf = (i: T): string => `${i.area}\0${i.file ?? ''}\0${i.code}`;
+  for (const i of issues) counts.set(keyOf(i), (counts.get(keyOf(i)) ?? 0) + 1);
+  const seen = new Map<string, number>();
+  const out: T[] = [];
+  for (const i of issues) {
+    const key = keyOf(i);
+    const total = counts.get(key)!;
+    if (total <= REPEATED_ISSUE_LIMIT) {
+      out.push(i);
+      continue;
+    }
+    const n = (seen.get(key) ?? 0) + 1;
+    seen.set(key, n);
+    if (n <= REPEATED_ISSUE_SHOWN) out.push(i);
+    else if (n === REPEATED_ISSUE_SHOWN + 1) {
+      out.push({ ...i, line: undefined, fix: undefined, message: moreIssues(total - REPEATED_ISSUE_SHOWN) });
+    }
+  }
+  return out;
+}
+
 export async function runCheck(args: string[], deps: CliDeps = {}): Promise<number> {
   const io = deps.io ?? DEFAULT_IO;
   const { dir, final, json, verbose, help } = parseCheckArgs(args, 'es');
@@ -1856,8 +1908,26 @@ export async function runCheck(args: string[], deps: CliDeps = {}): Promise<numb
   ];
   const displayedResult = verbose
     ? result
-    : { ...result, issues: groupNoisyWarnings(result.issues, pkg.config.locale) };
+    : {
+        ...result,
+        issues: collapseRepeatedIssues(
+          groupNoisyWarnings(result.issues, pkg.config.locale),
+          cStrings.moreIssues,
+        ),
+      };
   const groups = groupCheckIssues(displayedResult, areaOrder);
+
+  // Summary first: with hundreds of issues the totals must not be buried at the end.
+  io.log(cStrings.summary(result.errors, result.warnings));
+  if (result.issues.length > 0) {
+    const perCode = new Map<string, number>();
+    for (const issue of result.issues) perCode.set(issue.code, (perCode.get(issue.code) ?? 0) + 1);
+    const counts = [...perCode.entries()]
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .map(([code, n]) => `${code} ${n}`)
+      .join(', ');
+    io.log(cStrings.codeCounts(counts));
+  }
 
   for (const group of groups) {
     const hasErrors = group.issues.some((i) => i.level === 'error');
@@ -1873,8 +1943,27 @@ export async function runCheck(args: string[], deps: CliDeps = {}): Promise<numb
     }
   }
 
-  io.log(cStrings.summary(result.errors, result.warnings));
   return result.errors > 0 ? 1 : 0;
+}
+
+/** Usage lines of a single command (taken from the global usage text), or undefined if unknown. */
+export function usageForCommand(command: string, usage: string): string | undefined {
+  const lines = usage.split('\n');
+  const out: string[] = [];
+  let inBlock = false;
+  for (const line of lines) {
+    if (new RegExp(`^  ${command}(\\s|$)`).test(line)) {
+      inBlock = true;
+      out.push(line);
+    } else if (inBlock && /^ {20,}\S/.test(line)) {
+      out.push(line);
+    } else {
+      inBlock = false;
+    }
+  }
+  if (out.length === 0) return undefined;
+  const head = lines[0].replace(/<comando>|<command>/, command).replace(/\s*\[opciones\]|\s*\[options\]/, '');
+  return `${head}\n\n${out.join('\n')}`;
 }
 
 export async function runCli(argv: string[], deps: CliDeps = {}): Promise<number> {
@@ -1890,6 +1979,14 @@ export async function runCli(argv: string[], deps: CliDeps = {}): Promise<number
   if (command === '--version' || command === '-v') {
     io.log(readPackageVersion());
     return 0;
+  }
+
+  if (rest.includes('--help') || rest.includes('-h')) {
+    const own = usageForCommand(command, defaultCli.usage);
+    if (own) {
+      io.log(own);
+      return 0;
+    }
   }
 
   try {

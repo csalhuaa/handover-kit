@@ -15,6 +15,7 @@ import {
   dependenciesNotesSchema,
   isAttentionLicense,
   isSkippedOptional,
+  mostlyUnlicensed,
   NOTES_DIRNAME,
   type DependenciesData,
   type DependenciesNotes,
@@ -66,6 +67,7 @@ import {
 } from './manual/lint.js';
 import { parseManual } from './manual/parse.js';
 import { resolveFigureImagePath, type ParsedManual } from './manual/parse.js';
+import { sameCodeTree } from './git.js';
 import {
   RESULTS_DIRNAME,
   storedTestResultSchema,
@@ -89,10 +91,13 @@ export interface CheckIssue {
   fix?: string;
 }
 
-function fixHintFor(issue: CheckIssue): string | undefined {
+function fixHintFor(issue: CheckIssue, locale: Locale): string | undefined {
   const { code, area, file } = issue;
+  const hints = getStrings(locale).check.fixHints;
   const dataArea = area === 'dependencies' || area === 'schema' || area === 'api';
-  if (dataArea && (code === 'data-commit-mismatch' || code === 'data-dirty' || code === 'schema-missing' || code === 'api-missing')) {
+  if (dataArea && code === 'data-dirty') return hints.commitOutside;
+  if (code === 'schema-missing') return hints.schemaMissing;
+  if (dataArea && (code === 'data-commit-mismatch' || code === 'api-missing')) {
     return 'handover sync';
   }
   if (dataArea && code === 'data-invalid' && file?.startsWith(`${DATA_DIRNAME}/`)) {
@@ -100,8 +105,8 @@ function fixHintFor(issue: CheckIssue): string | undefined {
   }
   if (code === 'doc-not-built' || code === 'doc-stale') return 'handover build --all';
   if (area === 'results' && (code === 'result-commit-mismatch' || code === 'result-dirty')) {
-    const name = file?.match(/([^/\\]+)\.json$/)?.[1] ?? '<nombre>';
-    return `handover results import ${name} <archivo>`;
+    const name = file?.match(/([^/\\]+)\.json$/)?.[1];
+    return code === 'result-dirty' ? hints.resultCommitOutside(name) : hints.resultsImport(name);
   }
   return undefined;
 }
@@ -953,7 +958,12 @@ export async function checkPackage(options: CheckPackageOptions): Promise<CheckR
 
             // Rule 2: HEAD differs from delivered commit
             const headRes = await runGit(repoDir, ['rev-parse', 'HEAD']);
-            if (headRes.ok && deliveredFullSha && headRes.stdout.toLowerCase() !== deliveredFullSha) {
+            if (
+              headRes.ok &&
+              deliveredFullSha &&
+              headRes.stdout.toLowerCase() !== deliveredFullSha &&
+              !sameCodeTree(repoDir, headRes.stdout, deliveredFullSha, pkg.dir)
+            ) {
               issues.push({
                 code: 'head-differs-from-delivered',
                 level: 'warning',
@@ -984,7 +994,7 @@ export async function checkPackage(options: CheckPackageOptions): Promise<CheckR
         const resolvedResultSha = isGitRepo
           ? (await resolveCommitSha(repoDir, r.commit)) ?? r.commit.toLowerCase()
           : r.commit.toLowerCase();
-        if (resolvedResultSha !== deliveredFullSha) {
+        if (resolvedResultSha !== deliveredFullSha && !(isGitRepo && sameCodeTree(repoDir, resolvedResultSha, deliveredFullSha, pkg.dir))) {
           issues.push({
             code: 'result-commit-mismatch',
             level: 'error',
@@ -1017,7 +1027,7 @@ export async function checkPackage(options: CheckPackageOptions): Promise<CheckR
         const resolvedDataSha = isGitRepo
           ? (await resolveCommitSha(repoDir, d.commit)) ?? d.commit.toLowerCase()
           : d.commit.toLowerCase();
-        if (resolvedDataSha !== deliveredFullSha) {
+        if (resolvedDataSha !== deliveredFullSha && !(isGitRepo && sameCodeTree(repoDir, resolvedDataSha, deliveredFullSha, pkg.dir))) {
           issues.push({
             code: 'data-commit-mismatch',
             level: 'error',
@@ -1031,6 +1041,16 @@ export async function checkPackage(options: CheckPackageOptions): Promise<CheckR
             ),
           });
         }
+      }
+
+      if (mostlyUnlicensed(d)) {
+        issues.push({
+          code: 'deps-licenses-unread',
+          level: 'warning',
+          area: 'dependencies',
+          file: DEPENDENCIES_REL_PATH,
+          message: cStrings.depsInstallHint,
+        });
       }
 
       const attentionList = pkg.manifest.dependencies?.attention ?? DEFAULT_ATTENTION_LICENSES;
@@ -1124,7 +1144,7 @@ export async function checkPackage(options: CheckPackageOptions): Promise<CheckR
           const resolved = isGitRepo
             ? (await resolveCommitSha(repoDir, schemaData.commit)) ?? schemaData.commit.toLowerCase()
             : schemaData.commit.toLowerCase();
-          if (resolved !== deliveredFullSha) {
+          if (resolved !== deliveredFullSha && !(isGitRepo && sameCodeTree(repoDir, resolved, deliveredFullSha, pkg.dir))) {
             issues.push({
               code: 'data-commit-mismatch',
               level: 'error',
@@ -1255,7 +1275,7 @@ export async function checkPackage(options: CheckPackageOptions): Promise<CheckR
           const resolved = isGitRepo
             ? (await resolveCommitSha(repoDir, apiData.commit)) ?? apiData.commit.toLowerCase()
             : apiData.commit.toLowerCase();
-          if (resolved !== deliveredFullSha) {
+          if (resolved !== deliveredFullSha && !(isGitRepo && sameCodeTree(repoDir, resolved, deliveredFullSha, pkg.dir))) {
             issues.push({
               code: 'data-commit-mismatch',
               level: 'error',
@@ -1558,7 +1578,7 @@ export async function checkPackage(options: CheckPackageOptions): Promise<CheckR
   let errors = 0;
   let warnings = 0;
   for (const issue of issues) {
-    const fix = fixHintFor(issue);
+    const fix = fixHintFor(issue, locale);
     if (fix) issue.fix = fix;
     if (issue.level === 'error') {
       errors++;

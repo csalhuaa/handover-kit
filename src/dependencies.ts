@@ -1395,6 +1395,13 @@ function traverseGraph(graph: ParsedLockfileGraph): {
   return { packages, allWorkspaces };
 }
 
+/** True when more than half of the production packages have an undetermined license. */
+export function mostlyUnlicensed(data: DependenciesData): boolean {
+  const prod = data.packages.filter((p) => !p.dev && !isSkippedOptional(p));
+  if (prod.length === 0) return false;
+  return prod.filter((p) => p.license === 'NOASSERTION').length > prod.length / 2;
+}
+
 export function summarizeDependencies(
   data: DependenciesData,
   nodeModulesMissing = false,

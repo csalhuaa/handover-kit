@@ -85,11 +85,14 @@ Copia la carpeta `skills/` dentro del directorio de skills de tu agente. Cada sk
 
    Los comandos `handover extract dependencies|schema|api` siguen disponibles como uso avanzado (por ejemplo para exportar SBOM con `--spdx` y `--cyclonedx`, o `extract api --from openapi.yaml`).
 
-4. **Importa los resultados de pruebas** del commit entregado (JUnit XML, Vitest JSON, Jest JSON o Playwright JSON):
+4. **Importa los resultados de pruebas** del commit entregado (JUnit XML, Vitest JSON, Jest JSON o Playwright JSON). Las pruebas deben ejecutarse sobre el commit entregado: el comando registra el commit actual del repositorio y lo muestra al terminar. Si los resultados se produjeron en otro checkout, atribúyelos explícitamente con `--commit <sha>`:
 
    ```bash
    handover results import backend junit.xml
+   handover results import backend junit.xml --commit <sha>
    ```
+
+   Después puedes hacer commit de la documentación (`docs/handover/`) por separado: los commits que solo tocan esa carpeta no invalidan los datos ni los resultados. Cualquier cambio fuera de ella sí los invalida.
 
 5. **Compila todos los documentos** a Word (`.docx`) y PDF (usa `--no-pdf` si solo necesitas `.docx`):
 
@@ -108,6 +111,41 @@ Copia la carpeta `skills/` dentro del directorio de skills de tu agente. Cada sk
    ```bash
    handover status
    ```
+
+## Referencia de handover.yaml
+
+```yaml
+locale: es                      # es | en
+brand:
+  primaryColor: "#1F3A5F"       # hex de 6 dígitos: títulos y encabezados de tabla
+  logo: assets/logo.png         # relativa a docs/handover/
+  font: Calibri
+  referenceDoc: assets/plantilla.docx   # relativa a docs/handover/
+delivery:
+  codePrefix: PROY              # códigos automáticos PROY-MU-001
+  product: { name: "…", version: "1.0" }
+  source:
+    repo: ../..                 # relativa a docs/handover/
+    commit: "abc1234"           # entre comillas
+    branch: main
+  client:
+    organization: "…"
+    representative: { name: "…", role: "…" }
+  approver: { name: "…", role: "…" }
+  provider:
+    name: "…"
+    members: ["Nombre (Rol)"]   # lista de textos
+  contacts: []                  # lista de contactos de soporte
+  environments: []              # lista de entornos entregados (nombre, URL)
+  dates: { delivery: "2026-12-19", signature: "2026-12-20" }
+documents:                      # el orden es el del acta de entrega
+  - { type: manual-usuario, version: "1.0", status: draft }   # status: draft | review | final
+dependencies: { attention: [GPL-3.0-only], exclude: [apps/mobile] }
+schema: { migrate: "npx prisma migrate deploy", env: { DATABASE_URL: "{url}" } }   # o urlEnv
+api: { openapi: openapi.yaml, basePath: /api }   # archivo (relativo al repositorio) o URL
+```
+
+Rutas: `api.openapi` es relativa al **repositorio**; `brand.logo` y `brand.referenceDoc` son relativas a **`docs/handover/`**. Con `brand.referenceDoc` se heredan estilos, tamaño de página y márgenes del documento de referencia, pero los encabezados de tabla conservan el color de `brand.primaryColor`.
 
 ## Estructura
 
