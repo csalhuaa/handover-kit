@@ -29,6 +29,7 @@
   },
   "files": [
     "dist",
+    "scripts",
     "templates",
     "skills",
     "README.md",

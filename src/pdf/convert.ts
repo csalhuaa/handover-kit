@@ -1,4 +1,6 @@
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -34,6 +36,15 @@ export interface PdfConvertDeps {
   findSoffice?: () => Promise<string | null>;
   runLibreOffice?: (
     sofficePath: string,
+    docxPath: string,
+    pdfPath: string,
+    timeoutMs: number,
+  ) => Promise<void>;
+  /** Intérprete Python con el módulo uno para el camino que actualiza índices; null si no hay. */
+  findLoPython?: (sofficePath: string) => Promise<string | null>;
+  runLibreOfficeUno?: (
+    sofficePath: string,
+    pythonPath: string,
     docxPath: string,
     pdfPath: string,
     timeoutMs: number,
@@ -183,6 +194,140 @@ export async function runLibreOfficeConversion(
   }
 }
 
+const UPDATE_SCRIPT_NAME = 'lo_update_export.py';
+
+/** Busca scripts/lo_update_export.py subiendo desde este archivo (src/pdf/ en desarrollo, dist/ empaquetado). */
+export function locateUpdateScript(): string | null {
+  let dir = path.dirname(fileURLToPath(import.meta.url));
+  for (let i = 0; i < 4; i += 1) {
+    const candidate = path.join(dir, 'scripts', UPDATE_SCRIPT_NAME);
+    if (fsSync.existsSync(candidate)) {
+      return candidate;
+    }
+    dir = path.dirname(dir);
+  }
+  return null;
+}
+
+async function pythonHasUno(python: string): Promise<boolean> {
+  try {
+    await execFileAsync(python, ['-c', 'import uno'], { timeout: DETECT_TIMEOUT_MS, windowsHide: true });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Python con UNO: el que trae LibreOffice junto a soffice (Windows/macOS), o el python3
+ * del sistema con el paquete python3-uno (Linux). null si ninguno sirve o falta el script.
+ */
+export async function findLibreOfficePython(sofficePath: string): Promise<string | null> {
+  if (!locateUpdateScript()) {
+    return null;
+  }
+  let programDir = path.dirname(sofficePath);
+  try {
+    programDir = path.dirname(await fs.realpath(sofficePath));
+  } catch {
+    // se usa el directorio tal cual
+  }
+  const candidates = [
+    path.join(programDir, process.platform === 'win32' ? 'python.exe' : 'python'),
+    path.join(programDir, 'python3'),
+  ];
+  for (const candidate of candidates) {
+    if ((await fileExists(candidate)) && (await pythonHasUno(candidate))) {
+      return candidate;
+    }
+  }
+  for (const name of process.platform === 'win32' ? [] : ['python3', 'python']) {
+    if (await pythonHasUno(name)) {
+      return name;
+    }
+  }
+  return null;
+}
+
+export interface LoUnoIo {
+  spawnSoffice: (sofficePath: string, args: string[]) => { kill: () => Promise<void> };
+  runPython: (python: string, args: string[], timeoutMs: number) => Promise<void>;
+}
+
+const defaultLoUnoIo: LoUnoIo = {
+  spawnSoffice(sofficePath, args) {
+    const child = spawn(sofficePath, args, {
+      stdio: 'ignore',
+      windowsHide: true,
+      detached: process.platform !== 'win32',
+    });
+    child.on('error', () => undefined);
+    return {
+      async kill() {
+        const pid = child.pid;
+        if (!pid) return;
+        if (process.platform === 'win32') {
+          // soffice.exe lanza soffice.bin: se mata el árbol completo.
+          await execFileAsync('taskkill', ['/PID', String(pid), '/T', '/F'], {
+            timeout: DETECT_TIMEOUT_MS,
+            windowsHide: true,
+          }).catch(() => undefined);
+        } else {
+          try {
+            process.kill(-pid, 'SIGKILL');
+          } catch {
+            // ya terminó
+          }
+        }
+      },
+    };
+  },
+  async runPython(python, args, timeoutMs) {
+    await execFileAsync(python, args, { timeout: timeoutMs, windowsHide: true });
+  },
+};
+
+/**
+ * Convierte con LibreOffice vía UNO: carga el documento, actualiza campos e índices
+ * (TOC, figuras, tablas) y exporta el PDF. El CLI es dueño del proceso soffice: lo inicia
+ * con un perfil temporal propio y lo termina siempre (también si el script agota el tiempo).
+ */
+export async function runLibreOfficeUnoConversion(
+  sofficePath: string,
+  pythonPath: string,
+  docxPath: string,
+  pdfPath: string,
+  timeoutMs: number = DEFAULT_TIMEOUT_MS,
+  io: LoUnoIo = defaultLoUnoIo,
+  scriptPath: string | null = locateUpdateScript(),
+): Promise<void> {
+  if (!scriptPath) {
+    throw new Error(`Missing ${UPDATE_SCRIPT_NAME} in the package.`);
+  }
+  const workDir = await fs.mkdtemp(path.join(os.tmpdir(), 'handover-lo-'));
+  const pipeName = `handover_${crypto.randomBytes(6).toString('hex')}`;
+  const tmpPdf = path.join(workDir, 'out.pdf');
+  const soffice = io.spawnSoffice(sofficePath, [
+    '--headless',
+    '--invisible',
+    '--norestore',
+    '--nologo',
+    '--nodefault',
+    `--accept=pipe,name=${pipeName}`,
+    `-env:UserInstallation=${pathToFileURL(path.join(workDir, 'profile')).href}`,
+  ]);
+  try {
+    await io.runPython(pythonPath, [scriptPath, pipeName, docxPath, tmpPdf], timeoutMs);
+    if (!(await fileExists(tmpPdf))) {
+      throw new Error(`LibreOffice (UNO) completed without producing expected PDF at "${tmpPdf}".`);
+    }
+    await fs.copyFile(tmpPdf, pdfPath);
+  } finally {
+    await soffice.kill();
+    await fs.rm(workDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  }
+}
+
 export async function detectDockerAvailable(): Promise<boolean> {
   try {
     await execFileAsync('docker', ['version', '--format', '{{.Server.Version}}'], {
@@ -262,6 +407,8 @@ export async function convertDocxToPdf(
   const runWordCom = deps.runWordCom ?? runWordComConversion;
   const findSoffice = deps.findSoffice ?? (() => findSofficeBinary(platform));
   const runLibreOffice = deps.runLibreOffice ?? runLibreOfficeConversion;
+  const findLoPython = deps.findLoPython ?? findLibreOfficePython;
+  const runLibreOfficeUno = deps.runLibreOfficeUno ?? runLibreOfficeUnoConversion;
 
   const engine = deps.engine ?? 'auto';
   const detectDocker = deps.detectDocker ?? detectDockerAvailable;
@@ -295,12 +442,28 @@ export async function convertDocxToPdf(
   if (engine === 'auto' || engine === 'libreoffice') {
     const sofficePath = await findSoffice();
     if (sofficePath) {
+      const loPython = await findLoPython(sofficePath);
+      let unoWarning = '';
+      if (loPython) {
+        try {
+          await runLibreOfficeUno(sofficePath, loPython, resolvedDocx, resolvedPdf, timeoutMs);
+          return {
+            method: 'libreoffice',
+            fieldsUpdated: true,
+            message: 'PDF generated with LibreOffice (fields and indexes updated).',
+          };
+        } catch (err) {
+          unoWarning = ` The index-updating path failed (${err instanceof Error ? err.message.split('\n')[0] : String(err)}); plain conversion was used.`;
+        }
+      } else {
+        unoWarning =
+          ' The index-updating path is unavailable (needs LibreOffice Python with UNO; on Linux install python3-uno).';
+      }
       await runLibreOffice(sofficePath, resolvedDocx, resolvedPdf, timeoutMs);
       return {
         method: 'libreoffice',
         fieldsUpdated: false,
-        message:
-          'PDF generated with LibreOffice. Warning: tables of contents, figures, and Word fields may not be updated; open the .docx in Microsoft Word to refresh fields if needed.',
+        message: `PDF generated with LibreOffice. Warning: tables of contents, figures, and Word fields may not be updated (page numbers missing); open the .docx in Microsoft Word to refresh fields if needed.${unoWarning}`,
       };
     }
   }

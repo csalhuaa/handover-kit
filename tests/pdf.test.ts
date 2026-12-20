@@ -1,12 +1,15 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { Document, Packer, Paragraph, TextRun } from 'docx';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   convertDocxToPdf,
   detectWordAvailable,
   findSofficeBinary,
+  locateUpdateScript,
+  runLibreOfficeUnoConversion,
   WORD_COM_SCRIPT,
 } from '../src/pdf/convert.js';
 
@@ -35,6 +38,7 @@ describe('PDF converter method selection', () => {
         runWordCom,
         findSoffice,
         runLibreOffice,
+        findLoPython: async () => null,
       },
     );
 
@@ -58,6 +62,7 @@ describe('PDF converter method selection', () => {
         runWordCom,
         findSoffice: vi.fn().mockResolvedValue('C:\\Program Files\\LibreOffice\\program\\soffice.exe'),
         runLibreOffice,
+        findLoPython: async () => null,
       },
     );
 
@@ -80,6 +85,7 @@ describe('PDF converter method selection', () => {
         detectWord,
         findSoffice: vi.fn().mockResolvedValue('/usr/bin/soffice'),
         runLibreOffice,
+        findLoPython: async () => null,
       },
     );
 
@@ -221,6 +227,7 @@ describe('PDF engine selection (pdf.engine)', () => {
       runWordCom,
       findSoffice: async () => 'soffice',
       runLibreOffice: vi.fn().mockResolvedValue(undefined),
+      findLoPython: async () => null,
     });
     expect(r.method).toBe('libreoffice');
     expect(runWordCom).not.toHaveBeenCalled();
@@ -231,5 +238,84 @@ describe('PDF engine selection (pdf.engine)', () => {
     const r = await convertDocxToPdf(...paths, { ...base, engine: 'none', findSoffice });
     expect(r.method).toBe('none');
     expect(findSoffice).not.toHaveBeenCalled();
+  });
+});
+
+describe('LibreOffice con actualización de índices (UNO)', () => {
+  const paths: [string, string] = [path.join(os.tmpdir(), 'u-in.docx'), path.join(os.tmpdir(), 'u-out.pdf')];
+  const base = { platform: 'linux' as NodeJS.Platform, findSoffice: async () => '/usr/bin/soffice' };
+
+  it('usa el camino UNO cuando hay Python con uno', async () => {
+    const runUno = vi.fn().mockResolvedValue(undefined);
+    const runPlain = vi.fn();
+    const r = await convertDocxToPdf(...paths, {
+      ...base,
+      findLoPython: async () => '/usr/bin/python3',
+      runLibreOfficeUno: runUno,
+      runLibreOffice: runPlain,
+    });
+    expect(r.method).toBe('libreoffice');
+    expect(r.fieldsUpdated).toBe(true);
+    expect(runUno).toHaveBeenCalledWith(
+      '/usr/bin/soffice',
+      '/usr/bin/python3',
+      path.resolve(paths[0]),
+      path.resolve(paths[1]),
+      expect.any(Number),
+    );
+    expect(runPlain).not.toHaveBeenCalled();
+  });
+
+  it('sin Python con uno cae a la conversión simple con aviso', async () => {
+    const runPlain = vi.fn().mockResolvedValue(undefined);
+    const r = await convertDocxToPdf(...paths, {
+      ...base,
+      findLoPython: async () => null,
+      runLibreOfficeUno: vi.fn(),
+      runLibreOffice: runPlain,
+    });
+    expect(r.fieldsUpdated).toBe(false);
+    expect(r.message).toContain('Warning');
+    expect(r.message).toContain('python3-uno');
+    expect(runPlain).toHaveBeenCalledTimes(1);
+  });
+
+  it('si el camino UNO falla cae a la conversión simple e indica el motivo', async () => {
+    const runPlain = vi.fn().mockResolvedValue(undefined);
+    const r = await convertDocxToPdf(...paths, {
+      ...base,
+      findLoPython: async () => 'python3',
+      runLibreOfficeUno: vi.fn().mockRejectedValue(new Error('boom')),
+      runLibreOffice: runPlain,
+    });
+    expect(r.fieldsUpdated).toBe(false);
+    expect(r.message).toContain('boom');
+    expect(runPlain).toHaveBeenCalledTimes(1);
+  });
+
+  it('termina el proceso soffice y borra el perfil temporal al agotar el tiempo', async () => {
+    const kill = vi.fn().mockResolvedValue(undefined);
+    let profileDir = '';
+    const io = {
+      spawnSoffice: vi.fn((_soffice: string, args: string[]) => {
+        const env = args.find((a) => a.startsWith('-env:UserInstallation='))!;
+        expect(args.some((a) => a.startsWith('--accept=pipe,name=handover_'))).toBe(true);
+        profileDir = path.dirname(fileURLToPath(env.slice('-env:UserInstallation='.length)));
+        return { kill };
+      }),
+      runPython: vi.fn().mockRejectedValue(new Error('timed out')),
+    };
+    await expect(
+      runLibreOfficeUnoConversion('soffice', 'python3', paths[0], paths[1], 10, io, 'script.py'),
+    ).rejects.toThrow('timed out');
+    expect(kill).toHaveBeenCalledTimes(1);
+    expect(profileDir).not.toBe('');
+    await expect(fs.access(profileDir)).rejects.toThrow();
+  });
+
+  it('el script de actualización existe y se localiza desde el código', () => {
+    const script = locateUpdateScript();
+    expect(script).not.toBeNull();
+    expect(script!.endsWith('lo_update_export.py')).toBe(true);
   });
 });

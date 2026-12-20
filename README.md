@@ -261,13 +261,13 @@ El CLI es TypeScript puro (Node ≥ 22) y se prueba en CI en Linux, Windows y ma
 | Sistema | `.docx`, `lint`, `check`, `sync` | PDF con Word | PDF con LibreOffice | PDF con Docker |
 |---|---|---|---|---|
 | Windows | sí | sí (Word instalado) | sí | sí (`pdf.engine: docker`) |
-| Linux | sí | no | sí (`apt install libreoffice-writer`) | sí (`pdf.engine: docker`) |
+| Linux | sí | no | sí (`apt install libreoffice-writer python3-uno`) | sí (`pdf.engine: docker`) |
 | macOS | sí | no | sí (`brew install --cask libreoffice`) | sí (`pdf.engine: docker`) |
 
 | Herramienta | Para qué | Cuándo se necesita |
 |---|---|---|
 | Microsoft Word (Windows) | PDF con índices y campos actualizados | Opcional; `auto` lo usa primero en Windows |
-| LibreOffice (`soffice`) | PDF | Opcional; los índices pueden requerir actualizar campos en Word |
+| LibreOffice (`soffice`) | PDF | Opcional; actualiza índices y campos (números de página en el contenido) mediante su Python con UNO: incluido en Windows/macOS, en Linux requiere `python3-uno`. Sin él, el PDF sale sin números de página en el índice y se avisa |
 | Docker | `pdf.engine: docker` (LibreOffice en contenedor) y `extract schema` con Postgres | Solo si se pide de forma explícita; `auto` nunca usa Docker |
 | Playwright Chromium | `handover recapture` (capturas) y renderizado de diagramas | Solo para capturas/diagramas: `npx playwright install chromium` |
 | draw.io | Diagramas `.drawio` | Opcional |

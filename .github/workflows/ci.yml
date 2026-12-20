@@ -74,7 +74,7 @@ jobs:
         if: runner.os == 'Linux' && matrix.node == 22
         run: |
           sudo apt-get update
-          sudo apt-get install -y libreoffice-writer --no-install-recommends
+          sudo apt-get install -y libreoffice-writer python3-uno poppler-utils --no-install-recommends
 
       - name: CLI smoke with PDF via LibreOffice (Linux)
         if: runner.os == 'Linux' && matrix.node == 22
@@ -92,6 +92,18 @@ jobs:
           node "$CLI" build --all | tee build.log
           grep -q "PDF:libreoffice" build.log
           ls docs/handover/documents/manual-despliegue/dist/*.pdf
+
+      - name: Assert PDF table of contents has page numbers (Linux)
+        if: runner.os == 'Linux' && matrix.node == 22
+        run: |
+          cd "$PDF_SMOKE_DIR"
+          PDF="$(ls docs/handover/documents/manual-despliegue/dist/*.pdf | head -n 1)"
+          pdftotext -layout "$PDF" toc.txt
+          # Table-of-contents lines: a numbered heading, dot leaders or spaces, and a trailing page number.
+          N="$(grep -cE '^[[:space:]]*[0-9]+\.[0-9.]*[[:space:]].*[[:space:].]+[0-9]+[[:space:]]*$' toc.txt || true)"
+          echo "TOC lines ending in a page number: $N"
+          head -n 60 toc.txt
+          test "$N" -ge 5
 
       - name: Upload generated PDFs
         if: runner.os == 'Linux' && matrix.node == 22
