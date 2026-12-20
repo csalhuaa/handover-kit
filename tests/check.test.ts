@@ -213,6 +213,11 @@ describe('handover check', () => {
     const missing = createCaptureIo();
     expect(await runCli(['check', '--final', '--dir', pkgDir], { io: missing.io })).toBe(1);
     expect(missing.errors.join('\n')).toContain('pdf-missing');
+    // The totals and per-code counts are printed first and again at the very end.
+    const summaries = missing.logs.filter((l) => /\d+ errores, \d+ avisos/.test(l));
+    expect(summaries).toHaveLength(2);
+    expect(missing.logs[missing.logs.length - 1]).toContain('pdf-missing 1');
+    expect(missing.logs[missing.logs.length - 2]).toBe(summaries[1]);
     for (const f of fs.readdirSync(path.join(docDir, 'dist'))) {
       if (f.endsWith('.docx')) {
         fs.writeFileSync(path.join(docDir, 'dist', f.replace(/\.docx$/, '.pdf')), '%PDF-1.4');

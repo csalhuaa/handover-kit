@@ -31,6 +31,8 @@ import {
   type Finding,
 } from './findings.js';
 import { getStrings } from './i18n.js';
+import { resolveRef, staleArtifacts, writeDeliveredCommit } from './set-commit.js';
+import { readGitInfo } from './git.js';
 import { runSync as runSyncExtractors, SYNC_EXTRACTORS, type SyncDeps } from './sync.js';
 import { defaultDoctorProbes, formatDoctorReport, runDoctorChecks, type DoctorProbes } from './doctor.js';
 import { buildInitManifest, detectRepoFacts, type GitProbe } from './init-detect.js';
@@ -164,6 +166,15 @@ const EXAMPLE_STATIC_TXT = `# Lista de imágenes estáticas (diagramas, logos, e
 # logo.png
 # diagrama-flujo.png
 `;
+
+/** Build metadata injected by tsup (see tsup.config.ts); absent when running from sources. */
+declare const __HANDOVER_BUILD__: { commit?: string; date?: string } | undefined;
+
+/** `2.2.0 (abc1234, 2026-12-20)`; just the version when no build metadata is available. */
+export function formatVersion(version: string, build?: { commit?: string; date?: string }): string {
+  const parts = [build?.commit, build?.date].filter((p): p is string => Boolean(p));
+  return parts.length > 0 ? `${version} (${parts.join(', ')})` : version;
+}
 
 function readPackageVersion(): string {
   const here = path.dirname(fileURLToPath(import.meta.url));
@@ -1361,6 +1372,8 @@ export async function runBuild(args: string[], deps: CliDeps = {}): Promise<numb
         }));
       const pdfResult = await convertPdf(outPath, pdfPath);
       io.log(cli.pdfResult(pdfResult.method));
+      // Explains why no PDF was made (for example docker without pdf.image); the generic line above cannot.
+      if (pdfResult.method === 'none' && pdfResult.message) io.warn(pdfResult.message);
     }
   }
 
@@ -2059,6 +2072,65 @@ export async function runExtract(args: string[], deps: CliDeps = {}): Promise<nu
   return 0;
 }
 
+export async function runSetCommit(args: string[], deps: CliDeps = {}): Promise<number> {
+  const io = deps.io ?? DEFAULT_IO;
+  const cli0 = getStrings('es').cli;
+  let dir = DEFAULT_DIR;
+  let ref: string | undefined;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === '--help' || arg === '-h') {
+      io.log(cli0.usage);
+      return 0;
+    } else if (arg === '--dir') {
+      const next = args[i + 1];
+      if (!next || next.startsWith('--')) throw new Error(cli0.optionRequiresArg('--dir'));
+      dir = next;
+      i++;
+    } else if (arg.startsWith('--dir=')) {
+      dir = arg.slice('--dir='.length);
+    } else if (arg.startsWith('-') || ref !== undefined) {
+      throw new Error(cli0.unknownOption('set-commit', arg));
+    } else {
+      ref = arg;
+    }
+  }
+
+  const pkg = loadPackage(path.resolve(dir));
+  const cli = getStrings(pkg.config.locale).cli;
+  if (pkg.mode !== 'manifest' || !pkg.manifest) {
+    io.error(cli.setCommitRequiresManifest);
+    return 1;
+  }
+  const source = pkg.manifest.delivery.source;
+  if (!source) {
+    io.error(cli.setCommitNoSource);
+    return 1;
+  }
+  const repoDir = path.resolve(pkg.dir, source.repo ?? '../..');
+  const target = ref ?? 'HEAD';
+  const commit = resolveRef(repoDir, target);
+  if (!commit) {
+    io.error(cli.setCommitRefNotFound(target));
+    return 1;
+  }
+  const git = readGitInfo(repoDir, pkg.config.locale, pkg.dir);
+  if (git.dirty) {
+    io.error(cli.setCommitDirty(git.dirtyFiles ?? []));
+    return 1;
+  }
+  if (source.commit && resolveRef(repoDir, source.commit) === commit) {
+    io.log(cli.setCommitUnchanged(commit.slice(0, 7)));
+  } else {
+    const previous = writeDeliveredCommit(pkg.configPath, commit);
+    io.log(cli.setCommitDone(previous ? previous.slice(0, 7) : '-', commit.slice(0, 7)));
+  }
+  const stale = staleArtifacts(pkg, repoDir, commit);
+  if (stale.length > 0) io.warn(cli.setCommitStale(stale));
+  else io.log(cli.setCommitNothingStale);
+  return 0;
+}
+
 export async function runSync(args: string[], deps: CliDeps = {}): Promise<number> {
   const io = deps.io ?? DEFAULT_IO;
   const { dir, only, skip, force, dryRun, help } = parseSyncArgs(args, 'es');
@@ -2167,15 +2239,13 @@ export async function runCheck(args: string[], deps: CliDeps = {}): Promise<numb
 
   // Summary first: with hundreds of issues the totals must not be buried at the end.
   io.log(cStrings.summary(result.errors, result.warnings));
-  if (result.issues.length > 0) {
-    const perCode = new Map<string, number>();
-    for (const issue of result.issues) perCode.set(issue.code, (perCode.get(issue.code) ?? 0) + 1);
-    const counts = [...perCode.entries()]
-      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-      .map(([code, n]) => `${code} ${n}`)
-      .join(', ');
-    io.log(cStrings.codeCounts(counts));
-  }
+  const perCode = new Map<string, number>();
+  for (const issue of result.issues) perCode.set(issue.code, (perCode.get(issue.code) ?? 0) + 1);
+  const codeCounts = [...perCode.entries()]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .map(([code, n]) => `${code} ${n}`)
+    .join(', ');
+  if (result.issues.length > 0) io.log(cStrings.codeCounts(codeCounts));
 
   for (const group of groups) {
     const hasErrors = group.issues.some((i) => i.level === 'error');
@@ -2189,6 +2259,12 @@ export async function runCheck(args: string[], deps: CliDeps = {}): Promise<numb
         io.warn(line);
       }
     }
+  }
+
+  // Repeat the totals at the end: after hundreds of lines the real errors must not be missed.
+  if (result.issues.length > 0) {
+    io.log(cStrings.summary(result.errors, result.warnings));
+    io.log(cStrings.codeCounts(codeCounts));
   }
 
   return result.errors > 0 ? 1 : 0;
@@ -2225,7 +2301,12 @@ export async function runCli(argv: string[], deps: CliDeps = {}): Promise<number
   }
 
   if (command === '--version' || command === '-v') {
-    io.log(readPackageVersion());
+    io.log(
+      formatVersion(
+        readPackageVersion(),
+        typeof __HANDOVER_BUILD__ !== 'undefined' ? __HANDOVER_BUILD__ : undefined,
+      ),
+    );
     return 0;
   }
 
@@ -2265,6 +2346,8 @@ export async function runCli(argv: string[], deps: CliDeps = {}): Promise<number
         return await runExtract(rest, deps);
       case 'sync':
         return await runSync(rest, deps);
+      case 'set-commit':
+        return await runSetCommit(rest, deps);
       case 'check':
         return await runCheck(rest, deps);
       case 'status':

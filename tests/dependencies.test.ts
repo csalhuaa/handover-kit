@@ -282,6 +282,48 @@ packages:
     expect(byName.get('beta')).toMatchObject({ direct: true, dev: true });
   });
 
+  it('reads licenses from pnpm virtual-store directories shortened to <prefix>_<hash> (Windows)', () => {
+    const { repoDir } = initGitFixture();
+    fs.writeFileSync(
+      path.join(repoDir, 'pnpm-lock.yaml'),
+      `lockfileVersion: '6.0'
+
+importers:
+  .:
+    dependencies:
+      '@scope/long-package-name':
+        specifier: ^1.2.3
+        version: 1.2.3
+      other-package:
+        specifier: ^4.0.0
+        version: 4.0.0
+
+packages:
+  /@scope/long-package-name@1.2.3:
+    resolution: {integrity: sha512-fake}
+    dev: false
+  /other-package@4.0.0:
+    resolution: {integrity: sha512-fake}
+    dev: false
+`,
+      'utf8',
+    );
+    const store = path.join(repoDir, 'node_modules', '.pnpm');
+    // Name cut inside the scope/name; the version is gone from the directory name.
+    const a = path.join(store, '@scope+long-pack_0123456789abcdef0123456789abcdef', 'node_modules', '@scope', 'long-package-name');
+    fs.mkdirSync(a, { recursive: true });
+    fs.writeFileSync(path.join(a, 'package.json'), JSON.stringify({ name: '@scope/long-package-name', version: '1.2.3', license: 'MIT' }));
+    // Cut right after "@<partial version>": parsing the name would yield version "4".
+    const b = path.join(store, 'other-package@4_fedcba9876543210fedcba9876543210', 'node_modules', 'other-package');
+    fs.mkdirSync(b, { recursive: true });
+    fs.writeFileSync(path.join(b, 'package.json'), JSON.stringify({ name: 'other-package', version: '4.0.0', license: { type: 'ISC' } }));
+
+    const res = extractDependencies({ packageDir: path.join(repoDir, 'docs', 'handover'), repoDir });
+    const byName = new Map(res.data.packages.map((p) => [p.name, p]));
+    expect(byName.get('@scope/long-package-name')).toMatchObject({ license: 'MIT', licenseSource: 'package.json' });
+    expect(byName.get('other-package')).toMatchObject({ license: 'ISC', licenseSource: 'package.json' });
+  });
+
   it('parses npm v3 fixture and flags unknown non-SPDX license', () => {
     const { repoDir } = initGitFixture(path.resolve('tests/fixtures/deps/npm'));
     const res = extractDependencies({

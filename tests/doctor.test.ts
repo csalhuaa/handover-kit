@@ -61,6 +61,22 @@ describe('handover doctor', () => {
     expect(out).toContain('git init');
   });
 
+  it('always prints the draw.io line and scopes Docker to schema/pdf engine docker', async () => {
+    const present = capture();
+    await runCli(['doctor', '--dir', tmp()], {
+      io: present.io,
+      doctorProbes: { ...allPresent, findDrawio: () => 'C:/draw.io/draw.io.exe', dockerVersion: async () => null },
+    });
+    const out = present.logs.join('\n');
+    expect(out).toContain('[ok] draw.io desktop disponible (C:/draw.io/draw.io.exe)');
+    expect(out).toContain('schema.engine: docker o pdf.engine: docker');
+    expect(out).not.toContain('extraer');
+
+    const absent = capture();
+    await runCli(['doctor', '--dir', tmp()], { io: absent.io, doctorProbes: allPresent });
+    expect(absent.logs.join('\n')).toContain('[aviso] draw.io desktop no instalado');
+  });
+
   it('uses LibreOffice when Word is absent and flags a dirty tree', async () => {
     const { io, logs } = capture();
     const probes: DoctorProbes = {

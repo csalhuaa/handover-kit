@@ -187,4 +187,55 @@ describe('handover test', () => {
     expect(flagged[0].message).toContain('manual');
     expect(flagged[0].message).toContain('handover test');
   });
+
+  const tricky = ['two words', 'say "hi"', '$HOME', 'a;b', 'a&b', 'c|d', '`echo hi`', '$(echo hi)', '100%', 'back\\', '<x>', '^caret'];
+
+  function writeArgvScript(): string {
+    const script = path.join(mkTemp('handover-tcmd-argv-'), 'argv.mjs');
+    fs.writeFileSync(
+      script,
+      `import fs from 'node:fs';
+import path from 'node:path';
+const [report, dump, ...rest] = process.argv.slice(2);
+fs.mkdirSync(path.dirname(report), { recursive: true });
+fs.writeFileSync(dump, JSON.stringify(rest));
+fs.writeFileSync(report, '<testsuite tests="1" failures="0"><testcase name="a"/></testsuite>');
+`,
+      'utf8',
+    );
+    return script;
+  }
+
+  it('passes arguments to the command literally, without a shell expanding them', async () => {
+    const { pkgDir } = setup();
+    const script = writeArgvScript();
+    const dump = path.join(mkTemp('handover-tcmd-dump-'), 'argv.json');
+    const code = await runCli(
+      ['test', 'unit', '--report', 'reports/junit.xml', '--dir', pkgDir, '--', 'node', script, 'reports/junit.xml', dump, ...tricky],
+      { io: capture().io },
+    );
+    expect(code).toBe(0);
+    expect(JSON.parse(fs.readFileSync(dump, 'utf8'))).toEqual(tricky);
+  });
+
+  it.runIf(process.platform === 'win32')('runs .cmd shims on Windows with escaped arguments', async () => {
+    const { pkgDir } = setup();
+    const script = writeArgvScript();
+    const dump = path.join(mkTemp('handover-tcmd-dump-'), 'argv.json');
+    const binDir = mkTemp('handover-tcmd-shim-');
+    fs.writeFileSync(path.join(binDir, 'myshim.cmd'), '@echo off\r\nnode %*\r\n', 'utf8');
+    const savedPath = process.env.PATH;
+    process.env.PATH = `${binDir};${savedPath}`;
+    try {
+      const safe = tricky.filter((a) => !a.includes('%') && !a.includes('^') && !a.includes('"') && !a.endsWith('\\'));
+      const code = await runCli(
+        ['test', 'unit', '--report', 'reports/junit.xml', '--dir', pkgDir, '--', 'myshim', script, 'reports/junit.xml', dump, ...safe],
+        { io: capture().io },
+      );
+      expect(code).toBe(0);
+      expect(JSON.parse(fs.readFileSync(dump, 'utf8'))).toEqual(safe);
+    } finally {
+      process.env.PATH = savedPath;
+    }
+  });
 });

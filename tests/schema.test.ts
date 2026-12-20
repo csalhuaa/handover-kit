@@ -7,7 +7,7 @@ import { checkPackage } from '../src/check.js';
 import { runCli } from '../src/commands.js';
 import { displaySqlDefault, displaySqlType, loadDocumentSource, prepareDocument } from '../src/document.js';
 import { loadPackage, schemaConfigSchema } from '../src/manifest.js';
-import { buildPsqlConnection, introspectionSql, redact, summarizeSchema, type SchemaData } from '../src/schema.js';
+import { buildPsqlConnection, extractSchema, introspectionSql, redact, SchemaError, summarizeSchema, type SchemaData } from '../src/schema.js';
 
 const tempDirs: string[] = [];
 
@@ -445,5 +445,16 @@ tables:
     const data = sampleSchema('abc');
     const sum = summarizeSchema(data, { groups: [], tables: {}, functions: {}, undocumented: [] });
     expect(sum).toMatchObject({ tables: 2, columns: 6, foreignKeys: 1, triggers: 1, functions: 1, undescribedColumns: 5 });
+  });
+});
+
+describe('extractSchema configuration errors', () => {
+  it('surfaces engineUrlRequired when engine: url has neither urlEnv nor migrate', async () => {
+    const { repoDir } = initRepo();
+    const config = schemaConfigSchema.parse({ engine: 'url' });
+    const err = await extractSchema({ packageDir: path.join(repoDir, 'docs'), repoDir, config, locale: 'en' }).catch((e) => e);
+    expect(err).toBeInstanceOf(SchemaError);
+    expect(err.message).toContain('schema.urlEnv');
+    expect(err.message).toContain('engine: url');
   });
 });

@@ -487,7 +487,6 @@ export async function extractSchema(options: ExtractSchemaOptions): Promise<{ ou
   const repoDir = path.resolve(options.repoDir);
   const git = readGitInfo(repoDir, locale, options.packageDir);
   const cfg = options.config;
-  if (!cfg.urlEnv && !cfg.migrate) throw new SchemaError(s.migrateRequired);
 
   const engine = resolveSchemaEngine(cfg);
   if (engine === 'url' && !cfg.urlEnv) throw new SchemaError(s.engineUrlRequired);

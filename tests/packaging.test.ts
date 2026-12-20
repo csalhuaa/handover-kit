@@ -3,7 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { parse as parseYaml } from 'yaml';
-import { runCli, type CliIo } from '../src/commands.js';
+import { formatVersion, runCli, type CliIo } from '../src/commands.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -89,5 +89,12 @@ describe('packaging & plugin metadata', () => {
       expect(code).toBe(0);
       expect(logs).toEqual([pkg.version]);
     }
+  });
+
+  it('formats the version with build metadata only when available', () => {
+    expect(formatVersion('2.2.0')).toBe('2.2.0');
+    expect(formatVersion('2.2.0', {})).toBe('2.2.0');
+    expect(formatVersion('2.2.0', { commit: 'abc1234', date: '2026-12-20' })).toBe('2.2.0 (abc1234, 2026-12-20)');
+    expect(formatVersion('2.2.0', { date: '2026-12-20' })).toBe('2.2.0 (2026-12-20)');
   });
 });

@@ -127,13 +127,40 @@ function schemaHints(repoDir: string, packageDir: string): string[] {
   return hints;
 }
 
-function schemaSnippet(hints: string[]): string {
+/** Looks for a migration script in package.json and returns the command that runs it with the repo's package manager. */
+export function detectMigrateCommand(repoDir: string): string | null {
+  let scripts: Record<string, unknown>;
+  try {
+    const raw: unknown = JSON.parse(fs.readFileSync(path.join(repoDir, 'package.json'), 'utf8'));
+    const found = raw && typeof raw === 'object' ? (raw as { scripts?: unknown }).scripts : undefined;
+    if (!found || typeof found !== 'object' || Array.isArray(found)) return null;
+    scripts = found as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+  const names = Object.keys(scripts).filter((n) => typeof scripts[n] === 'string');
+  const preferred = ['db:migrate', 'migrate', 'db:migrate:deploy', 'migrate:deploy', 'migrations:run', 'db:deploy'];
+  const skip = /create|generate|new|dev|rollback|down|undo|reset|status|revert|seed/i;
+  const name =
+    preferred.find((n) => names.includes(n)) ??
+    names.find((n) => /migrat/i.test(n) && !skip.test(n));
+  if (!name) return null;
+  if (fs.existsSync(path.join(repoDir, 'pnpm-lock.yaml'))) return `pnpm ${name}`;
+  if (fs.existsSync(path.join(repoDir, 'yarn.lock'))) return `yarn ${name}`;
+  return `npm run ${name}`;
+}
+
+function schemaSnippet(hints: string[], repoDir: string, locale: string): string {
+  const env = '  env:\n    DATABASE_URL: "{url}"';
+  const detected = detectMigrateCommand(repoDir);
+  if (detected) return `schema:\n  migrate: "${detected}"\n${env}`;
   const prisma = hints.find((h) => h.endsWith('prisma/schema.prisma'));
   if (prisma) {
     const flag = prisma === 'prisma/schema.prisma' ? '' : ` --schema ${prisma}`;
-    return `schema:\n  migrate: "npx prisma migrate deploy${flag}"\n  env:\n    DATABASE_URL: "{url}"`;
+    return `schema:\n  migrate: "npx prisma migrate deploy${flag}"\n${env}`;
   }
-  return 'schema:\n  migrate: "<your migration command>"\n  env:\n    DATABASE_URL: "{url}"';
+  const placeholder = locale === 'en' ? '<your migration command>' : '<su comando de migración>';
+  return `schema:\n  migrate: "${placeholder}"\n${env}`;
 }
 
 function apiCandidate(repoDir: string, packageDir: string): string | undefined {
@@ -266,7 +293,7 @@ export async function runSync(options: SyncOptions): Promise<number> {
     if (!cfg) {
       const hints = schemaHints(repoDir, packageDir);
       if (hints.length > 0 && !fs.existsSync(path.join(packageDir, SCHEMA_REL_PATH))) {
-        report('suggestion', 'schema', t.suggestSchema(hints, schemaSnippet(hints)));
+        report('suggestion', 'schema', t.suggestSchema(hints, schemaSnippet(hints, repoDir, locale)));
       } else if (hints.length === 0) {
         options.log(t.noSchemaDetected);
       }
