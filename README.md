@@ -129,6 +129,16 @@ Las salidas se llaman como en una entrega real: `dist/PROY-MU-001 Manual de usua
 
 Las estructuras toman como base ISO/IEC/IEEE 26514 y los productos de trabajo de ISO/IEC 29110; el informe de verificación y las pruebas de aceptación se basan en ISO/IEC/IEEE 29119-3. El kit no certifica cumplimiento.
 
+### Documentos personalizados
+
+Si el contrato exige un documento que no está en el catálogo (plan de capacitación, manual de seguridad, plan de continuidad), créelo sin tocar código:
+
+```bash
+handover new personalizado --id plan-capacitacion --title "Plan de capacitación" --code PC
+```
+
+Esto agrega a `handover.yaml` la entrada `{ type: personalizado, id: plan-capacitacion, title: ..., code: PC }` (opcional `chapterPageBreak: false`) y crea `documents/plan-capacitacion/manual.md` desde una plantilla genérica. El `id` (minúsculas con guiones, único y distinto de los tipos del catálogo) hace de carpeta y de clave: `handover build plan-capacitacion`, `{{docs.plan-capacitacion.code}}`, `[[DOCUMENTOS]]` y `check` lo tratan como a cualquier otro documento. El código resultante es `<PREFIJO>-PC-001`.
+
 ## Formato Markdown
 
 - **Portada:** dos líneas `#` (título y subtítulo) y líneas `**Clave:** valor`. Si se omiten, se genera desde el manifiesto.

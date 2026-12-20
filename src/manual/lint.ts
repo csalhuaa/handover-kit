@@ -3,7 +3,6 @@ import path from 'node:path';
 import { ConfigError, handoverConfigSchema, loadConfig, type HandoverConfig, type Locale } from '../config.js';
 import type { SourceLocation } from '../document.js';
 import { getStrings, type MandatoryChapterDef, type ProcedureBlockKey } from '../i18n.js';
-import type { DocumentType } from '../manifest.js';
 import { listRecipeShots } from '../recapture/run.js';
 import { resolveFigureImagePath, type BlockNode, type ParsedManual } from './parse.js';
 
@@ -41,7 +40,7 @@ export interface LintManualOptions {
   /** Config filename reported in config/logo errors (default: "handover.config.yaml"). */
   configRelFile?: string;
   /** Document type; mandatory user-manual chapters are only checked for "manual-usuario". */
-  docType?: DocumentType;
+  docType?: string;
 }
 
 export interface MandatoryChapterAnalysis {
@@ -388,7 +387,7 @@ export async function lintManual(options: LintManualOptions): Promise<LintResult
   const docRelDir = (options.docRelDir ?? 'manual-usuario').replace(/\\/g, '/').replace(/\/+$/, '');
   const manualDir = path.join(configDir, docRelDir);
   const configRelFile = options.configRelFile ?? CONFIG_REL_FILE;
-  const docType: DocumentType = options.docType ?? 'manual-usuario';
+  const docType: string = options.docType ?? 'manual-usuario';
   const defaultFile = options.sourceMap?.[0]?.file ?? (docRelDir === 'manual-usuario' ? MANUAL_REL_FILE : `${docRelDir}/manual.md`);
   const loc = (line?: number): { file: string; line?: number } => {
     if (options.sourceMap && line !== undefined) {

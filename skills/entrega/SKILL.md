@@ -49,6 +49,8 @@ Recommended, depending on the project. Propose them with a one-line reason each:
 - `dependencias-licencias`: the software is for commercial use, or the client asks for license compliance.
 - `guias-rapidas`: there are many non-technical users with clearly separated roles (skill `guias-rapidas`, derived from the user manual).
 
+- If the contract requires a document that is not in this list, create it with `handover new personalizado --id <slug> --title "<título>" --code <SIGLA>` and follow its template (`documents/<slug>/manual.md`).
+
 Once the user approves, run `handover new <tipo>` for each document.
 
 ## 3. Order of work

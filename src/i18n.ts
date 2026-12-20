@@ -56,6 +56,14 @@ export interface ManifestStrings {
   codePrefixRequired: string;
   credentialsInConfig: (key: string) => string;
   duplicateDocType: (type: string) => string;
+  customIdRequired: string;
+  customIdInvalid: (id: string) => string;
+  customIdReserved: (id: string) => string;
+  customTitleRequired: string;
+  customCodeRequired: string;
+  customCodeInvalid: (code: string) => string;
+  customCodeDuplicate: (code: string) => string;
+  customFieldsOnlyCustom: (type: string) => string;
 }
 
 export interface FindingsStrings {
@@ -336,6 +344,8 @@ export interface CliStrings {
   initSkipped: (filePath: string) => string;
   initDone: (created: number, skipped: number) => string;
   newMissingType: (valid: string[]) => string;
+  newCustomProblems: (problems: string[]) => string;
+  newCustomIdExists: (id: string) => string;
   newRequiresManifest: string;
   newManifestAdded: (type: string, manifestPath: string) => string;
   newManifestExists: (type: string, manifestPath: string) => string;
@@ -495,6 +505,14 @@ const STRINGS: Record<Locale, I18nStrings> = {
       credentialsInConfig: (key) =>
         `No almacene credenciales en la configuración ("${key}"); use userEnv y passwordEnv en su lugar.`,
       duplicateDocType: (type) => `Tipo de documento duplicado "${type}" en el manifiesto.`,
+      customIdRequired: 'Un documento "personalizado" requiere "id" (identificador en minúsculas con guiones, p. ej. plan-capacitacion).',
+      customIdInvalid: (id) => `El id "${id}" no es válido: use minúsculas, números y guiones (p. ej. plan-capacitacion).`,
+      customIdReserved: (id) => `El id "${id}" coincide con un tipo de documento predefinido; elija otro.`,
+      customTitleRequired: 'Un documento "personalizado" requiere "title".',
+      customCodeRequired: 'Un documento "personalizado" requiere "code" (sigla en mayúsculas, p. ej. PC).',
+      customCodeInvalid: (code) => `La sigla "${code}" no es válida: use de 1 a 6 letras mayúsculas o números (p. ej. PC).`,
+      customCodeDuplicate: (code) => `La sigla "${code}" ya la usa otro documento del manifiesto.`,
+      customFieldsOnlyCustom: (type) => `"id" y "code" solo se usan con type: personalizado (aquí type: ${type}).`,
     },
     findings: {
       severities: {
@@ -968,6 +986,9 @@ const STRINGS: Record<Locale, I18nStrings> = {
         `Inicialización completada: ${created} archivo(s) creado(s), ${skipped} omitido(s).`,
       newMissingType: (valid) =>
         `Indique el tipo de documento: handover new <tipo>. Tipos válidos: ${valid.join(', ')}.`,
+      newCustomProblems: (problems) =>
+        `No se puede crear el documento personalizado:\n${problems.map((p) => `  - ${p}`).join('\n')}\nUso: handover new personalizado --id <id> --title "<título>" --code <SIGLA>`,
+      newCustomIdExists: (id) => `Ya existe un documento con el id "${id}" en el manifiesto.`,
       newRequiresManifest:
         'El comando "new" requiere handover.yaml. Ejecute "handover migrate" primero.',
       newManifestAdded: (type, manifestPath) =>
@@ -993,6 +1014,8 @@ const STRINGS: Record<Locale, I18nStrings> = {
 Comandos:
   init [--dir docs/handover]                                Crea handover.yaml y plantilla inicial
   new <tipo> [--dir docs/handover]                          Crea documents/<tipo>/ y lo agrega al manifiesto
+  new personalizado --id <id> --title <título> --code <SIGLA> [--chapter-page-break true|false]
+                                                            Crea un documento fuera del catálogo (plan de capacitación, etc.)
   migrate [--dir docs/handover]                             Migra handover.config.yaml y manual-usuario/ a handover.yaml
   lint [<tipo>] [--dir docs/handover] [--refs] [--verbose]  Valida documento(s), variables, imágenes y estructura
   build [<tipo>] [--all] [--dir docs/handover] [--out <ruta>] [--no-pdf]
@@ -1069,6 +1092,14 @@ Comandos:
       credentialsInConfig: (key) =>
         `Credentials must not be stored in config ("${key}"); use userEnv and passwordEnv instead.`,
       duplicateDocType: (type) => `Duplicate document type "${type}" in manifest.`,
+      customIdRequired: 'A "personalizado" document requires "id" (lowercase slug with hyphens, e.g. training-plan).',
+      customIdInvalid: (id) => `Invalid id "${id}": use lowercase letters, digits and hyphens (e.g. training-plan).`,
+      customIdReserved: (id) => `The id "${id}" collides with a built-in document type; choose another.`,
+      customTitleRequired: 'A "personalizado" document requires "title".',
+      customCodeRequired: 'A "personalizado" document requires "code" (uppercase abbreviation, e.g. TP).',
+      customCodeInvalid: (code) => `Invalid code "${code}": use 1 to 6 uppercase letters or digits (e.g. TP).`,
+      customCodeDuplicate: (code) => `The code "${code}" is already used by another document in the manifest.`,
+      customFieldsOnlyCustom: (type) => `"id" and "code" are only used with type: personalizado (here type: ${type}).`,
     },
     findings: {
       severities: {
@@ -1538,6 +1569,9 @@ Comandos:
         `Initialization complete: ${created} file(s) created, ${skipped} skipped.`,
       newMissingType: (valid) =>
         `Specify a document type: handover new <type>. Valid types: ${valid.join(', ')}.`,
+      newCustomProblems: (problems) =>
+        `Cannot create the custom document:\n${problems.map((p) => `  - ${p}`).join('\n')}\nUsage: handover new personalizado --id <id> --title "<title>" --code <CODE>`,
+      newCustomIdExists: (id) => `A document with id "${id}" already exists in the manifest.`,
       newRequiresManifest:
         'The "new" command requires handover.yaml. Run "handover migrate" first.',
       newManifestAdded: (type, manifestPath) =>
@@ -1563,6 +1597,8 @@ Comandos:
 Commands:
   init [--dir docs/handover]                                Create handover.yaml and starter template
   new <type> [--dir docs/handover]                          Create documents/<type>/ and add it to the manifest
+  new personalizado --id <id> --title <title> --code <CODE> [--chapter-page-break true|false]
+                                                            Create a document outside the catalog (training plan, etc.)
   migrate [--dir docs/handover]                             Migrate handover.config.yaml and manual-usuario/ to handover.yaml
   lint [<type>] [--dir docs/handover] [--refs] [--verbose]  Validate document(s), variables, images, and structure
   build [<type>] [--all] [--dir docs/handover] [--out <path>] [--no-pdf]
