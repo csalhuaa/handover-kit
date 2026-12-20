@@ -58,6 +58,14 @@ export interface ManifestStrings {
   duplicateDocType: (type: string) => string;
   referenceDocNotFound: (refPath: string, resolvedPath: string) => string;
   referenceDocInvalid: (refPath: string, reason: string) => string;
+  customIdRequired: string;
+  customIdInvalid: (id: string) => string;
+  customIdReserved: (id: string) => string;
+  customTitleRequired: string;
+  customCodeRequired: string;
+  customCodeInvalid: (code: string) => string;
+  customCodeDuplicate: (code: string) => string;
+  customFieldsOnlyCustom: (type: string) => string;
 }
 
 export interface FindingsStrings {
@@ -338,6 +346,8 @@ export interface CliStrings {
   initSkipped: (filePath: string) => string;
   initDone: (created: number, skipped: number) => string;
   newMissingType: (valid: string[]) => string;
+  newCustomProblems: (problems: string[]) => string;
+  newCustomIdExists: (id: string) => string;
   newRequiresManifest: string;
   newManifestAdded: (type: string, manifestPath: string) => string;
   newManifestExists: (type: string, manifestPath: string) => string;
@@ -350,7 +360,55 @@ export interface CliStrings {
   optionRequiresArg: (opt: string) => string;
   unknownOption: (cmd: string, opt: string) => string;
   unknownCommand: (cmd: string) => string;
+  doctor: DoctorStrings;
+  initChecklist: string[];
+  initChecklistTitle: string;
   usage: string;
+}
+
+export interface SyncStrings {
+  line: Record<'up-to-date' | 'extracted' | 'skipped' | 'suggestion' | 'failed' | 'would-run', (name: string, detail: string) => string>;
+  reason: {
+    forced: string;
+    missing: string;
+    invalid: (details: string) => string;
+    unknownRepoState: string;
+    changed: (from: string, to: string) => string;
+    byFlag: string;
+    noLockfile: string;
+    dockerUnavailable: string;
+  };
+  detail: (commit: string, dirty: boolean) => string;
+  suggestSchema: (hints: string[], snippet: string) => string;
+  suggestApi: (file: string, snippet: string) => string;
+  skippedRef: (ref: string) => string;
+  staleResult: (name: string, resultCommit: string, deliveredCommit: string, command: string) => string;
+  summary: (extracted: number, upToDate: number, skipped: number, suggestions: number, failed: number, wouldRun: number) => string;
+  unknownExtractor: (name: string, valid: string[]) => string;
+  headNotDelivered: (head: string, delivered: string) => string;
+}
+
+export interface DoctorStrings {
+  title: string;
+  okTag: string;
+  missingTag: string;
+  warnTag: string;
+  nodeOk: (v: string) => string;
+  nodeFail: (v: string) => string;
+  pdfWord: string;
+  pdfLibre: (p: string) => string;
+  pdfNone: string;
+  chromiumOk: string;
+  chromiumMissing: string;
+  dockerOk: (v: string) => string;
+  dockerMissing: string;
+  gitNone: string;
+  gitOk: (sha: string, dirty: boolean) => string;
+  packageNone: string;
+  packageOk: (docs: number) => string;
+  packageBroken: (msg: string) => string;
+  summaryOk: string;
+  summaryFail: string;
 }
 
 export interface RecaptureStrings {
@@ -396,6 +454,7 @@ export interface I18nStrings {
   check: CheckStrings;
   lint: LintStrings;
   recapture: RecaptureStrings;
+  sync: SyncStrings;
   cli: CliStrings;
 }
 
@@ -479,6 +538,14 @@ const STRINGS: Record<Locale, I18nStrings> = {
         `No se encontró el documento de referencia "${refPath}" (esperado en ${resolvedPath}). Verifique brand.referenceDoc.`,
       referenceDocInvalid: (refPath, reason) =>
         `El documento de referencia "${refPath}" no es un archivo .docx/.dotx válido: ${reason}.`,
+      customIdRequired: 'Un documento "personalizado" requiere "id" (identificador en minúsculas con guiones, p. ej. plan-capacitacion).',
+      customIdInvalid: (id) => `El id "${id}" no es válido: use minúsculas, números y guiones (p. ej. plan-capacitacion).`,
+      customIdReserved: (id) => `El id "${id}" coincide con un tipo de documento predefinido; elija otro.`,
+      customTitleRequired: 'Un documento "personalizado" requiere "title".',
+      customCodeRequired: 'Un documento "personalizado" requiere "code" (sigla en mayúsculas, p. ej. PC).',
+      customCodeInvalid: (code) => `La sigla "${code}" no es válida: use de 1 a 6 letras mayúsculas o números (p. ej. PC).`,
+      customCodeDuplicate: (code) => `La sigla "${code}" ya la usa otro documento del manifiesto.`,
+      customFieldsOnlyCustom: (type) => `"id" y "code" solo se usan con type: personalizado (aquí type: ${type}).`,
     },
     findings: {
       severities: {
@@ -836,6 +903,38 @@ const STRINGS: Record<Locale, I18nStrings> = {
       roleMissingCredentialPair: (roleId, roleName, missingField) =>
         `El rol "${roleId}" (${roleName}) debe definir tanto "userEnv" como "passwordEnv" en app.roles (falta "${missingField}").`,
     },
+    sync: {
+      line: {
+        'up-to-date': (n) => `  ${n}: al día`,
+        extracted: (n, d) => `  ${n}: extraído (${d})`,
+        skipped: (n, d) => `  ${n}: omitido (${d})`,
+        suggestion: (n, d) => `  ${n}: sugerencia. ${d}`,
+        failed: (n, d) => `  ${n}: falló. ${d}`,
+        'would-run': (n, d) => `  ${n}: se extraería (${d})`,
+      },
+      reason: {
+        forced: 'se fuerza con --force',
+        missing: 'no hay datos extraídos',
+        invalid: (d) => `datos inválidos: ${d}`,
+        unknownRepoState: 'no se pudo leer el estado del repositorio',
+        changed: (f, t) => `el repositorio cambió: ${f} -> ${t}`,
+        byFlag: 'indicado con --skip',
+        noLockfile: 'no hay lockfile (pnpm-lock.yaml, package-lock.json o yarn.lock)',
+        dockerUnavailable: 'Docker no está disponible; inícielo o defina schema.urlEnv',
+      },
+      detail: (c, dirty) => `commit ${c.slice(0, 7)}${dirty ? ', con cambios sin confirmar' : ''}`,
+      suggestSchema: (hints, snippet) =>
+        `se detectó ${hints.join(', ')}. Para extraer el esquema agregue a handover.yaml:\n${snippet.replace(/^/gm, '      ')}`,
+      suggestApi: (file, snippet) =>
+        `se detectó ${file}. Para extraer la API agregue a handover.yaml:\n${snippet.replace(/^/gm, '      ')}`,
+      skippedRef: (r) => `Aviso: referencia externa omitida en la API: ${r}`,
+      staleResult: (n, rc, dc, cmd) =>
+        `Resultado desactualizado: results/${n}.json es del commit ${rc} y la entrega es ${dc}. Vuelva a ejecutar las pruebas e importe: ${cmd}`,
+      summary: (e, u, s, g, f, w) =>
+        `Sincronización: ${e} extraído(s), ${u} al día, ${s} omitido(s), ${g} sugerencia(s), ${f} con error${w > 0 ? `, ${w} por ejecutar (--dry-run)` : ''}.`,
+      unknownExtractor: (n, v) => `Extractor desconocido: "${n}". Válidos: ${v.join(', ')}.`,
+      headNotDelivered: (h, d) => `El repositorio está en el commit ${h}, pero se entrega ${d}. "check" exige datos del commit entregado: haga checkout de ${d} antes de "handover sync".`,
+    },
     cli: {
       errorsHeading: 'Errores',
       warningsHeading: 'Avisos',
@@ -921,6 +1020,9 @@ const STRINGS: Record<Locale, I18nStrings> = {
         `Inicialización completada: ${created} archivo(s) creado(s), ${skipped} omitido(s).`,
       newMissingType: (valid) =>
         `Indique el tipo de documento: handover new <tipo>. Tipos válidos: ${valid.join(', ')}.`,
+      newCustomProblems: (problems) =>
+        `No se puede crear el documento personalizado:\n${problems.map((p) => `  - ${p}`).join('\n')}\nUso: handover new personalizado --id <id> --title "<título>" --code <SIGLA>`,
+      newCustomIdExists: (id) => `Ya existe un documento con el id "${id}" en el manifiesto.`,
       newRequiresManifest:
         'El comando "new" requiere handover.yaml. Ejecute "handover migrate" primero.',
       newManifestAdded: (type, manifestPath) =>
@@ -941,11 +1043,49 @@ const STRINGS: Record<Locale, I18nStrings> = {
       optionRequiresArg: (opt) => `La opción ${opt} requiere un valor.`,
       unknownOption: (cmd, opt) => `Opción desconocida para ${cmd}: ${opt}`,
       unknownCommand: (cmd) => `Comando desconocido: "${cmd}".`,
+      doctor: {
+        title: 'Diagnóstico del entorno de handover',
+        okTag: 'ok',
+        missingTag: 'falta',
+        warnTag: 'aviso',
+        nodeOk: (v) => `Node.js ${v}`,
+        nodeFail: (v) => `Node.js ${v}: se requiere la versión 22 o superior. Instale Node 22+ desde https://nodejs.org`,
+        pdfWord: 'Motor PDF: Microsoft Word',
+        pdfLibre: (p) => `Motor PDF: LibreOffice (${p})`,
+        pdfNone:
+          'PDF no disponible; "handover build --no-pdf" funciona. Instale Microsoft Word (Windows) o LibreOffice para generar PDF',
+        chromiumOk: 'Playwright Chromium instalado (capturas y recapture)',
+        chromiumMissing:
+          'Playwright Chromium no instalado (solo para capturas/recapture). Ejecute: npx playwright install chromium',
+        dockerOk: (v) => `Docker disponible (${v})`,
+        dockerMissing:
+          'Docker no disponible (solo se necesita para "extract schema"). Inicie Docker Desktop o el servicio docker si lo va a usar',
+        gitNone: 'No es un repositorio git (se usa para el commit entregado). Ejecute: git init',
+        gitOk: (sha, dirty) =>
+          `git: commit ${sha}${dirty ? ', con cambios sin confirmar (confirme o descarte antes de entregar)' : ', árbol limpio'}`,
+        packageNone: 'No hay paquete en esta ruta. Ejecute: handover init',
+        packageOk: (docs) => `Paquete de entrega válido: ${docs} documento(s)`,
+        packageBroken: (msg) => `handover.yaml no se puede leer: ${msg}`,
+        summaryOk: 'Entorno listo.',
+        summaryFail: 'Falta un requisito obligatorio.',
+      },
+      initChecklistTitle: 'Lo que aún debe aportar (o que el agente le preguntará):',
+      initChecklist: [
+        'Cliente: organización, representante legal con su cargo y quien aprueba los documentos',
+        'Equipo proveedor: nombre y miembros (aparecen en las firmas)',
+        'Contactos posteriores a la entrega: soporte, administrador, escalamiento',
+        'URLs de los entornos entregados',
+        'Fecha de entrega (y de firma)',
+        'Documentos requeridos por el cliente o el contrato',
+        'Siguiente paso: handover sync',
+      ],
       usage: `Uso: handover <comando> [opciones]
 
 Comandos:
   init [--dir docs/handover]                                Crea handover.yaml y plantilla inicial
   new <tipo> [--dir docs/handover]                          Crea documents/<tipo>/ y lo agrega al manifiesto
+  new personalizado --id <id> --title <título> --code <SIGLA> [--chapter-page-break true|false]
+                                                            Crea un documento fuera del catálogo (plan de capacitación, etc.)
   migrate [--dir docs/handover]                             Migra handover.config.yaml y manual-usuario/ a handover.yaml
   lint [<tipo>] [--dir docs/handover] [--refs] [--verbose]  Valida documento(s), variables, imágenes y estructura
   build [<tipo>] [--all] [--dir docs/handover] [--out <ruta>] [--no-pdf]
@@ -953,11 +1093,14 @@ Comandos:
   recapture [<tipo>] [--dir docs/handover] [--only <glob>] [--role <id>] [--headed]
                                                             Ejecuta las recetas de captura
   results import <nombre> <archivo> [--dir docs/handover]   Importa resumen de pruebas (JUnit/Vitest/Jest/Playwright)
-  extract dependencies [--dir docs/handover] [--spdx <archivo>] [--cyclonedx <archivo>]
-                                                            Extrae dependencias y licencias (npm/pnpm/yarn)
+  sync [--only <extractores>] [--skip <extractores>] [--force] [--dry-run] [--dir docs/handover]
+                                                            Extrae/actualiza dependencies, schema y api solo lo que cambió
+  extract dependencies|schema|api [--dir docs/handover] [--spdx <archivo>] [--cyclonedx <archivo>] [--from <ruta>]
+                                                            Extracción individual (avanzado)
   check [--final] [--json] [--verbose] [--dir docs/handover]
                                                             Verifica consistencia del paquete de entrega
-  status [--dir docs/handover]                              Muestra el estado del paquete`,
+  status [--dir docs/handover]                              Muestra el estado del paquete
+  doctor [--dir docs/handover] [--json]                     Comprueba el entorno (Node, PDF, Chromium, Docker, git)`,
     },
   },
   en: {
@@ -1024,6 +1167,14 @@ Comandos:
         `Reference document "${refPath}" was not found (expected at ${resolvedPath}). Check brand.referenceDoc.`,
       referenceDocInvalid: (refPath, reason) =>
         `Reference document "${refPath}" is not a valid .docx/.dotx file: ${reason}.`,
+      customIdRequired: 'A "personalizado" document requires "id" (lowercase slug with hyphens, e.g. training-plan).',
+      customIdInvalid: (id) => `Invalid id "${id}": use lowercase letters, digits and hyphens (e.g. training-plan).`,
+      customIdReserved: (id) => `The id "${id}" collides with a built-in document type; choose another.`,
+      customTitleRequired: 'A "personalizado" document requires "title".',
+      customCodeRequired: 'A "personalizado" document requires "code" (uppercase abbreviation, e.g. TP).',
+      customCodeInvalid: (code) => `Invalid code "${code}": use 1 to 6 uppercase letters or digits (e.g. TP).`,
+      customCodeDuplicate: (code) => `The code "${code}" is already used by another document in the manifest.`,
+      customFieldsOnlyCustom: (type) => `"id" and "code" are only used with type: personalizado (here type: ${type}).`,
     },
     findings: {
       severities: {
@@ -1377,6 +1528,38 @@ Comandos:
       roleMissingCredentialPair: (roleId, roleName, missingField) =>
         `Role "${roleId}" (${roleName}) must define both "userEnv" and "passwordEnv" in app.roles (missing "${missingField}").`,
     },
+    sync: {
+      line: {
+        'up-to-date': (n) => `  ${n}: up to date`,
+        extracted: (n, d) => `  ${n}: extracted (${d})`,
+        skipped: (n, d) => `  ${n}: skipped (${d})`,
+        suggestion: (n, d) => `  ${n}: suggestion. ${d}`,
+        failed: (n, d) => `  ${n}: failed. ${d}`,
+        'would-run': (n, d) => `  ${n}: would extract (${d})`,
+      },
+      reason: {
+        forced: 'forced with --force',
+        missing: 'no extracted data',
+        invalid: (d) => `invalid data: ${d}`,
+        unknownRepoState: 'could not read the repository state',
+        changed: (f, t) => `the repository changed: ${f} -> ${t}`,
+        byFlag: 'given with --skip',
+        noLockfile: 'no lockfile (pnpm-lock.yaml, package-lock.json or yarn.lock)',
+        dockerUnavailable: 'Docker is not available; start it or set schema.urlEnv',
+      },
+      detail: (c, dirty) => `commit ${c.slice(0, 7)}${dirty ? ', with uncommitted changes' : ''}`,
+      suggestSchema: (hints, snippet) =>
+        `detected ${hints.join(', ')}. To extract the schema add to handover.yaml:\n${snippet.replace(/^/gm, '      ')}`,
+      suggestApi: (file, snippet) =>
+        `detected ${file}. To extract the API add to handover.yaml:\n${snippet.replace(/^/gm, '      ')}`,
+      skippedRef: (r) => `Warning: external reference skipped in the API: ${r}`,
+      staleResult: (n, rc, dc, cmd) =>
+        `Stale result: results/${n}.json is from commit ${rc} and the delivery is ${dc}. Re-run the tests and import: ${cmd}`,
+      summary: (e, u, s, g, f, w) =>
+        `Sync: ${e} extracted, ${u} up to date, ${s} skipped, ${g} suggestion(s), ${f} failed${w > 0 ? `, ${w} pending (--dry-run)` : ''}.`,
+      unknownExtractor: (n, v) => `Unknown extractor: "${n}". Valid: ${v.join(', ')}.`,
+      headNotDelivered: (h, d) => `The repository is at commit ${h}, but ${d} is delivered. "check" requires data from the delivered commit: check out ${d} before "handover sync".`,
+    },
     cli: {
       errorsHeading: 'Errors',
       warningsHeading: 'Warnings',
@@ -1462,6 +1645,9 @@ Comandos:
         `Initialization complete: ${created} file(s) created, ${skipped} skipped.`,
       newMissingType: (valid) =>
         `Specify a document type: handover new <type>. Valid types: ${valid.join(', ')}.`,
+      newCustomProblems: (problems) =>
+        `Cannot create the custom document:\n${problems.map((p) => `  - ${p}`).join('\n')}\nUsage: handover new personalizado --id <id> --title "<title>" --code <CODE>`,
+      newCustomIdExists: (id) => `A document with id "${id}" already exists in the manifest.`,
       newRequiresManifest:
         'The "new" command requires handover.yaml. Run "handover migrate" first.',
       newManifestAdded: (type, manifestPath) =>
@@ -1482,11 +1668,49 @@ Comandos:
       optionRequiresArg: (opt) => `Option ${opt} requires a value.`,
       unknownOption: (cmd, opt) => `Unknown option for ${cmd}: ${opt}`,
       unknownCommand: (cmd) => `Unknown command: "${cmd}".`,
+      doctor: {
+        title: 'handover environment diagnostics',
+        okTag: 'ok',
+        missingTag: 'missing',
+        warnTag: 'warning',
+        nodeOk: (v) => `Node.js ${v}`,
+        nodeFail: (v) => `Node.js ${v}: version 22 or later is required. Install Node 22+ from https://nodejs.org`,
+        pdfWord: 'PDF engine: Microsoft Word',
+        pdfLibre: (p) => `PDF engine: LibreOffice (${p})`,
+        pdfNone:
+          'PDF not available; "handover build --no-pdf" works. Install Microsoft Word (Windows) or LibreOffice to generate PDF',
+        chromiumOk: 'Playwright Chromium installed (screenshots and recapture)',
+        chromiumMissing:
+          'Playwright Chromium not installed (only for screenshots/recapture). Run: npx playwright install chromium',
+        dockerOk: (v) => `Docker available (${v})`,
+        dockerMissing:
+          'Docker not available (only needed for "extract schema"). Start Docker Desktop or the docker service if you will use it',
+        gitNone: 'Not a git repository (used for the delivered commit). Run: git init',
+        gitOk: (sha, dirty) =>
+          `git: commit ${sha}${dirty ? ', with uncommitted changes (commit or discard them before delivery)' : ', clean working tree'}`,
+        packageNone: 'No package at this path. Run: handover init',
+        packageOk: (docs) => `Valid delivery package: ${docs} document(s)`,
+        packageBroken: (msg) => `handover.yaml cannot be read: ${msg}`,
+        summaryOk: 'Environment ready.',
+        summaryFail: 'A mandatory requirement is missing.',
+      },
+      initChecklistTitle: 'What you still need to provide (or the agent will ask you):',
+      initChecklist: [
+        'Client: organization, legal representative with their role, and who approves the documents',
+        'Provider team: name and members (they appear in the signatures)',
+        'Post-delivery contacts: support, administrator, escalation',
+        'URLs of the delivered environments',
+        'Delivery date (and signature date)',
+        'Documents required by the client or the contract',
+        'Next step: handover sync',
+      ],
       usage: `Usage: handover <command> [options]
 
 Commands:
   init [--dir docs/handover]                                Create handover.yaml and starter template
   new <type> [--dir docs/handover]                          Create documents/<type>/ and add it to the manifest
+  new personalizado --id <id> --title <title> --code <CODE> [--chapter-page-break true|false]
+                                                            Create a document outside the catalog (training plan, etc.)
   migrate [--dir docs/handover]                             Migrate handover.config.yaml and manual-usuario/ to handover.yaml
   lint [<type>] [--dir docs/handover] [--refs] [--verbose]  Validate document(s), variables, images, and structure
   build [<type>] [--all] [--dir docs/handover] [--out <path>] [--no-pdf]
@@ -1494,11 +1718,14 @@ Commands:
   recapture [<type>] [--dir docs/handover] [--only <glob>] [--role <id>] [--headed]
                                                             Run Playwright capture recipes
   results import <name> <file> [--dir docs/handover]        Import test summary (JUnit/Vitest/Jest/Playwright)
-  extract dependencies [--dir docs/handover] [--spdx <file>] [--cyclonedx <file>]
-                                                            Extract dependencies and licenses (npm/pnpm/yarn)
+  sync [--only <extractors>] [--skip <extractors>] [--force] [--dry-run] [--dir docs/handover]
+                                                            Extract/refresh dependencies, schema and api only when changed
+  extract dependencies|schema|api [--dir docs/handover] [--spdx <file>] [--cyclonedx <file>] [--from <path>]
+                                                            Single extractor (advanced)
   check [--final] [--json] [--verbose] [--dir docs/handover]
                                                             Verify delivery package consistency
-  status [--dir docs/handover]                              Show delivery package status summary`,
+  status [--dir docs/handover]                              Show delivery package status summary
+  doctor [--dir docs/handover] [--json]                     Check the environment (Node, PDF, Chromium, Docker, git)`,
     },
   },
 };

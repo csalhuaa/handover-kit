@@ -29,7 +29,12 @@ export const DOCUMENT_TYPES = [
 ] as const;
 
 export type DocumentType = (typeof DOCUMENT_TYPES)[number];
-export type DocumentLevel = 'core' | 'recommended';
+export type DocumentLevel = 'core' | 'recommended' | 'custom';
+
+/** `type` value of a document that is not part of the built-in catalog; it is keyed by its `id`. */
+export const CUSTOM_DOCUMENT_TYPE = 'personalizado';
+export const CUSTOM_ID_PATTERN = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+export const CUSTOM_CODE_PATTERN = /^[A-Z0-9]{1,6}$/;
 
 export interface DocumentCatalogEntry {
   sigla: string;
@@ -108,8 +113,69 @@ export function isDocumentType(value: string): value is DocumentType {
   return (DOCUMENT_TYPES as readonly string[]).includes(value);
 }
 
+export function documentCodeFromSigla(codePrefix: string, sigla: string): string {
+  return `${codePrefix}-${sigla}-001`;
+}
+
 export function documentCode(codePrefix: string, type: DocumentType): string {
-  return `${codePrefix}-${DOCUMENT_CATALOG[type].sigla}-001`;
+  return documentCodeFromSigla(codePrefix, DOCUMENT_CATALOG[type].sigla);
+}
+
+export interface ResolvedDocumentEntry {
+  /** Folder name, variable key ({{docs.<key>.*}}) and CLI argument: the built-in type or the custom id. */
+  key: string;
+  title: string;
+  sigla: string;
+  level: DocumentLevel;
+  chapterPageBreak: boolean;
+  custom: boolean;
+}
+
+/** Single place that turns a manifest entry (built-in or custom) into its catalog data. */
+export function resolveDocumentEntry(entry: DocumentEntry, locale: Locale): ResolvedDocumentEntry {
+  if (entry.type === CUSTOM_DOCUMENT_TYPE) {
+    const id = entry.id ?? '';
+    return {
+      key: id,
+      title: entry.title ?? id,
+      sigla: entry.code ?? '',
+      level: 'custom',
+      chapterPageBreak: entry.chapterPageBreak ?? true,
+      custom: true,
+    };
+  }
+  const cat = DOCUMENT_CATALOG[entry.type];
+  return {
+    key: entry.type,
+    title: entry.title ?? cat.titles[locale],
+    sigla: cat.sigla,
+    level: cat.level,
+    chapterPageBreak: entry.chapterPageBreak ?? cat.chapterPageBreak,
+    custom: false,
+  };
+}
+
+/** Problems (localized) of the fields that define a custom document; empty when valid. */
+export function customDocumentProblems(
+  locale: Locale,
+  fields: { id?: string; title?: string; code?: string },
+): string[] {
+  const m = getStrings(locale).manifest;
+  const problems: string[] = [];
+  if (!fields.id) {
+    problems.push(m.customIdRequired);
+  } else if (!CUSTOM_ID_PATTERN.test(fields.id)) {
+    problems.push(m.customIdInvalid(fields.id));
+  } else if (isDocumentType(fields.id) || fields.id === CUSTOM_DOCUMENT_TYPE) {
+    problems.push(m.customIdReserved(fields.id));
+  }
+  if (!fields.title || !fields.title.trim()) problems.push(m.customTitleRequired);
+  if (!fields.code) {
+    problems.push(m.customCodeRequired);
+  } else if (!CUSTOM_CODE_PATTERN.test(fields.code)) {
+    problems.push(m.customCodeInvalid(fields.code));
+  }
+  return problems;
 }
 
 export function sanitizeFilename(name: string): string {
@@ -133,7 +199,7 @@ export function getDocumentOutputFilename(
   return `${base}.docx`;
 }
 
-export const documentTypeSchema = z.enum(DOCUMENT_TYPES);
+export const documentTypeSchema = z.enum([...DOCUMENT_TYPES, CUSTOM_DOCUMENT_TYPE]);
 export const documentStatusSchema = z.enum(['draft', 'review', 'final']);
 
 export const DEFAULT_ATTENTION_LICENSES = [
@@ -263,6 +329,10 @@ export const documentEntrySchema = z.object({
   title: z.string().min(1).optional(),
   audience: z.string().min(1).optional(),
   chapterPageBreak: z.boolean().optional(),
+  /** Only for `type: personalizado`: slug that keys the document (folder, variables, CLI). */
+  id: z.string().optional(),
+  /** Only for `type: personalizado`: short uppercase sigla used in the document code. */
+  code: z.string().optional(),
 });
 
 export function createManifestSchema(locale: Locale) {
@@ -281,20 +351,44 @@ export function createManifestSchema(locale: Locale) {
       delivery: createDeliverySchema(locale),
       dependencies: dependenciesConfigSchema.optional(),
       schema: schemaConfigSchema.optional(),
-  api: apiConfigSchema.optional(),
+      api: apiConfigSchema.optional(),
       documents: z.array(documentEntrySchema).default([]),
     })
     .superRefine((manifest, ctx) => {
       const seen = new Set<string>();
+      const siglas = new Set<string>();
       manifest.documents.forEach((doc, idx) => {
-        if (seen.has(doc.type)) {
+        if (doc.type === CUSTOM_DOCUMENT_TYPE) {
+          for (const message of customDocumentProblems(manifest.locale, doc)) {
+            ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['documents', idx], message });
+          }
+          if (doc.code && siglas.has(doc.code)) {
+            ctx.addIssue({
+              code: z.ZodIssueCode.custom,
+              path: ['documents', idx, 'code'],
+              message: m.customCodeDuplicate(doc.code),
+            });
+          }
+          if (doc.code) siglas.add(doc.code);
+        } else {
+          if (doc.id !== undefined || doc.code !== undefined) {
+            ctx.addIssue({
+              code: z.ZodIssueCode.custom,
+              path: ['documents', idx],
+              message: m.customFieldsOnlyCustom(doc.type),
+            });
+          }
+          siglas.add(DOCUMENT_CATALOG[doc.type].sigla);
+        }
+        const key = doc.type === CUSTOM_DOCUMENT_TYPE ? (doc.id ?? '') : doc.type;
+        if (key && seen.has(key)) {
           ctx.addIssue({
             code: z.ZodIssueCode.custom,
-            path: ['documents', idx, 'type'],
-            message: m.duplicateDocType(doc.type),
+            path: ['documents', idx, doc.type === CUSTOM_DOCUMENT_TYPE ? 'id' : 'type'],
+            message: m.duplicateDocType(key),
           });
         }
-        seen.add(doc.type);
+        seen.add(key);
       });
     });
 }
@@ -306,7 +400,9 @@ export type DocumentEntry = z.infer<typeof documentEntrySchema>;
 export type HandoverManifest = z.infer<typeof handoverManifestSchema>;
 
 export interface ResolvedDocument {
-  type: DocumentType;
+  /** Document key: the built-in type, or the `id` of a custom document. */
+  type: string;
+  custom?: boolean;
   code: string;
   version: string;
   status: DocumentStatus;
@@ -381,17 +477,21 @@ export function loadPackage(dir: string): LoadedPackage {
   if (fs.existsSync(manifestPath)) {
     const manifest = loadManifest(manifestPath);
     const config = manifestToConfig(manifest);
-    const documents: ResolvedDocument[] = manifest.documents.map((doc) => ({
-      type: doc.type,
-      code: documentCode(manifest.delivery.codePrefix, doc.type),
-      version: doc.version,
-      status: doc.status,
-      title: doc.title ?? DOCUMENT_CATALOG[doc.type].titles[manifest.locale],
-      audience: doc.audience,
-      chapterPageBreak: doc.chapterPageBreak ?? DOCUMENT_CATALOG[doc.type].chapterPageBreak,
-      dir: path.join(packageDir, 'documents', doc.type),
-      relDir: `documents/${doc.type}`,
-    }));
+    const documents: ResolvedDocument[] = manifest.documents.map((doc) => {
+      const r = resolveDocumentEntry(doc, manifest.locale);
+      return {
+        type: r.key,
+        custom: r.custom,
+        code: documentCodeFromSigla(manifest.delivery.codePrefix, r.sigla),
+        version: doc.version,
+        status: doc.status,
+        title: r.title,
+        audience: doc.audience,
+        chapterPageBreak: r.chapterPageBreak,
+        dir: path.join(packageDir, 'documents', r.key),
+        relDir: `documents/${r.key}`,
+      };
+    });
     return {
       mode: 'manifest',
       dir: packageDir,
@@ -439,7 +539,15 @@ export function loadPackage(dir: string): LoadedPackage {
  */
 export function addDocumentToManifest(
   manifestPath: string,
-  entry: { type: DocumentType; version?: string; status?: DocumentStatus },
+  entry: {
+    type: DocumentEntry['type'];
+    version?: string;
+    status?: DocumentStatus;
+    id?: string;
+    title?: string;
+    code?: string;
+    chapterPageBreak?: boolean;
+  },
 ): boolean {
   const resolved = path.resolve(manifestPath);
   const content = fs.readFileSync(resolved, 'utf8');
@@ -455,8 +563,11 @@ export function addDocumentToManifest(
   if (isSeq(existing)) {
     for (const item of existing.items) {
       if (item && typeof item === 'object' && 'get' in item) {
-        const t = (item as YAMLMap).get('type');
-        if (t === entry.type) {
+        const map = item as YAMLMap;
+        const t = map.get('type');
+        if (entry.type === CUSTOM_DOCUMENT_TYPE) {
+          if (t === CUSTOM_DOCUMENT_TYPE && map.get('id') === entry.id) return false;
+        } else if (t === entry.type) {
           return false;
         }
       }
@@ -465,6 +576,10 @@ export function addDocumentToManifest(
 
   const itemMap = doc.createNode({
     type: entry.type,
+    ...(entry.id !== undefined ? { id: entry.id } : {}),
+    ...(entry.title !== undefined ? { title: entry.title } : {}),
+    ...(entry.code !== undefined ? { code: entry.code } : {}),
+    ...(entry.chapterPageBreak !== undefined ? { chapterPageBreak: entry.chapterPageBreak } : {}),
     version: entry.version ?? '1.0',
     status: entry.status ?? 'draft',
   }) as YAMLMap;

@@ -31,11 +31,17 @@ import {
   type Finding,
 } from './findings.js';
 import { getStrings } from './i18n.js';
+import { runSync as runSyncExtractors, SYNC_EXTRACTORS, type SyncDeps } from './sync.js';
+import { defaultDoctorProbes, formatDoctorReport, runDoctorChecks, type DoctorProbes } from './doctor.js';
+import { buildInitManifest, detectRepoFacts, type GitProbe } from './init-detect.js';
 import {
   addDocumentToManifest,
   buildManifestYamlFromLegacy,
   DEFAULT_MANIFEST_YAML,
+  CUSTOM_DOCUMENT_TYPE,
+  customDocumentProblems,
   DOCUMENT_CATALOG,
+  type DocumentEntry,
   DOCUMENT_TYPES,
   getDocumentOutputFilename,
   isDocumentType,
@@ -75,6 +81,9 @@ export interface CliDeps {
   convertPdf?: (docxPath: string, pdfPath: string) => Promise<PdfConvertResult>;
   recapture?: (options: RecaptureOptions) => Promise<RecaptureResult>;
   templatePath?: string;
+  sync?: SyncDeps;
+  doctorProbes?: DoctorProbes;
+  gitProbe?: GitProbe;
 }
 
 const DEFAULT_IO: CliIo = {
@@ -223,11 +232,26 @@ function parseDirOnlyArgs(
 function parseNewArgs(
   args: string[],
   locale: Locale,
-): { type?: string; dir: string; help: boolean } {
+): {
+  type?: string;
+  dir: string;
+  help: boolean;
+  id?: string;
+  title?: string;
+  code?: string;
+  chapterPageBreak?: boolean;
+} {
   const cli = getStrings(locale).cli;
   let dir = DEFAULT_DIR;
   let type: string | undefined;
   let help = false;
+  const custom: { id?: string; title?: string; code?: string; chapterPageBreak?: boolean } = {};
+  const customFlags: Record<string, 'id' | 'title' | 'code' | 'chapterPageBreak'> = {
+    '--id': 'id',
+    '--title': 'title',
+    '--code': 'code',
+    '--chapter-page-break': 'chapterPageBreak',
+  };
 
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
@@ -242,6 +266,17 @@ function parseNewArgs(
       dir = arg.slice('--dir='.length);
     } else if (arg === '--help' || arg === '-h') {
       help = true;
+    } else if (arg in customFlags) {
+      const next = args[i + 1];
+      if (next === undefined || next.startsWith('--')) {
+        throw new Error(cli.optionRequiresArg(arg));
+      }
+      if (customFlags[arg] === 'chapterPageBreak') {
+        custom.chapterPageBreak = next !== 'false';
+      } else {
+        custom[customFlags[arg] as 'id' | 'title' | 'code'] = next;
+      }
+      i++;
     } else if (arg.startsWith('-')) {
       throw new Error(cli.unknownOption('new', arg));
     } else if (!type) {
@@ -251,7 +286,7 @@ function parseNewArgs(
     }
   }
 
-  return { type, dir, help };
+  return { type, dir, help, ...custom };
 }
 
 function parseBuildArgs(
@@ -516,6 +551,54 @@ function parseExtractArgs(
   };
 }
 
+function parseSyncArgs(
+  args: string[],
+  locale: Locale,
+): { dir: string; only: string[]; skip: string[]; force: boolean; dryRun: boolean; help: boolean } {
+  const cli = getStrings(locale).cli;
+  let dir = DEFAULT_DIR;
+  let only: string[] = [];
+  let skip: string[] = [];
+  let force = false;
+  let dryRun = false;
+  let help = false;
+  const valueOf = (opt: string, i: number): string => {
+    const next = args[i + 1];
+    if (!next || next.startsWith('--')) throw new Error(cli.optionRequiresArg(opt));
+    return next;
+  };
+  const list = (v: string): string[] => v.split(',').map((x) => x.trim()).filter(Boolean);
+
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === '--dir') {
+      dir = valueOf('--dir', i);
+      i++;
+    } else if (arg.startsWith('--dir=')) {
+      dir = arg.slice('--dir='.length);
+    } else if (arg === '--only') {
+      only = list(valueOf('--only', i));
+      i++;
+    } else if (arg.startsWith('--only=')) {
+      only = list(arg.slice('--only='.length));
+    } else if (arg === '--skip') {
+      skip = list(valueOf('--skip', i));
+      i++;
+    } else if (arg.startsWith('--skip=')) {
+      skip = list(arg.slice('--skip='.length));
+    } else if (arg === '--force') {
+      force = true;
+    } else if (arg === '--dry-run') {
+      dryRun = true;
+    } else if (arg === '--help' || arg === '-h') {
+      help = true;
+    } else {
+      throw new Error(cli.unknownOption('sync', arg));
+    }
+  }
+  return { dir, only, skip, force, dryRun, help };
+}
+
 function parseCheckArgs(
   args: string[],
   locale: Locale,
@@ -648,7 +731,13 @@ export async function runInit(args: string[], deps: CliDeps = {}): Promise<numbe
   const templateContent = fs.readFileSync(templateManualPath, 'utf8');
 
   const filesToWrite: Array<{ target: string; content: string }> = [
-    { target: path.join(configDir, MANIFEST_FILENAME), content: DEFAULT_MANIFEST_YAML },
+    {
+      target: path.join(configDir, MANIFEST_FILENAME),
+      content: buildInitManifest(
+        DEFAULT_MANIFEST_YAML,
+        detectRepoFacts(path.resolve(configDir, '..', '..'), deps.gitProbe),
+      ),
+    },
     { target: path.join(configDir, '.gitignore'), content: HANDOVER_GITIGNORE },
     { target: path.join(manualDir, 'manual.md'), content: templateContent },
     { target: path.join(capturesDir, '_login.capture.mjs'), content: EXAMPLE_LOGIN_RECIPE },
@@ -672,12 +761,36 @@ export async function runInit(args: string[], deps: CliDeps = {}): Promise<numbe
   }
 
   io.log(cli.initDone(created, skipped));
+  if (created > 0) {
+    io.log('');
+    io.log(cli.initChecklistTitle);
+    for (const item of cli.initChecklist) io.log(`  - ${item}`);
+  }
   return 0;
+}
+
+export async function runDoctor(args: string[], deps: CliDeps = {}): Promise<number> {
+  const io = deps.io ?? DEFAULT_IO;
+  const json = args.includes('--json');
+  const { dir, help } = parseDirOnlyArgs('doctor', args.filter((a) => a !== '--json'), 'es');
+  if (help) {
+    io.log(getStrings('es').cli.usage);
+    return 0;
+  }
+  const configDir = path.resolve(dir);
+  const locale = detectLocaleFromDir(configDir);
+  const report = await runDoctorChecks(configDir, locale, deps.doctorProbes ?? defaultDoctorProbes);
+  if (json) {
+    io.log(JSON.stringify(report, null, 2));
+  } else {
+    for (const line of formatDoctorReport(report, locale)) io.log(line);
+  }
+  return report.ok ? 0 : 1;
 }
 
 export async function runNew(args: string[], deps: CliDeps = {}): Promise<number> {
   const io = deps.io ?? DEFAULT_IO;
-  const { type, dir, help } = parseNewArgs(args, 'es');
+  const { type, dir, help, ...customFields } = parseNewArgs(args, 'es');
   if (help) {
     io.log(getStrings('es').cli.usage);
     return 0;
@@ -688,13 +801,22 @@ export async function runNew(args: string[], deps: CliDeps = {}): Promise<number
   const cli = getStrings(locale).cli;
 
   if (!type) {
-    io.error(cli.newMissingType([...DOCUMENT_TYPES]));
+    io.error(cli.newMissingType([...DOCUMENT_TYPES, CUSTOM_DOCUMENT_TYPE]));
     return 1;
   }
 
-  if (!isDocumentType(type)) {
-    io.error(cli.invalidDocType(type, [...DOCUMENT_TYPES]));
+  const isCustom = type === CUSTOM_DOCUMENT_TYPE;
+  if (!isCustom && !isDocumentType(type)) {
+    io.error(cli.invalidDocType(type, [...DOCUMENT_TYPES, CUSTOM_DOCUMENT_TYPE]));
     return 1;
+  }
+
+  if (isCustom) {
+    const problems = customDocumentProblems(locale, customFields);
+    if (problems.length > 0) {
+      io.error(cli.newCustomProblems(problems));
+      return 1;
+    }
   }
 
   const pkg = loadPackage(configDir);
@@ -704,7 +826,22 @@ export async function runNew(args: string[], deps: CliDeps = {}): Promise<number
   }
 
   const pkgCli = getStrings(pkg.config.locale).cli;
-  const docDir = path.join(configDir, 'documents', type);
+  // Folder / variable key: the built-in type, or the id of a custom document.
+  const key = isCustom ? customFields.id! : type;
+  if (isCustom) {
+    if (pkg.documents.some((d) => d.type === key)) {
+      io.error(pkgCli.newCustomIdExists(key));
+      return 1;
+    }
+    const clash = pkg.manifest?.documents.find(
+      (d) => d.type === CUSTOM_DOCUMENT_TYPE && d.code === customFields.code,
+    );
+    if (clash) {
+      io.error(pkgCli.newCustomProblems([getStrings(pkg.config.locale).manifest.customCodeDuplicate(customFields.code!)]));
+      return 1;
+    }
+  }
+  const docDir = path.join(configDir, 'documents', key);
   const assetsDir = path.join(docDir, 'assets');
   fs.mkdirSync(assetsDir, { recursive: true });
 
@@ -717,31 +854,39 @@ export async function runNew(args: string[], deps: CliDeps = {}): Promise<number
     created += res.created;
     skipped += res.skipped;
   } else {
-    io.warn(pkgCli.newNoTemplateNotice(type));
+    io.warn(pkgCli.newNoTemplateNotice(key));
     const existingMd = listDocumentMarkdownFiles(docDir);
     const targetMd = path.join(docDir, 'manual.md');
     if (existingMd.length > 0 || fs.existsSync(targetMd)) {
       io.log(pkgCli.initSkipped(targetMd));
       skipped++;
     } else {
-      fs.writeFileSync(targetMd, buildMinimalSkeleton(type, pkg.config.locale), 'utf8');
+      fs.writeFileSync(targetMd, buildMinimalSkeleton(type as keyof typeof DOCUMENT_CATALOG, pkg.config.locale), 'utf8');
       io.log(pkgCli.initCreated(targetMd));
       created++;
     }
   }
 
   const added = addDocumentToManifest(pkg.configPath, {
-    type,
+    type: type as DocumentEntry['type'],
+    ...(isCustom
+      ? {
+          id: key,
+          title: customFields.title,
+          code: customFields.code,
+          ...(customFields.chapterPageBreak === false ? { chapterPageBreak: false } : {}),
+        }
+      : {}),
     version: '1.0',
     status: 'draft',
   });
   if (added) {
-    io.log(pkgCli.newManifestAdded(type, pkg.configPath));
+    io.log(pkgCli.newManifestAdded(key, pkg.configPath));
   } else {
-    io.log(pkgCli.newManifestExists(type, pkg.configPath));
+    io.log(pkgCli.newManifestExists(key, pkg.configPath));
   }
 
-  io.log(pkgCli.newDone(type, created, skipped));
+  io.log(pkgCli.newDone(key, created, skipped));
   return 0;
 }
 
@@ -1643,6 +1788,29 @@ export async function runExtract(args: string[], deps: CliDeps = {}): Promise<nu
   return 0;
 }
 
+export async function runSync(args: string[], deps: CliDeps = {}): Promise<number> {
+  const io = deps.io ?? DEFAULT_IO;
+  const { dir, only, skip, force, dryRun, help } = parseSyncArgs(args, 'es');
+  if (help) {
+    io.log(getStrings('es').cli.usage);
+    return 0;
+  }
+  const configDir = path.resolve(dir);
+  const pkg = loadPackage(configDir);
+  const t = getStrings(pkg.config.locale);
+  if (pkg.mode !== 'manifest' || !pkg.manifest) {
+    io.error(t.cli.extractRequiresManifest);
+    return 1;
+  }
+  for (const name of [...only, ...skip]) {
+    if (!(SYNC_EXTRACTORS as readonly string[]).includes(name)) {
+      io.error(t.sync.unknownExtractor(name, [...SYNC_EXTRACTORS]));
+      return 1;
+    }
+  }
+  return runSyncExtractors({ pkg, only, skip, force, dryRun, ...io, deps: deps.sync });
+}
+
 function formatCheckIssueLine(issue: CheckIssue): string {
   const loc =
     issue.file !== undefined
@@ -1650,7 +1818,8 @@ function formatCheckIssueLine(issue: CheckIssue): string {
         ? `${issue.file}:${issue.line} `
         : `${issue.file} `
       : '';
-  return `  [${issue.level}] ${loc}[${issue.code}] ${issue.message}`;
+  const hint = issue.fix ? `\n      → ${issue.fix}` : '';
+  return `  [${issue.level}] ${loc}[${issue.code}] ${issue.message}${hint}`;
 }
 
 export async function runCheck(args: string[], deps: CliDeps = {}): Promise<number> {
@@ -1727,6 +1896,8 @@ export async function runCli(argv: string[], deps: CliDeps = {}): Promise<number
     switch (command) {
       case 'init':
         return await runInit(rest, deps);
+      case 'doctor':
+        return await runDoctor(rest, deps);
       case 'new':
         return await runNew(rest, deps);
       case 'migrate':
@@ -1741,6 +1912,8 @@ export async function runCli(argv: string[], deps: CliDeps = {}): Promise<number
         return await runResults(rest, deps);
       case 'extract':
         return await runExtract(rest, deps);
+      case 'sync':
+        return await runSync(rest, deps);
       case 'check':
         return await runCheck(rest, deps);
       case 'status':

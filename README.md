@@ -25,6 +25,8 @@ El kit los resuelve así:
 - **Capturas:** Playwright Chromium (`npx playwright install chromium`).
 - **Esquema de base de datos (`extract schema`):** Docker en ejecución.
 
+Comprueba tu entorno con `handover doctor`: indica qué falta y cómo resolverlo. Después, `handover init` pre-rellena `handover.yaml` con lo que el repositorio ya sabe (nombre y versión del producto, remoto sin credenciales, commit sugerido y pistas del stack) y lista lo que aún debes aportar.
+
 ### Claude Code (plugin)
 
 ```text
@@ -75,13 +77,13 @@ Copia la carpeta `skills/` dentro del directorio de skills de tu agente. Cada sk
    handover new acta-entrega
    ```
 
-3. **Extrae los datos verificables** desde el commit entregado (opcional según los documentos del paquete):
+3. **Sincroniza los datos verificables** desde el commit entregado. `sync` vuelve a extraer solo lo que falta o cambió (dependencias, esquema, API), sugiere la configuración de lo que detecta sin configurar (con el fragmento exacto de `handover.yaml`), omite el esquema con aviso si Docker no está disponible y avisa de los resultados de pruebas de otro commit:
 
    ```bash
-   handover extract dependencies --spdx docs/handover/data/sbom.spdx.json --cyclonedx docs/handover/data/sbom.cdx.json
-   handover extract schema
-   handover extract api --from openapi.yaml
+   handover sync              # --dry-run para ver qué haría, --force para re-extraer, --only/--skip para elegir
    ```
+
+   Los comandos `handover extract dependencies|schema|api` siguen disponibles como uso avanzado (por ejemplo para exportar SBOM con `--spdx` y `--cyclonedx`, o `extract api --from openapi.yaml`).
 
 4. **Importa los resultados de pruebas** del commit entregado (JUnit XML, Vitest JSON, Jest JSON o Playwright JSON):
 
@@ -95,7 +97,7 @@ Copia la carpeta `skills/` dentro del directorio de skills de tu agente. Cada sk
    handover build --all
    ```
 
-6. **Verifica consistencia antes de firmar** (con `--final` exige que no queden pendientes ni marcadores sin completar):
+6. **Verifica consistencia antes de firmar** (con `--final` exige que no queden pendientes ni marcadores sin completar; cada problema evidente indica el comando que lo corrige con `→`):
 
    ```bash
    handover check --final
@@ -127,7 +129,17 @@ Las salidas se llaman como en una entrega real: `dist/PROY-MU-001 Manual de usua
 |---|---|
 | Manual de usuario · Manual de despliegue y operación · Informe de verificación funcional · Acta de entrega y conformidad | Pruebas de aceptación · Notas de versión · Manual técnico · Diccionario de datos · Dependencias y licencias · Guías rápidas |
 
-Las estructuras toman como base ISO/IEC/IEEE 26514 y los productos de trabajo de ISO/IEC 29110. El kit no certifica cumplimiento.
+Las estructuras toman como base ISO/IEC/IEEE 26514 y los productos de trabajo de ISO/IEC 29110; el informe de verificación y las pruebas de aceptación se basan en ISO/IEC/IEEE 29119-3. El kit no certifica cumplimiento.
+
+### Documentos personalizados
+
+Si el contrato exige un documento que no está en el catálogo (plan de capacitación, manual de seguridad, plan de continuidad), créelo sin tocar código:
+
+```bash
+handover new personalizado --id plan-capacitacion --title "Plan de capacitación" --code PC
+```
+
+Esto agrega a `handover.yaml` la entrada `{ type: personalizado, id: plan-capacitacion, title: ..., code: PC }` (opcional `chapterPageBreak: false`) y crea `documents/plan-capacitacion/manual.md` desde una plantilla genérica. El `id` (minúsculas con guiones, único y distinto de los tipos del catálogo) hace de carpeta y de clave: `handover build plan-capacitacion`, `{{docs.plan-capacitacion.code}}`, `[[DOCUMENTOS]]` y `check` lo tratan como a cualquier otro documento. El código resultante es `<PREFIJO>-PC-001`.
 
 ## Formato Markdown
 
@@ -163,11 +175,14 @@ brand:
 | `entrega` | Orquesta el paquete formal completo de entrega, en orden, verificado contra el repositorio. |
 | `manual-usuario` | Crea o actualiza el manual de usuario con capturas reales y recetas de Playwright. |
 | `manual-despliegue` | Escribe y verifica el manual de despliegue y operación ejecutando cada procedimiento. |
-| `informe-verificacion` | Redacta el informe de verificación funcional a partir de resultados importados y hallazgos. |
+| `informe-verificacion` | Redacta el informe de verificación funcional (estructura basada en ISO/IEC/IEEE 29119-3) a partir de resultados importados y hallazgos. |
 | `acta-entrega` | Prepara el acta de entrega y conformidad lista para firmar con partes, entregables y observaciones. |
 | `manual-tecnico` | Documenta arquitectura, flujos, convenciones y catálogo de endpoints extraído del OpenAPI. |
 | `diccionario-datos` | Genera el diccionario de datos a partir del esquema real extraído al aplicar migraciones. |
 | `dependencias-licencias` | Inventaría dependencias, licencias y SBOM (SPDX y CycloneDX) desde el commit entregado. |
+| `pruebas-aceptacion` | Deriva el plan y los casos de aceptación del manual de usuario; el cliente los ejecuta y firma. |
+| `notas-version` | Redacta las notas de versión para el cliente desde el historial de Git, los PR y los hallazgos. |
+| `guias-rapidas` | Condensa el manual de usuario en guías de una o dos páginas por rol, con sus mismas capturas. |
 
 ## Desarrollo
 
