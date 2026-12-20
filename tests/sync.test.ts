@@ -138,6 +138,16 @@ describe('handover sync', () => {
     expect(a.err.join('\n')).toContain('api: failed');
   });
 
+  it('warns when the repository is not at the delivered commit', async () => {
+    const { repoDir, pkgDir } = setup();
+    fs.writeFileSync(path.join(repoDir, 'README.md'), 'x', 'utf8');
+    git(repoDir, 'add', '.');
+    git(repoDir, 'commit', '-m', 'later');
+    const a = capture();
+    await runCli(['sync', '--only', 'dependencies', '--dir', pkgDir], { io: a.io });
+    expect(a.out.join('\n')).toContain('"check" requires data from the delivered commit');
+  });
+
   it('warns about test results from another commit with the import command', async () => {
     const { pkgDir } = setup();
     fs.mkdirSync(path.join(pkgDir, 'results'), { recursive: true });

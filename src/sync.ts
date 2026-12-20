@@ -144,6 +144,12 @@ export async function runSync(options: SyncOptions): Promise<number> {
     git = null; // each extractor reports the git problem itself
   }
 
+  const deliveredRef = manifest.delivery.source?.commit;
+  const delivered = deliveredRef ? resolveCommit(repoDir, deliveredRef) : null;
+  if (git && delivered && git.commit !== delivered) {
+    options.warn(t.headNotDelivered(git.commit.slice(0, 7), delivered.slice(0, 7)));
+  }
+
   /** Decides whether the stored data must be regenerated; returns the reason or null when fresh. */
   const staleReason = (load: () => StoredState | null): string | null => {
     if (options.force) return t.reason.forced;
@@ -256,9 +262,7 @@ export async function runSync(options: SyncOptions): Promise<number> {
   }
 
   // Stale test results: sync cannot regenerate them.
-  const deliveredRef = manifest.delivery.source?.commit;
   if (deliveredRef) {
-    const delivered = resolveCommit(repoDir, deliveredRef);
     let results: ReturnType<typeof loadAllResults> = [];
     try {
       results = loadAllResults(packageDir, locale);

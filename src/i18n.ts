@@ -383,6 +383,7 @@ export interface SyncStrings {
   staleResult: (name: string, resultCommit: string, deliveredCommit: string, command: string) => string;
   summary: (extracted: number, upToDate: number, skipped: number, suggestions: number, failed: number, wouldRun: number) => string;
   unknownExtractor: (name: string, valid: string[]) => string;
+  headNotDelivered: (head: string, delivered: string) => string;
 }
 
 export interface DoctorStrings {
@@ -926,6 +927,7 @@ const STRINGS: Record<Locale, I18nStrings> = {
       summary: (e, u, s, g, f, w) =>
         `Sincronización: ${e} extraído(s), ${u} al día, ${s} omitido(s), ${g} sugerencia(s), ${f} con error${w > 0 ? `, ${w} por ejecutar (--dry-run)` : ''}.`,
       unknownExtractor: (n, v) => `Extractor desconocido: "${n}". Válidos: ${v.join(', ')}.`,
+      headNotDelivered: (h, d) => `El repositorio está en el commit ${h}, pero se entrega ${d}. "check" exige datos del commit entregado: haga checkout de ${d} antes de "handover sync".`,
     },
     cli: {
       errorsHeading: 'Errores',
@@ -1546,6 +1548,7 @@ Comandos:
       summary: (e, u, s, g, f, w) =>
         `Sync: ${e} extracted, ${u} up to date, ${s} skipped, ${g} suggestion(s), ${f} failed${w > 0 ? `, ${w} pending (--dry-run)` : ''}.`,
       unknownExtractor: (n, v) => `Unknown extractor: "${n}". Valid: ${v.join(', ')}.`,
+      headNotDelivered: (h, d) => `The repository is at commit ${h}, but ${d} is delivered. "check" requires data from the delivered commit: check out ${d} before "handover sync".`,
     },
     cli: {
       errorsHeading: 'Errors',
