@@ -306,7 +306,7 @@ export interface CliStrings {
     outPath: string,
     counts: { chapters: number; figures: number; tables: number; callouts: number },
   ) => string;
-  pdfResult: (method: PdfConversionMethod) => string;
+  pdfResult: (method: PdfConversionMethod, fieldsUpdated?: boolean) => string;
   recaptureMissingBaseUrl: (configFile?: string) => string;
   recaptureNoShots: string;
   recaptureCaptured: (count: number) => string;
@@ -1103,7 +1103,8 @@ const STRINGS: Record<Locale, I18nStrings> = {
         `Tipo de documento desconocido: "${type}". Tipos válidos: ${valid.join(', ')}.`,
       buildSuccess: (outPath, { chapters, figures, tables, callouts }) =>
         `Generado ${outPath} (${chapters} capítulos, ${figures} figuras, ${tables} tablas, ${callouts} avisos)`,
-      pdfResult: (method) => `[PDF:${method}] ${PDF_MESSAGES.es[method]}`,
+      pdfResult: (method, fieldsUpdated) =>
+        `[PDF:${method}] ${method === 'libreoffice' && fieldsUpdated ? 'PDF generado con LibreOffice (campos e índices actualizados).' : PDF_MESSAGES.es[method]}`,
       recaptureMissingBaseUrl: (configFile = 'handover.yaml') =>
         `Falta app.baseUrl en ${configFile}. Defina la URL base de la aplicación antes de ejecutar recapture.`,
       recaptureNoShots: 'No se encontraron recetas de captura que coincidan con los filtros.',
@@ -1820,7 +1821,8 @@ Comandos:
         `Unknown document type: "${type}". Valid types: ${valid.join(', ')}.`,
       buildSuccess: (outPath, { chapters, figures, tables, callouts }) =>
         `Built ${outPath} (${chapters} chapters, ${figures} figures, ${tables} tables, ${callouts} callouts)`,
-      pdfResult: (method) => `[PDF:${method}] ${PDF_MESSAGES.en[method]}`,
+      pdfResult: (method, fieldsUpdated) =>
+        `[PDF:${method}] ${method === 'libreoffice' && fieldsUpdated ? 'PDF generated with LibreOffice (fields and indexes updated).' : PDF_MESSAGES.en[method]}`,
       recaptureMissingBaseUrl: (configFile = 'handover.yaml') =>
         `Missing app.baseUrl in ${configFile}. Set the application base URL before running recapture.`,
       recaptureNoShots: 'No capture recipes matched the provided filters.',
