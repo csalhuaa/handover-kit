@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { findDrawioBinary } from './diagrams/render.js';
 import { getStrings } from './i18n.js';
 import type { Locale } from './config.js';
 import { readGitInfo, type GitInfo } from './git.js';
@@ -13,7 +14,7 @@ const execFileAsync = promisify(execFile);
 export type DoctorStatus = 'ok' | 'missing' | 'warning';
 
 export interface DoctorCheck {
-  id: 'node' | 'pdf' | 'chromium' | 'docker' | 'git' | 'package';
+  id: 'node' | 'pdf' | 'chromium' | 'docker' | 'drawio' | 'git' | 'package';
   status: DoctorStatus;
   message: string;
 }
@@ -26,6 +27,8 @@ export interface DoctorProbes {
   /** Devuelve la versión del servidor Docker o null si no responde. */
   dockerVersion: () => Promise<string | null>;
   gitInfo: (dir: string) => GitInfo | null;
+  /** Ruta del ejecutable de draw.io desktop o null (opcional). */
+  findDrawio?: () => string | null;
 }
 
 export const defaultDoctorProbes: DoctorProbes = {
@@ -58,6 +61,7 @@ export const defaultDoctorProbes: DoctorProbes = {
       return null;
     }
   },
+  findDrawio: () => findDrawioBinary(),
 };
 
 export interface DoctorReport {
@@ -104,6 +108,14 @@ export async function runDoctorChecks(
     docker
       ? { id: 'docker', status: 'ok', message: d.dockerOk(docker) }
       : { id: 'docker', status: 'warning', message: d.dockerMissing },
+  );
+
+  const drawio = probes.findDrawio?.() ?? null;
+  const dg = getStrings(locale).diagrams;
+  checks.push(
+    drawio
+      ? { id: 'drawio', status: 'ok', message: dg.doctorOk(drawio) }
+      : { id: 'drawio', status: 'warning', message: dg.doctorMissing },
   );
 
   const repoDir = fs.existsSync(packageDir) ? path.resolve(packageDir, '..', '..') : process.cwd();

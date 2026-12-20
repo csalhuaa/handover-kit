@@ -197,12 +197,12 @@ Esto agrega a `handover.yaml` la entrada `{ type: personalizado, id: plan-capaci
 - **Portada:** dos líneas `#` (título y subtítulo) y líneas `**Clave:** valor`. Si se omiten, se genera desde el manifiesto.
 - **Índices:** `[[TOC]]`, `[[FIGURAS]]`, `[[TABLAS]]`.
 - **Títulos:** `##`, `###` y `####`. `{#ancla}` al final de un título lo vuelve destino de `[texto](#ancla)`. Los enlaces externos usan `[texto](https://…)`.
-- **Figuras:** `![pie](assets/a.png)`, varias lado a lado con `a.png|b.png`, recorte con `a.png@x1,y1,x2,y2`.
+- **Figuras:** `![pie](assets/a.png)` (o un diagrama fuente `.mmd`/`.drawio`, ver [Diagramas](#diagramas)), varias lado a lado con `a.png|b.png`, recorte con `a.png@x1,y1,x2,y2`.
 - **Tablas:** `Tabla: título` antes de una tabla con `|`. Un `|` dentro de una celda se escribe `¦`.
 - **Avisos:** `> **Nota|Importante|Atención|Consejo:** …`.
 - **Bloques de código:** entre tres comillas invertidas (```). Un asterisco literal se escribe `\*`.
 - **Variables:** `{{product.name}}`, `{{source.commit}}`, `{{doc.code}}`, `{{docs.<tipo>.version}}`, `{{results.<nombre>.passed}}`, `{{findings.open}}`.
-- **Bloques:** `[[ENTREGABLES]]`, `[[DOCUMENTOS]]`, `[[HALLAZGOS estado=abierto|corregido|todos]]`, `[[PRUEBAS]]`, `[[CONTACTOS]]`, `[[ENTORNOS]]`, `[[PARTES]]`, `[[DEPENDENCIAS resumen|directas|licencias=A,B]]` (opcional: `dev=si`), `[[ESQUEMA resumen|tablas|tabla=<nombre>|relaciones|funciones]]`, `[[ENDPOINTS resumen|etiqueta=<nombre>]]` (o sin argumentos).
+- **Bloques:** `[[ENTREGABLES]]`, `[[DOCUMENTOS]]`, `[[HALLAZGOS estado=abierto|corregido|todos]]`, `[[PRUEBAS]]`, `[[CONTACTOS]]`, `[[ENTORNOS]]`, `[[PARTES]]`, `[[DEPENDENCIAS resumen|directas|licencias=A,B]]` (opcional: `dev=si`), `[[ESQUEMA resumen|tablas|tabla=<nombre>|relaciones|diagrama|funciones]]`, `[[ENDPOINTS resumen|etiqueta=<nombre>]]` (o sin argumentos).
 
 ### Formato del cliente (plantilla Word)
 
@@ -219,6 +219,24 @@ brand:
 - Sin `referenceDoc`, `brand.primaryColor` y `brand.font` siguen siendo los valores por defecto. Si se configuran ambos, `referenceDoc` prevalece para los estilos; `brand.primaryColor` se conserva para los enlaces y el título de portada.
 - **Encabezados y pies:** se copian los de la plantilla (por defecto, primera página y pares si existen), con sus imágenes (logotipos) y campos como `PAGE`. Se aplican al cuerpo del documento; la portada solo los lleva si la plantilla usa «primera página distinta» (`titlePg`), en cuyo caso recibe el encabezado y pie de primera página. Si la plantilla no define encabezado o pie, se usan los propios (título del documento y «Página N»). `referenceHeaders: false` desactiva la copia.
 - **Color del encabezado de tabla:** `brand.tableHeaderColor`; si no se indica, con plantilla se usa el color del estilo `Heading1` de la plantilla (si define uno) y si no `brand.primaryColor`; sin plantilla, `brand.primaryColor`. El texto del encabezado pasa a oscuro si el relleno es claro.
+
+## Diagramas
+
+Los diagramas se escriben como fuente de texto dentro del documento (`documents/<tipo>/diagramas/<nombre>.mmd` para Mermaid, `.drawio` para draw.io) y se citan como una imagen: `![Arquitectura de despliegue](diagramas/arquitectura.drawio)`.
+
+- **Mermaid** (flujos, secuencias, estados, entidad-relación): se dibuja con el Chromium de Playwright y el paquete `mermaid` incluido; no necesita red ni instalar nada más. El tema usa `brand.primaryColor` y `brand.font`.
+- **draw.io** (arquitectura y despliegue con íconos): se dibuja con draw.io desktop si está instalado (`draw.io` en el PATH, `C:\Program Files\draw.io`, `/Applications/draw.io.app`, `/opt/drawio`). `handover doctor` indica si se encontró.
+
+Cada diagrama se dibuja a PNG con doble resolución junto a su fuente (`arquitectura.drawio.png`) con un archivo `arquitectura.drawio.png.json` que guarda el hash de la fuente. **Confirme (commit) ambos junto con la fuente**: quien no tenga las herramientas puede compilar igual, porque `handover build` usa el PNG cuando su hash coincide con la fuente y solo dibuja de nuevo si cambió.
+
+```bash
+handover diagrams            # dibuja los diagramas nuevos o modificados
+handover diagrams --force    # los dibuja todos de nuevo
+```
+
+`handover build` también dibuja los diagramas desactualizados. Si no puede (falta draw.io desktop o Chromium) y existe un PNG anterior, lo usa y avisa; si no existe, falla con el motivo. `handover check` reporta `diagram-stale` (error con `--final`) cuando un PNG no corresponde a su fuente.
+
+El diccionario de datos genera solo su diagrama entidad-relación con `[[ESQUEMA diagrama]]` (solo columnas clave; con más de 25 tablas, uno por grupo de `notes/schema.yaml`).
 
 ## Skills
 

@@ -4,7 +4,8 @@ import { ConfigError, handoverConfigSchema, loadConfig, type HandoverConfig, typ
 import type { SourceLocation } from '../document.js';
 import { getStrings, type MandatoryChapterDef, type ProcedureBlockKey } from '../i18n.js';
 import { listRecipeShots } from '../recapture/run.js';
-import { resolveFigureImagePath, type BlockNode, type ParsedManual } from './parse.js';
+import { isDiagramSource } from '../diagrams/paths.js';
+import { resolveFigureImagePath, resolveFigureSourcePath, type BlockNode, type ParsedManual } from './parse.js';
 
 export interface Issue {
   code: string;
@@ -527,6 +528,10 @@ export async function lintManual(options: LintManualOptions): Promise<LintResult
     for (const img of fig.images) {
       const resolved = resolveFigureImagePath(manualDir, img.path);
       referencedPaths.add(normalizeFsPath(resolved));
+      // A diagram source whose PNG is not rendered yet is not a lint error: `check` reports
+      // diagram-stale and `build`/`handover diagrams` render it. Only a missing source is an error.
+      const figSource = resolveFigureSourcePath(manualDir, img.path);
+      if (isDiagramSource(figSource) && fs.existsSync(figSource)) continue;
       if (!fs.existsSync(resolved)) {
         errors.push({
           code: 'missing-image',

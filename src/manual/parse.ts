@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { diagramPngPath, isDiagramSource } from '../diagrams/paths.js';
 import { parseCalloutKeyword, type CalloutKind } from '../i18n.js';
 
 export type InlineNode =
@@ -335,7 +336,14 @@ function parseFigureImages(
   });
 }
 
+/** Resolves the file embedded for a figure; diagram sources (.mmd/.drawio) resolve to their rendered PNG. */
 export function resolveFigureImagePath(manualDir: string, imagePath: string): string {
+  const source = resolveFigureSourcePath(manualDir, imagePath);
+  return isDiagramSource(source) ? diagramPngPath(source) : source;
+}
+
+/** Resolves the file written in the Markdown (the diagram source itself, not its PNG). */
+export function resolveFigureSourcePath(manualDir: string, imagePath: string): string {
   const direct = path.resolve(manualDir, imagePath);
   if (fs.existsSync(direct)) {
     return direct;
