@@ -90,6 +90,8 @@ export interface ResultsStrings {
   unsupportedFormat: (filePath: string) => string;
   gitRepoError: (repoDir: string, details: string) => string;
   invalidStoredFile: (filePath: string, details: string) => string;
+  commitNotFound: (ref: string, repoDir: string) => string;
+  explicitCommitNotice: (commit: string) => string;
   imported: (
     name: string,
     format: string,
@@ -242,6 +244,15 @@ export interface CheckStrings {
   schemaNoteUnknownTable: (table: string) => string;
   schemaNoteAmbiguousTable: (table: string) => string;
   schemaMissing: string;
+  depsInstallHint: string;
+  moreIssues: (count: number) => string;
+  codeCounts: (counts: string) => string;
+  fixHints: {
+    commitOutside: string;
+    resultCommitOutside: (name: string | undefined) => string;
+    schemaMissing: string;
+    resultsImport: (name: string | undefined) => string;
+  };
   apiMissing: string;
   apiNoSummary: (count: number, keys: string[]) => string;
   apiNoteStale: (key: string) => string;
@@ -382,6 +393,8 @@ export interface SyncStrings {
   detail: (commit: string, dirty: boolean) => string;
   suggestSchema: (hints: string[], snippet: string) => string;
   suggestApi: (file: string, snippet: string) => string;
+  noSchemaDetected: string;
+  noApiDetected: string;
   skippedRef: (ref: string) => string;
   staleResult: (name: string, resultCommit: string, deliveredCommit: string, command: string) => string;
   summary: (extracted: number, upToDate: number, skipped: number, suggestions: number, failed: number, wouldRun: number) => string;
@@ -591,6 +604,9 @@ const STRINGS: Record<Locale, I18nStrings> = {
         `No se pudo leer el estado de Git en ${repoDir}: ${details}`,
       invalidStoredFile: (filePath, details) =>
         `Archivo de resultado inválido (${filePath}): ${details}`,
+      commitNotFound: (ref, repoDir) => `El commit indicado con --commit ("${ref}") no existe en el repositorio (${repoDir}).`,
+      explicitCommitNotice: (commit) =>
+        `Resultados atribuidos al commit ${commit} indicado con --commit (sin cambios sin confirmar). Asegúrese de que las pruebas se ejecutaron en ese commit.`,
       imported: (name, format, outPath, { total, passed, failed, skipped }, commit, dirty) =>
         `Importado "${name}" (${format}) -> ${outPath} (${total} total, ${passed} aprobadas, ${failed} fallidas, ${skipped} omitidas · commit ${commit}${dirty ? ' · cambios sin confirmar' : ''})`,
     },
@@ -624,14 +640,14 @@ const STRINGS: Record<Locale, I18nStrings> = {
       migrating: (command) => `Aplicando migraciones en una base temporal: ${command}`,
       migrateFailed: (command, code, tail) => `Las migraciones fallaron ("${command}", código ${code}):\n${tail}`,
       introspectionFailed: 'No se pudo leer el catálogo de la base (respuesta inválida de psql).',
-      configMissing: 'Falta la sección schema en handover.yaml (engine, migrate o urlEnv).',
+      configMissing: 'Falta la sección schema en handover.yaml (engine, migrate o urlEnv). Ejemplo:\n  schema:\n    migrate: "<comando de migraciones>"\n    env:\n      DATABASE_URL: "{url}"',
       invalidDataFile: (filePath, details) => `Archivo de datos del esquema inválido (${filePath}): ${details}`,
       invalidNotesFile: (filePath, details) => `Archivo de notas del esquema inválido (${filePath}): ${details}`,
       extracted: (outPath, tables, columns, functions, commit, dirty) =>
         `Extraído el esquema -> ${outPath} (${tables} tablas, ${columns} columnas, ${functions} funciones · commit ${commit}${dirty ? ' · cambios sin confirmar' : ''})`,
     },
     api: {
-      configMissing: 'Falta la sección api en handover.yaml (openapi: archivo del repositorio o URL de la app en ejecución).',
+      configMissing: 'Falta la sección api en handover.yaml (openapi: archivo del repositorio o URL de la app en ejecución). Ejemplo:\n  api:\n    openapi: openapi.yaml',
       fileMissing: (location) => `No existe el documento OpenAPI "${location}" (ruta relativa al repositorio).`,
       fetchFailed: (location, details) => `No se pudo descargar el OpenAPI de ${location}: ${details}. ¿Está la aplicación en ejecución?`,
       notOpenApi: (location) => `"${location}" no es un documento OpenAPI válido (falta openapi/swagger o paths).`,
@@ -784,6 +800,19 @@ const STRINGS: Record<Locale, I18nStrings> = {
         `notes/api.yaml describe la operación "${key}", que no existe en la API extraída: la nota quedó desactualizada.`,
       schemaMissing:
         'Un documento usa [[ESQUEMA]] pero no existe data/schema.json. Ejecute "handover extract schema".',
+      depsInstallHint:
+        'Más de la mitad de las dependencias de producción tienen licencia indeterminada (NOASSERTION): instale las dependencias (pnpm install / npm ci / yarn install) antes de handover sync para leer las licencias.',
+      moreIssues: (count) => `… y ${count} más (use --verbose)`,
+      codeCounts: (counts) => `Por código: ${counts}`,
+      fixHints: {
+        commitOutside:
+          'haga commit de los cambios fuera de docs/handover y vuelva a ejecutar handover sync',
+        resultCommitOutside: (name) =>
+          `haga commit de los cambios fuera de docs/handover, vuelva a ejecutar las pruebas y reimporte: handover results import ${name ?? '<nombre>'} <archivo>`,
+        schemaMissing:
+          'handover sync (requiere Docker o schema.urlEnv); si la base de datos no forma parte de la entrega, elimine los bloques [[ESQUEMA]]',
+        resultsImport: (name) => `handover results import ${name ?? '<nombre>'} <archivo>`,
+      },
       schemaNoteUnknownTable: (table) =>
         `notes/schema.yaml describe la tabla "${table}", que no existe en el esquema extraído: la nota quedó desactualizada.`,
       schemaNoteAmbiguousTable: (table) =>
@@ -930,6 +959,8 @@ const STRINGS: Record<Locale, I18nStrings> = {
         `se detectó ${hints.join(', ')}. Para extraer el esquema agregue a handover.yaml:\n${snippet.replace(/^/gm, '      ')}`,
       suggestApi: (file, snippet) =>
         `se detectó ${file}. Para extraer la API agregue a handover.yaml:\n${snippet.replace(/^/gm, '      ')}`,
+      noSchemaDetected: 'schema: no se detectaron migraciones (configure schema: si aplica)',
+      noApiDetected: 'api: no se detectó OpenAPI (configure api: si aplica)',
       skippedRef: (r) => `Aviso: referencia externa omitida en la API: ${r}`,
       staleResult: (n, rc, dc, cmd) =>
         `Resultado desactualizado: results/${n}.json es del commit ${rc} y la entrega es ${dc}. Vuelva a ejecutar las pruebas e importe: ${cmd}`,
@@ -977,7 +1008,7 @@ const STRINGS: Record<Locale, I18nStrings> = {
       recaptureCaptured: (count) => `Capturadas (${count}):`,
       recaptureFailed: (count) => `Fallidas (${count}):`,
       resultsMissingSubcommand:
-        'Uso: handover results import <nombre> <archivo> [--dir docs/handover]',
+        'Uso: handover results import <nombre> <archivo> [--commit <sha>] [--dir docs/handover]',
       resultsRequiresManifest:
         'El comando "results import" requiere handover.yaml. Ejecute "handover migrate" primero.',
       extractMissingSubcommand:
@@ -1095,7 +1126,8 @@ Comandos:
                                                             Compila documento(s) a Word (.docx) y PDF
   recapture [<tipo>] [--dir docs/handover] [--only <glob>] [--role <id>] [--headed]
                                                             Ejecuta las recetas de captura
-  results import <nombre> <archivo> [--dir docs/handover]   Importa resumen de pruebas (JUnit/Vitest/Jest/Playwright)
+  results import <nombre> <archivo> [--commit <sha>] [--dir docs/handover]
+                                                            Importa resumen de pruebas (JUnit/Vitest/Jest/Playwright)
   sync [--only <extractores>] [--skip <extractores>] [--force] [--dry-run] [--dir docs/handover]
                                                             Extrae/actualiza dependencies, schema y api solo lo que cambió
   extract dependencies|schema|api [--dir docs/handover] [--spdx <archivo>] [--cyclonedx <archivo>] [--from <ruta>]
@@ -1218,6 +1250,9 @@ Comandos:
         `Unrecognized test results format in ${filePath}. Supported formats: JUnit XML, Vitest JSON, Jest JSON, and Playwright JSON.`,
       gitRepoError: (repoDir, details) => `Could not read git state in ${repoDir}: ${details}`,
       invalidStoredFile: (filePath, details) => `Invalid stored result file (${filePath}): ${details}`,
+      commitNotFound: (ref, repoDir) => `The commit given with --commit ("${ref}") does not exist in the repository (${repoDir}).`,
+      explicitCommitNotice: (commit) =>
+        `Results attributed to commit ${commit} given with --commit (no uncommitted changes). Make sure the tests ran on that commit.`,
       imported: (name, format, outPath, { total, passed, failed, skipped }, commit, dirty) =>
         `Imported "${name}" (${format}) -> ${outPath} (${total} total, ${passed} passed, ${failed} failed, ${skipped} skipped · commit ${commit}${dirty ? ' · dirty' : ''})`,
     },
@@ -1251,14 +1286,14 @@ Comandos:
       migrating: (command) => `Applying migrations on a temporary database: ${command}`,
       migrateFailed: (command, code, tail) => `Migrations failed ("${command}", exit ${code}):\n${tail}`,
       introspectionFailed: 'Could not read the database catalog (invalid psql output).',
-      configMissing: 'The schema section is missing in handover.yaml (engine, migrate or urlEnv).',
+      configMissing: 'The schema section is missing in handover.yaml (engine, migrate or urlEnv). Example:\n  schema:\n    migrate: "<your migration command>"\n    env:\n      DATABASE_URL: "{url}"',
       invalidDataFile: (filePath, details) => `Invalid schema data file (${filePath}): ${details}`,
       invalidNotesFile: (filePath, details) => `Invalid schema notes file (${filePath}): ${details}`,
       extracted: (outPath, tables, columns, functions, commit, dirty) =>
         `Extracted schema -> ${outPath} (${tables} tables, ${columns} columns, ${functions} functions · commit ${commit}${dirty ? ' · uncommitted changes' : ''})`,
     },
     api: {
-      configMissing: 'The api section is missing in handover.yaml (openapi: a repository file or the URL of the running app).',
+      configMissing: 'The api section is missing in handover.yaml (openapi: a repository file or the URL of the running app). Example:\n  api:\n    openapi: openapi.yaml',
       fileMissing: (location) => `OpenAPI document "${location}" does not exist (path relative to the repository).`,
       fetchFailed: (location, details) => `Could not download the OpenAPI from ${location}: ${details}. Is the application running?`,
       notOpenApi: (location) => `"${location}" is not a valid OpenAPI document (openapi/swagger or paths missing).`,
@@ -1411,6 +1446,19 @@ Comandos:
         `notes/api.yaml describes operation "${key}", which does not exist in the extracted API: the note is stale.`,
       schemaMissing:
         'A document uses [[SCHEMA]] but data/schema.json does not exist. Run "handover extract schema".',
+      depsInstallHint:
+        'More than half of the production dependencies have an undetermined license (NOASSERTION): install the dependencies (pnpm install / npm ci / yarn install) before handover sync to read the licenses.',
+      moreIssues: (count) => `… and ${count} more (use --verbose)`,
+      codeCounts: (counts) => `By code: ${counts}`,
+      fixHints: {
+        commitOutside:
+          'commit the changes outside docs/handover and run handover sync again',
+        resultCommitOutside: (name) =>
+          `commit the changes outside docs/handover, re-run the tests and re-import: handover results import ${name ?? '<name>'} <file>`,
+        schemaMissing:
+          'handover sync (needs Docker or schema.urlEnv); if the database is not part of the delivery, remove the [[SCHEMA]] blocks',
+        resultsImport: (name) => `handover results import ${name ?? '<name>'} <file>`,
+      },
       schemaNoteUnknownTable: (table) =>
         `notes/schema.yaml describes table "${table}", which does not exist in the extracted schema: the note is stale.`,
       schemaNoteAmbiguousTable: (table) =>
@@ -1557,6 +1605,8 @@ Comandos:
         `detected ${hints.join(', ')}. To extract the schema add to handover.yaml:\n${snippet.replace(/^/gm, '      ')}`,
       suggestApi: (file, snippet) =>
         `detected ${file}. To extract the API add to handover.yaml:\n${snippet.replace(/^/gm, '      ')}`,
+      noSchemaDetected: 'schema: no migrations detected (configure schema: if applicable)',
+      noApiDetected: 'api: no OpenAPI detected (configure api: if applicable)',
       skippedRef: (r) => `Warning: external reference skipped in the API: ${r}`,
       staleResult: (n, rc, dc, cmd) =>
         `Stale result: results/${n}.json is from commit ${rc} and the delivery is ${dc}. Re-run the tests and import: ${cmd}`,
@@ -1722,7 +1772,8 @@ Commands:
                                                             Compile document(s) to Word (.docx) and PDF
   recapture [<type>] [--dir docs/handover] [--only <glob>] [--role <id>] [--headed]
                                                             Run Playwright capture recipes
-  results import <name> <file> [--dir docs/handover]        Import test summary (JUnit/Vitest/Jest/Playwright)
+  results import <name> <file> [--commit <sha>] [--dir docs/handover]
+                                                            Import test summary (JUnit/Vitest/Jest/Playwright)
   sync [--only <extractors>] [--skip <extractors>] [--force] [--dry-run] [--dir docs/handover]
                                                             Extract/refresh dependencies, schema and api only when changed
   extract dependencies|schema|api [--dir docs/handover] [--spdx <file>] [--cyclonedx <file>] [--from <path>]

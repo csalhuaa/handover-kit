@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
@@ -431,6 +432,8 @@ export interface ImportTestResultsOptions {
   repoDir: string;
   locale?: Locale;
   importedAt?: string;
+  /** Attribute the results to this commit instead of the repository HEAD. */
+  commit?: string;
 }
 
 export function importTestResults(
@@ -451,7 +454,25 @@ export function importTestResults(
   const content = fs.readFileSync(resolvedFile, 'utf8');
   const sourceFile = path.basename(resolvedFile);
   const counts = parseTestResults(content, sourceFile, locale);
-  const git = readGitInfo(options.repoDir, locale, options.packageDir);
+  let git: { commit: string; dirty: boolean; dirtyFiles?: string[] };
+  if (options.commit) {
+    let full: string | null = null;
+    if (!options.commit.startsWith('-')) {
+      try {
+        full = execFileSync('git', ['rev-parse', '--verify', `${options.commit}^{commit}`], {
+          cwd: path.resolve(options.repoDir),
+          encoding: 'utf8',
+          stdio: ['ignore', 'pipe', 'ignore'],
+        }).trim();
+      } catch {
+        full = null;
+      }
+    }
+    if (!full) throw new ResultsError(rStrings.commitNotFound(options.commit, options.repoDir));
+    git = { commit: full, dirty: false };
+  } else {
+    git = readGitInfo(options.repoDir, locale, options.packageDir);
+  }
 
   const result: StoredTestResult = {
     name: options.name,

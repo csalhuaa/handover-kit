@@ -67,3 +67,40 @@ export function readGitInfo(
     throw new GitRepoError(getStrings(locale).results.gitRepoError(resolvedRepo, details));
   }
 }
+
+/**
+ * True when commits `a` and `b` have the same tree outside the documentation
+ * package (`packageDir`, absolute or relative to the git top level). Commits that
+ * only touch the package folder are therefore equivalent. Any error (unknown ref,
+ * not a repo) counts as not equivalent.
+ */
+export function sameCodeTree(
+  repoDir: string,
+  a: string,
+  b: string,
+  packageDir?: string,
+): boolean {
+  const run = (cwd: string, args: string[]): string =>
+    execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+  if (a.startsWith('-') || b.startsWith('-')) return false;
+  try {
+    const top = run(repoDir, ['rev-parse', '--show-toplevel']);
+    const ra = run(top, ['rev-parse', '--verify', `${a}^{commit}`]);
+    const rb = run(top, ['rev-parse', '--verify', `${b}^{commit}`]);
+    if (ra === rb) return true;
+    let rel = '';
+    if (packageDir) {
+      rel = path.isAbsolute(packageDir)
+        ? path.relative(path.resolve(top), path.resolve(packageDir))
+        : packageDir;
+      rel = rel.replace(/\\/g, '/').replace(/^\.\/+/, '').replace(/\/+$/, '');
+      if (rel === '.' || rel.startsWith('..')) rel = '';
+    }
+    const args = ['diff', '--quiet', ra, rb, '--', '.'];
+    if (rel) args.push(`:(exclude)${rel}`);
+    execFileSync('git', args, { cwd: top, stdio: 'ignore' });
+    return true;
+  } catch {
+    return false;
+  }
+}
