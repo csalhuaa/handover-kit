@@ -145,6 +145,13 @@ const EXAMPLE_STATIC_TXT = `# Lista de imágenes estáticas (diagramas, logos, e
 # diagrama-flujo.png
 `;
 
+function readPackageVersion(): string {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const pkgPath = path.resolve(here, '..', 'package.json');
+  const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { version?: string };
+  return pkg.version ?? '0.0.0';
+}
+
 function resolveTemplateDir(type: string): string {
   const here = path.dirname(fileURLToPath(import.meta.url));
   return path.resolve(here, '..', 'templates', type);
@@ -1039,6 +1046,11 @@ export async function runLint(args: string[], deps: CliDeps = {}): Promise<numbe
     }
   }
 
+  if (targets.length > 1) {
+    io.log('');
+    io.log(cli.lintTotal(targets.length, totalErrors, totalWarnings));
+  }
+
   return totalErrors > 0 ? 1 : 0;
 }
 
@@ -1703,6 +1715,11 @@ export async function runCli(argv: string[], deps: CliDeps = {}): Promise<number
 
   if (!command || command === '--help' || command === '-h') {
     io.log(defaultCli.usage);
+    return 0;
+  }
+
+  if (command === '--version' || command === '-v') {
+    io.log(readPackageVersion());
     return 0;
   }
 

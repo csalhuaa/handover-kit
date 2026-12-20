@@ -14,30 +14,98 @@ El kit los resuelve así:
 - **Hallazgos y pruebas reales.** `findings.yaml` registra los defectos encontrados durante la entrega. `handover results import` importa los resultados reales de las pruebas junto con su commit.
 - **Verificación antes de firmar.** `handover check` impide entregar resultados de otro commit, correcciones que no están en la versión entregada, documentos desactualizados o pendientes sin resolver.
 - **Capturas repetibles.** Cada captura tiene una receta de Playwright, así que `handover recapture` las actualiza en la siguiente versión.
-- **Skills para el agente.** `skills/entrega` define el proceso completo y `skills/manual-usuario` el método del manual.
+- **Skills para el agente.** `skills/` define el proceso completo (`entrega`) y las guías específicas por documento.
 
-## Requisitos
+## Instalación
 
-- Node.js ≥ 22 y pnpm.
-- Para el PDF: Microsoft Word (Windows), que actualiza índices y marcadores, o LibreOffice.
-- Para las capturas: Playwright (Chromium) y, opcionalmente, `playwright-cli`.
+### Requisitos
 
-```bash
-pnpm install
-pnpm build
-# el CLI queda en dist/cli.js (binario: handover)
+- **Node.js ≥ 22.**
+- **PDF:** Microsoft Word (Windows), que actualiza índices y marcadores, o LibreOffice.
+- **Capturas:** Playwright Chromium (`npx playwright install chromium`).
+- **Esquema de base de datos (`extract schema`):** Docker en ejecución.
+
+### Claude Code (plugin)
+
+```text
+/plugin marketplace add csalhuaa/handover-kit
+/plugin install handover-kit@csalhuaa-handover
 ```
 
-## Uso rápido
+Además, instala el CLI para que el agente pueda ejecutar `handover`:
 
 ```bash
-handover init                                       # crea docs/handover/ con handover.yaml y el manual de usuario
-handover new acta-entrega                           # agrega otro documento del catálogo
-handover results import backend junit.xml           # importa resultados de pruebas del commit actual
-handover build --all                                # Word + PDF de todos los documentos
-handover check --final                              # consistencia del paquete antes de firmar
-handover status
+npm i -g @csalhuaa/handover-kit
 ```
+
+Si prefieres no instalarlo de forma global, el agente puede usar `npx -y @csalhuaa/handover-kit <comando>`.
+
+### CLI (npm)
+
+```bash
+npm i -g @csalhuaa/handover-kit
+handover --version
+```
+
+O sin instalación global:
+
+```bash
+npx -y @csalhuaa/handover-kit <comando>
+```
+
+### Otros agentes
+
+Copia la carpeta `skills/` dentro del directorio de skills de tu agente. Cada skill es Markdown plano con frontmatter YAML (`name` y `description`), listo para cargarse sin pasos adicionales.
+
+## Desde cero
+
+1. **Inicializa el paquete** en la raíz del proyecto (crea `docs/handover/` con `handover.yaml` y la plantilla de `manual-usuario`):
+
+   ```bash
+   handover init
+   ```
+
+   Completa la sección `delivery:` en `docs/handover/handover.yaml` (producto, partes, contactos, entornos, fecha de entrega y `delivery.source.commit` entre comillas).
+
+2. **Agrega los documentos que necesites** del catálogo:
+
+   ```bash
+   handover new manual-despliegue
+   handover new informe-verificacion
+   handover new acta-entrega
+   ```
+
+3. **Extrae los datos verificables** desde el commit entregado (opcional según los documentos del paquete):
+
+   ```bash
+   handover extract dependencies --spdx docs/handover/data/sbom.spdx.json --cyclonedx docs/handover/data/sbom.cdx.json
+   handover extract schema
+   handover extract api --from openapi.yaml
+   ```
+
+4. **Importa los resultados de pruebas** del commit entregado (JUnit XML, Vitest JSON, Jest JSON o Playwright JSON):
+
+   ```bash
+   handover results import backend junit.xml
+   ```
+
+5. **Compila todos los documentos** a Word (`.docx`) y PDF (usa `--no-pdf` si solo necesitas `.docx`):
+
+   ```bash
+   handover build --all
+   ```
+
+6. **Verifica consistencia antes de firmar** (con `--final` exige que no queden pendientes ni marcadores sin completar):
+
+   ```bash
+   handover check --final
+   ```
+
+7. **Revisa el estado general** del paquete, hallazgos, resultados y datos extraídos:
+
+   ```bash
+   handover status
+   ```
 
 ## Estructura
 
@@ -46,11 +114,12 @@ docs/handover/
 ├── handover.yaml          # marca, app, datos de la entrega, lista de documentos
 ├── findings.yaml          # hallazgos (defectos encontrados durante la entrega)
 ├── results/               # resultados de pruebas importados, con su commit
+├── data/                  # datos extraídos (dependencies.json, schema.json, api.json)
 └── documents/
     └── manual-usuario/    # uno o varios .md (00-portada.md, 01-…), assets/, captures/, dist/
 ```
 
-Las salidas se llaman como en una entrega real: `dist/GRUTA-MU-001 Manual de usuario v1.1.pdf`.
+Las salidas se llaman como en una entrega real: `dist/PROY-MU-001 Manual de usuario v1.1.pdf`.
 
 ## Catálogo de documentos
 
@@ -70,6 +139,28 @@ Las estructuras toman como base ISO/IEC/IEEE 26514 y los productos de trabajo de
 - **Avisos:** `> **Nota|Importante|Atención|Consejo:** …`.
 - **Bloques de código:** entre tres comillas invertidas (```). Un asterisco literal se escribe `\*`.
 - **Variables:** `{{product.name}}`, `{{source.commit}}`, `{{doc.code}}`, `{{docs.<tipo>.version}}`, `{{results.<nombre>.passed}}`, `{{findings.open}}`.
-- **Bloques:** `[[ENTREGABLES]]`, `[[HALLAZGOS estado=abierto|corregido|todos]]`, `[[PRUEBAS]]`, `[[CONTACTOS]]`, `[[PARTES]]`.
+- **Bloques:** `[[ENTREGABLES]]`, `[[DOCUMENTOS]]`, `[[HALLAZGOS estado=abierto|corregido|todos]]`, `[[PRUEBAS]]`, `[[CONTACTOS]]`, `[[ENTORNOS]]`, `[[PARTES]]`, `[[DEPENDENCIAS resumen|directas|licencias=A,B]]` (opcional: `dev=si`), `[[ESQUEMA resumen|tablas|tabla=<nombre>|relaciones|funciones]]`, `[[ENDPOINTS resumen|etiqueta=<nombre>]]` (o sin argumentos).
+
+## Skills
+
+| Skill | Qué cubre |
+|---|---|
+| `entrega` | Orquesta el paquete formal completo de entrega, en orden, verificado contra el repositorio. |
+| `manual-usuario` | Crea o actualiza el manual de usuario con capturas reales y recetas de Playwright. |
+| `manual-despliegue` | Escribe y verifica el manual de despliegue y operación ejecutando cada procedimiento. |
+| `informe-verificacion` | Redacta el informe de verificación funcional a partir de resultados importados y hallazgos. |
+| `acta-entrega` | Prepara el acta de entrega y conformidad lista para firmar con partes, entregables y observaciones. |
+| `manual-tecnico` | Documenta arquitectura, flujos, convenciones y catálogo de endpoints extraído del OpenAPI. |
+| `diccionario-datos` | Genera el diccionario de datos a partir del esquema real extraído al aplicar migraciones. |
+| `dependencias-licencias` | Inventaría dependencias, licencias y SBOM (SPDX y CycloneDX) desde el commit entregado. |
+
+## Desarrollo
+
+```bash
+pnpm install
+pnpm build
+pnpm typecheck
+pnpm test
+```
 
 Especificaciones: `specs/v2/`.

@@ -35,7 +35,7 @@ import {
 } from './api.js';
 import { summarizeFindings, type Finding } from './findings.js';
 import { getStrings } from './i18n.js';
-import type { DeliveryConfig, LoadedPackage, ResolvedDocument } from './manifest.js';
+import { isDocumentType, type DeliveryConfig, type LoadedPackage, type ResolvedDocument } from './manifest.js';
 import type { Issue } from './manual/lint.js';
 import { parseInline, parseManual, type BlockNode, type ParsedManual, type TableCellNode } from './manual/parse.js';
 import { formatResultDate, type StoredTestResult } from './results.js';
@@ -308,6 +308,17 @@ function resolveVariablePath(varPath: string, context: VariableContext): string 
   return lookupDottedPath(context.delivery, parts);
 }
 
+function missingDocTypeForVariable(varPath: string, context: VariableContext): string | undefined {
+  if (!context.docs || !context.delivery) return undefined;
+  const parts = varPath.split('.').map((p) => p.trim());
+  if (parts.length !== 3 || parts[0] !== 'docs') return undefined;
+  const [, docType, field] = parts;
+  if (field !== 'code' && field !== 'version' && field !== 'title') return undefined;
+  if (!isDocumentType(docType)) return undefined;
+  if (Object.prototype.hasOwnProperty.call(context.docs, docType)) return undefined;
+  return docType;
+}
+
 function replaceVariablesOnLine(
   line: string,
   getLoc: () => { file: string; line?: number },
@@ -405,11 +416,14 @@ function replaceVariablesOnLine(
             }
           } else {
             const loc = getLoc();
+            const missingDocType = missingDocTypeForVariable(rawPath, context);
             errors.push({
               file: loc.file,
               line: loc.line,
               path: rawPath,
-              message: lintStrings.messages.unresolvedVariable(rawPath),
+              message: missingDocType
+                ? lintStrings.messages.unresolvedVariableMissingDoc(rawPath, missingDocType)
+                : lintStrings.messages.unresolvedVariable(rawPath),
             });
             out += line.slice(i, closeIdx + 2);
           }

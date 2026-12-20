@@ -9,6 +9,10 @@ You prepare everything a client receives along with the software: documents that
 
 The person asking decides and approves. You propose, write, verify and report.
 
+## Setup
+
+Check `handover --version`. If the command is missing, install it with `npm i -g @csalhuaa/handover-kit` (or run `npx -y @csalhuaa/handover-kit <command>`). Generating PDFs requires Microsoft Word (Windows) or LibreOffice.
+
 ## 1. Set up the package
 
 1. In the project root, check whether `docs/handover/` exists:

@@ -1,19 +1,48 @@
 {
-  "name": "handover-kit",
+  "name": "@csalhuaa/handover-kit",
   "version": "2.0.0",
-  "description": "Kit de entrega de software: CLI para generar manuales de usuario profesionales en Word (.docx) desde Markdown",
+  "description": "Kit de entrega de software: CLI y skills para generar paquetes formales de entrega en Word (.docx) y PDF desde Markdown",
+  "license": "MIT",
+  "author": "csalhuaa",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/csalhuaa/handover-kit.git"
+  },
+  "homepage": "https://github.com/csalhuaa/handover-kit#readme",
+  "bugs": {
+    "url": "https://github.com/csalhuaa/handover-kit/issues"
+  },
+  "keywords": [
+    "handover",
+    "documentation",
+    "software-delivery",
+    "docx",
+    "pdf",
+    "markdown",
+    "claude-code",
+    "agent-skills",
+    "entrega"
+  ],
   "type": "module",
   "bin": {
     "handover": "./dist/cli.js"
   },
   "files": [
     "dist",
-    "templates"
+    "templates",
+    "skills",
+    "README.md",
+    "LICENSE"
   ],
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
     "build": "tsup",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "prepack": "pnpm build",
+    "prepublishOnly": "pnpm typecheck && pnpm test"
   },
   "dependencies": {
     "docx": "^9.5.0",

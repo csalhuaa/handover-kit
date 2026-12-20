@@ -1,0 +1,12 @@
+{
+  "name": "csalhuaa-handover",
+  "owner": {
+    "name": "csalhuaa"
+  },
+  "plugins": [
+    {
+      "name": "handover-kit",
+      "source": "./"
+    }
+  ]
+}

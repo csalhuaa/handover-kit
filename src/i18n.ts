@@ -28,6 +28,7 @@ export interface LintStrings {
     invalidCaptureRecipe: (error: string) => string;
     unresolvedMarker: (marker: string) => string;
     unresolvedVariable: (varPath: string) => string;
+    unresolvedVariableMissingDoc: (varPath: string, docType: string) => string;
     multilineVariableValue: (varPath: string) => string;
     variableInCode: (varPath: string) => string;
     templatePlaceholder: (placeholder: string) => string;
@@ -252,6 +253,7 @@ export interface CliStrings {
   refsNone: string;
   refUnresolved: string;
   lintSummary: (errors: number, warnings: number) => string;
+  lintTotal: (documents: number, errors: number, warnings: number) => string;
   lintClean: string;
   manualNotFound: (manualPath: string) => string;
   legacyDeprecationNotice: string;
@@ -789,6 +791,8 @@ const STRINGS: Record<Locale, I18nStrings> = {
           `Marcador sin resolver encontrado: "${marker}". Complételo antes de entregar el manual.`,
         unresolvedVariable: (varPath) =>
           `Variable desconocida o sin valor: "{{${varPath}}}". Verifique handover.yaml.`,
+        unresolvedVariableMissingDoc: (varPath, docType) =>
+          `"{{${varPath}}}": el documento ${docType} no está en el paquete. Agréguelo con "handover new ${docType}" o quite la referencia.`,
         multilineVariableValue: (varPath) =>
           `La variable "{{${varPath}}}" contiene saltos de línea y no puede usarse en línea.`,
         variableInCode: (varPath) =>
@@ -832,6 +836,7 @@ const STRINGS: Record<Locale, I18nStrings> = {
       refsHeading: 'Referencias numéricas',
       refsNone: 'No se encontraron referencias numéricas.',
       refUnresolved: '(no encontrada)',
+      lintTotal: (documents, errors, warnings) => `Total del paquete (${documents} documentos): ${errors} errores, ${warnings} avisos`,
       lintSummary: (errors, warnings) => `Resultado del lint: ${errors} errores, ${warnings} avisos.`,
       lintClean: 'Sin errores ni avisos.',
       manualNotFound: (docDir) =>
@@ -1323,6 +1328,8 @@ Comandos:
           `Unresolved marker found: "${marker}". Resolve it before delivering the manual.`,
         unresolvedVariable: (varPath) =>
           `Unknown or empty variable: "{{${varPath}}}". Check handover.yaml.`,
+        unresolvedVariableMissingDoc: (varPath, docType) =>
+          `"{{${varPath}}}": document "${docType}" is not in the package. Add it with "handover new ${docType}" or remove the reference.`,
         multilineVariableValue: (varPath) =>
           `Variable "{{${varPath}}}" contains line breaks and cannot be used inline.`,
         variableInCode: (varPath) =>
@@ -1366,6 +1373,7 @@ Comandos:
       refsHeading: 'Numeric references',
       refsNone: 'No numeric references found.',
       refUnresolved: '(not found)',
+      lintTotal: (documents, errors, warnings) => `Package total (${documents} documents): ${errors} errors, ${warnings} warnings`,
       lintSummary: (errors, warnings) => `Lint result: ${errors} errors, ${warnings} warnings.`,
       lintClean: 'No errors or warnings.',
       manualNotFound: (docDir) =>

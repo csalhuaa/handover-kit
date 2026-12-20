@@ -425,4 +425,67 @@ documents:
     expect(grText).toContain('soporte@example.invalid');
     expect(grXml).toContain('pageBreakBefore');
   });
+
+  it('reports actionable missing-document error in lint, build, and check (es and en) and clears after handover new', async () => {
+    const dir = makeTempDir();
+    expect(await runCli(['init', '--dir', dir], { io: createCaptureIo().io })).toBe(0);
+    expect(await runCli(['new', 'informe-verificacion', '--dir', dir], { io: createCaptureIo().io })).toBe(0);
+    expect(await runCli(['new', 'acta-entrega', '--dir', dir], { io: createCaptureIo().io })).toBe(0);
+
+    const expectedMsg =
+      '"{{docs.manual-despliegue.code}}": el documento manual-despliegue no está en el paquete. Agréguelo con "handover new manual-despliegue" o quite la referencia.';
+
+    const lintIo = createCaptureIo();
+    expect(await runCli(['lint', '--dir', dir], { io: lintIo.io })).toBe(1);
+    expect(
+      lintIo.errors.filter((e) => e.includes('[unresolved-variable]') && e.includes(expectedMsg)),
+    ).toHaveLength(2);
+    expect(lintIo.warns.some((w) => w.includes('[template-placeholder]'))).toBe(true);
+
+    const buildIo = createCaptureIo();
+    expect(await runCli(['build', '--all', '--no-pdf', '--dir', dir], { io: buildIo.io })).toBe(1);
+    expect(
+      buildIo.errors.filter((e) => e.includes('[unresolved-variable]') && e.includes(expectedMsg)),
+    ).toHaveLength(2);
+
+    const checkIo = createCaptureIo();
+    expect(await runCli(['check', '--dir', dir], { io: checkIo.io })).toBe(1);
+    expect(
+      checkIo.errors.filter((e) => e.includes('[unresolved-variable]') && e.includes(expectedMsg)),
+    ).toHaveLength(2);
+
+    // Adding the missing document makes lint pass with 0 errors (placeholders remain warnings)
+    expect(await runCli(['new', 'manual-despliegue', '--dir', dir], { io: createCaptureIo().io })).toBe(0);
+    const fixedLintIo = createCaptureIo();
+    expect(await runCli(['lint', '--dir', dir], { io: fixedLintIo.io })).toBe(0);
+    expect(fixedLintIo.errors).toEqual([]);
+    expect(fixedLintIo.warns.some((w) => w.includes('[template-placeholder]'))).toBe(true);
+
+    // Generic unknown variables keep the generic message, and English uses the en missing-doc message
+    const enDir = makeTempDir('handover-missing-doc-en-');
+    expect(await runCli(['init', '--dir', enDir], { io: createCaptureIo().io })).toBe(0);
+    const manifestPath = path.join(enDir, 'handover.yaml');
+    fs.writeFileSync(
+      manifestPath,
+      fs.readFileSync(manifestPath, 'utf8').replace('locale: es', 'locale: en'),
+      'utf8',
+    );
+    fs.appendFileSync(
+      path.join(enDir, 'documents', 'manual-usuario', 'manual.md'),
+      '\n{{docs.manual-despliegue.code}}\n{{docs.manual-despliegue.bogus}}\n{{docs.no-existe.code}}\n{{foo.bar}}\n',
+      'utf8',
+    );
+    const enLintIo = createCaptureIo();
+    expect(await runCli(['lint', '--dir', enDir], { io: enLintIo.io })).toBe(1);
+    expect(
+      enLintIo.errors.some((e) =>
+        e.includes(
+          '"{{docs.manual-despliegue.code}}": document "manual-despliegue" is not in the package. Add it with "handover new manual-despliegue" or remove the reference.',
+        ),
+      ),
+    ).toBe(true);
+    expect(
+      enLintIo.errors.filter((e) => e.includes('Unknown or empty variable:')).length,
+    ).toBe(3);
+  });
 });
