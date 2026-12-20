@@ -35,7 +35,10 @@ import {
   addDocumentToManifest,
   buildManifestYamlFromLegacy,
   DEFAULT_MANIFEST_YAML,
+  CUSTOM_DOCUMENT_TYPE,
+  customDocumentProblems,
   DOCUMENT_CATALOG,
+  type DocumentEntry,
   DOCUMENT_TYPES,
   getDocumentOutputFilename,
   isDocumentType,
@@ -223,11 +226,26 @@ function parseDirOnlyArgs(
 function parseNewArgs(
   args: string[],
   locale: Locale,
-): { type?: string; dir: string; help: boolean } {
+): {
+  type?: string;
+  dir: string;
+  help: boolean;
+  id?: string;
+  title?: string;
+  code?: string;
+  chapterPageBreak?: boolean;
+} {
   const cli = getStrings(locale).cli;
   let dir = DEFAULT_DIR;
   let type: string | undefined;
   let help = false;
+  const custom: { id?: string; title?: string; code?: string; chapterPageBreak?: boolean } = {};
+  const customFlags: Record<string, 'id' | 'title' | 'code' | 'chapterPageBreak'> = {
+    '--id': 'id',
+    '--title': 'title',
+    '--code': 'code',
+    '--chapter-page-break': 'chapterPageBreak',
+  };
 
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
@@ -242,6 +260,17 @@ function parseNewArgs(
       dir = arg.slice('--dir='.length);
     } else if (arg === '--help' || arg === '-h') {
       help = true;
+    } else if (arg in customFlags) {
+      const next = args[i + 1];
+      if (next === undefined || next.startsWith('--')) {
+        throw new Error(cli.optionRequiresArg(arg));
+      }
+      if (customFlags[arg] === 'chapterPageBreak') {
+        custom.chapterPageBreak = next !== 'false';
+      } else {
+        custom[customFlags[arg] as 'id' | 'title' | 'code'] = next;
+      }
+      i++;
     } else if (arg.startsWith('-')) {
       throw new Error(cli.unknownOption('new', arg));
     } else if (!type) {
@@ -251,7 +280,7 @@ function parseNewArgs(
     }
   }
 
-  return { type, dir, help };
+  return { type, dir, help, ...custom };
 }
 
 function parseBuildArgs(
@@ -677,7 +706,7 @@ export async function runInit(args: string[], deps: CliDeps = {}): Promise<numbe
 
 export async function runNew(args: string[], deps: CliDeps = {}): Promise<number> {
   const io = deps.io ?? DEFAULT_IO;
-  const { type, dir, help } = parseNewArgs(args, 'es');
+  const { type, dir, help, ...customFields } = parseNewArgs(args, 'es');
   if (help) {
     io.log(getStrings('es').cli.usage);
     return 0;
@@ -688,13 +717,22 @@ export async function runNew(args: string[], deps: CliDeps = {}): Promise<number
   const cli = getStrings(locale).cli;
 
   if (!type) {
-    io.error(cli.newMissingType([...DOCUMENT_TYPES]));
+    io.error(cli.newMissingType([...DOCUMENT_TYPES, CUSTOM_DOCUMENT_TYPE]));
     return 1;
   }
 
-  if (!isDocumentType(type)) {
-    io.error(cli.invalidDocType(type, [...DOCUMENT_TYPES]));
+  const isCustom = type === CUSTOM_DOCUMENT_TYPE;
+  if (!isCustom && !isDocumentType(type)) {
+    io.error(cli.invalidDocType(type, [...DOCUMENT_TYPES, CUSTOM_DOCUMENT_TYPE]));
     return 1;
+  }
+
+  if (isCustom) {
+    const problems = customDocumentProblems(locale, customFields);
+    if (problems.length > 0) {
+      io.error(cli.newCustomProblems(problems));
+      return 1;
+    }
   }
 
   const pkg = loadPackage(configDir);
@@ -704,7 +742,22 @@ export async function runNew(args: string[], deps: CliDeps = {}): Promise<number
   }
 
   const pkgCli = getStrings(pkg.config.locale).cli;
-  const docDir = path.join(configDir, 'documents', type);
+  // Folder / variable key: the built-in type, or the id of a custom document.
+  const key = isCustom ? customFields.id! : type;
+  if (isCustom) {
+    if (pkg.documents.some((d) => d.type === key)) {
+      io.error(pkgCli.newCustomIdExists(key));
+      return 1;
+    }
+    const clash = pkg.manifest?.documents.find(
+      (d) => d.type === CUSTOM_DOCUMENT_TYPE && d.code === customFields.code,
+    );
+    if (clash) {
+      io.error(pkgCli.newCustomProblems([getStrings(pkg.config.locale).manifest.customCodeDuplicate(customFields.code!)]));
+      return 1;
+    }
+  }
+  const docDir = path.join(configDir, 'documents', key);
   const assetsDir = path.join(docDir, 'assets');
   fs.mkdirSync(assetsDir, { recursive: true });
 
@@ -717,31 +770,39 @@ export async function runNew(args: string[], deps: CliDeps = {}): Promise<number
     created += res.created;
     skipped += res.skipped;
   } else {
-    io.warn(pkgCli.newNoTemplateNotice(type));
+    io.warn(pkgCli.newNoTemplateNotice(key));
     const existingMd = listDocumentMarkdownFiles(docDir);
     const targetMd = path.join(docDir, 'manual.md');
     if (existingMd.length > 0 || fs.existsSync(targetMd)) {
       io.log(pkgCli.initSkipped(targetMd));
       skipped++;
     } else {
-      fs.writeFileSync(targetMd, buildMinimalSkeleton(type, pkg.config.locale), 'utf8');
+      fs.writeFileSync(targetMd, buildMinimalSkeleton(type as keyof typeof DOCUMENT_CATALOG, pkg.config.locale), 'utf8');
       io.log(pkgCli.initCreated(targetMd));
       created++;
     }
   }
 
   const added = addDocumentToManifest(pkg.configPath, {
-    type,
+    type: type as DocumentEntry['type'],
+    ...(isCustom
+      ? {
+          id: key,
+          title: customFields.title,
+          code: customFields.code,
+          ...(customFields.chapterPageBreak === false ? { chapterPageBreak: false } : {}),
+        }
+      : {}),
     version: '1.0',
     status: 'draft',
   });
   if (added) {
-    io.log(pkgCli.newManifestAdded(type, pkg.configPath));
+    io.log(pkgCli.newManifestAdded(key, pkg.configPath));
   } else {
-    io.log(pkgCli.newManifestExists(type, pkg.configPath));
+    io.log(pkgCli.newManifestExists(key, pkg.configPath));
   }
 
-  io.log(pkgCli.newDone(type, created, skipped));
+  io.log(pkgCli.newDone(key, created, skipped));
   return 0;
 }
 
