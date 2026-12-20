@@ -315,6 +315,14 @@ export interface CliStrings {
   resultsRequiresManifest: string;
   extractMissingSubcommand: string;
   extractRequiresManifest: string;
+  setCommitRequiresManifest: string;
+  setCommitNoSource: string;
+  setCommitRefNotFound: (ref: string) => string;
+  setCommitDirty: (files: string[]) => string;
+  setCommitUnchanged: (commit: string) => string;
+  setCommitDone: (previous: string, next: string) => string;
+  setCommitStale: (items: string[]) => string;
+  setCommitNothingStale: string;
   statusTitle: string;
   statusCheck: (errors: number, warnings: number) => string;
   statusPackageTitle: (product: string, version: string, codePrefix: string) => string;
@@ -823,7 +831,7 @@ const STRINGS: Record<Locale, I18nStrings> = {
       sourceCommitNotFound: (commit, repoDir) =>
         `El commit entregado "${commit}" no existe en el repositorio (${repoDir}). Verifique delivery.source.commit en handover.yaml.`,
       sourceHeadDiffers: (headShort, deliveredShort) =>
-        `HEAD (${headShort}) difiere del commit entregado (${deliveredShort}). Cambie al commit entregado o actualice delivery.source.commit en handover.yaml.`,
+        `HEAD (${headShort}) difiere del commit entregado (${deliveredShort}). Cambie al commit entregado o, si HEAD es el que se entrega, actualice delivery.source.commit con "handover set-commit".`,
       resultInvalid: (details) =>
         `Archivo de resultado inválido: ${details}. Vuelva a importarlo con "handover results import".`,
       resultCommitMismatch: (name, resultShort, deliveredShort) =>
@@ -1061,7 +1069,7 @@ const STRINGS: Record<Locale, I18nStrings> = {
       summary: (e, u, s, g, f, w) =>
         `Sincronización: ${e} extraído(s), ${u} al día, ${s} omitido(s), ${g} sugerencia(s), ${f} con error${w > 0 ? `, ${w} por ejecutar (--dry-run)` : ''}.`,
       unknownExtractor: (n, v) => `Extractor desconocido: "${n}". Válidos: ${v.join(', ')}.`,
-      headNotDelivered: (h, d) => `El repositorio está en el commit ${h}, pero se entrega ${d}. "check" exige datos del commit entregado: haga checkout de ${d} antes de "handover sync".`,
+      headNotDelivered: (h, d) => `El repositorio está en el commit ${h}, pero se entrega ${d}. "check" exige datos del commit entregado: haga checkout de ${d} antes de "handover sync" (o, si ${h} es el que se entrega, ejecute "handover set-commit").`,
     },
     cli: {
       errorsHeading: 'Errores',
@@ -1109,6 +1117,18 @@ const STRINGS: Record<Locale, I18nStrings> = {
         'Uso: handover extract dependencies [--dir docs/handover] [--spdx <archivo>] [--cyclonedx <archivo>] | handover extract schema [--dir docs/handover] | handover extract api [--from <archivo|url>] [--dir docs/handover]',
       extractRequiresManifest:
         'El comando "extract" requiere handover.yaml. Ejecute "handover migrate" primero.',
+      setCommitRequiresManifest:
+        'El comando "set-commit" requiere handover.yaml. Ejecute "handover migrate" primero.',
+      setCommitNoSource:
+        'Falta delivery.source en handover.yaml: defina delivery.source.repo y delivery.source.commit antes de usar "set-commit".',
+      setCommitRefNotFound: (ref) => `No se encontró el commit "${ref}" en el repositorio.`,
+      setCommitDirty: (files) =>
+        `Hay cambios sin confirmar fuera de la carpeta del paquete (${files.join(', ')}). Confirme o descarte esos cambios antes de fijar el commit entregado.`,
+      setCommitUnchanged: (commit) => `delivery.source.commit ya es ${commit}; no hay nada que cambiar.`,
+      setCommitDone: (previous, next) => `delivery.source.commit actualizado: ${previous} -> ${next}.`,
+      setCommitStale: (items) =>
+        `Quedaron desactualizados respecto al nuevo commit: ${items.join(', ')}. Ejecute "handover sync" para los datos extraídos y regenere los resultados con "handover test" o "handover results import".`,
+      setCommitNothingStale: 'Los datos extraídos y los resultados ya corresponden al nuevo commit.',
       statusTitle: 'Estado del manual',
       statusCheck: (errors, warnings) => `Verificación: ${errors} errores, ${warnings} avisos`,
       statusPackageTitle: (product, version, codePrefix) =>
@@ -1187,7 +1207,7 @@ const STRINGS: Record<Locale, I18nStrings> = {
           'Playwright Chromium no instalado (solo para capturas/recapture). Ejecute: npx playwright install chromium',
         dockerOk: (v) => `Docker disponible (${v})`,
         dockerMissing:
-          'Docker no disponible (solo se necesita con schema.engine: docker). Inicie Docker Desktop o el servicio docker si lo va a usar',
+          'Docker no disponible (solo se necesita con schema.engine: docker o pdf.engine: docker). Inicie Docker Desktop o el servicio docker si lo va a usar',
         gitNone: 'No es un repositorio git (se usa para el commit entregado). Ejecute: git init',
         gitOk: (sha, dirty) =>
           `git: commit ${sha}${dirty ? ', con cambios sin confirmar (confirme o descarte antes de entregar)' : ', árbol limpio'}`,
@@ -1227,6 +1247,7 @@ Comandos:
                                                             Ejecuta las pruebas del proyecto y registra el resultado atado al commit
   sync [--only <extractores>] [--skip <extractores>] [--force] [--dry-run] [--dir docs/handover]
                                                             Extrae/actualiza dependencies, schema y api solo lo que cambió
+  set-commit [<ref>] [--dir docs/handover]                  Fija delivery.source.commit (por defecto HEAD) y avisa de lo que queda desactualizado
   extract dependencies|schema|api [--dir docs/handover] [--spdx <archivo>] [--cyclonedx <archivo>] [--from <ruta>]
                                                             Extracción individual (avanzado)
   check [--final] [--json] [--verbose] [--dir docs/handover]
@@ -1527,7 +1548,7 @@ Comandos:
       sourceCommitNotFound: (commit, repoDir) =>
         `Delivered commit "${commit}" does not exist in repository (${repoDir}). Check delivery.source.commit in handover.yaml.`,
       sourceHeadDiffers: (headShort, deliveredShort) =>
-        `HEAD (${headShort}) differs from delivered commit (${deliveredShort}). Check out the delivered commit or update delivery.source.commit in handover.yaml.`,
+        `HEAD (${headShort}) differs from delivered commit (${deliveredShort}). Check out the delivered commit or, if HEAD is the one to deliver, update delivery.source.commit with "handover set-commit".`,
       resultInvalid: (details) =>
         `Invalid test result file: ${details}. Re-import it with "handover results import".`,
       resultCommitMismatch: (name, resultShort, deliveredShort) =>
@@ -1765,7 +1786,7 @@ Comandos:
       summary: (e, u, s, g, f, w) =>
         `Sync: ${e} extracted, ${u} up to date, ${s} skipped, ${g} suggestion(s), ${f} failed${w > 0 ? `, ${w} pending (--dry-run)` : ''}.`,
       unknownExtractor: (n, v) => `Unknown extractor: "${n}". Valid: ${v.join(', ')}.`,
-      headNotDelivered: (h, d) => `The repository is at commit ${h}, but ${d} is delivered. "check" requires data from the delivered commit: check out ${d} before "handover sync".`,
+      headNotDelivered: (h, d) => `The repository is at commit ${h}, but ${d} is delivered. "check" requires data from the delivered commit: check out ${d} before "handover sync" (or, if ${h} is the one to deliver, run "handover set-commit").`,
     },
     cli: {
       errorsHeading: 'Errors',
@@ -1813,6 +1834,18 @@ Comandos:
         'Usage: handover extract dependencies [--dir docs/handover] [--spdx <file>] [--cyclonedx <file>] | handover extract schema [--dir docs/handover] | handover extract api [--from <file|url>] [--dir docs/handover]',
       extractRequiresManifest:
         'The "extract" command requires handover.yaml. Run "handover migrate" first.',
+      setCommitRequiresManifest:
+        'The "set-commit" command requires handover.yaml. Run "handover migrate" first.',
+      setCommitNoSource:
+        'delivery.source is missing in handover.yaml: define delivery.source.repo and delivery.source.commit before using "set-commit".',
+      setCommitRefNotFound: (ref) => `Commit "${ref}" was not found in the repository.`,
+      setCommitDirty: (files) =>
+        `There are uncommitted changes outside the package folder (${files.join(', ')}). Commit or discard them before setting the delivered commit.`,
+      setCommitUnchanged: (commit) => `delivery.source.commit is already ${commit}; nothing to change.`,
+      setCommitDone: (previous, next) => `delivery.source.commit updated: ${previous} -> ${next}.`,
+      setCommitStale: (items) =>
+        `These are now out of date for the new commit: ${items.join(', ')}. Run "handover sync" for the extracted data and regenerate results with "handover test" or "handover results import".`,
+      setCommitNothingStale: 'Extracted data and results already match the new commit.',
       statusTitle: 'Manual status',
       statusCheck: (errors, warnings) => `Check: ${errors} errors, ${warnings} warnings`,
       statusPackageTitle: (product, version, codePrefix) =>
@@ -1891,7 +1924,7 @@ Comandos:
           'Playwright Chromium not installed (only for screenshots/recapture). Run: npx playwright install chromium',
         dockerOk: (v) => `Docker available (${v})`,
         dockerMissing:
-          'Docker not available (only needed with schema.engine: docker). Start Docker Desktop or the docker service if you will use it',
+          'Docker not available (only needed with schema.engine: docker or pdf.engine: docker). Start Docker Desktop or the docker service if you will use it',
         gitNone: 'Not a git repository (used for the delivered commit). Run: git init',
         gitOk: (sha, dirty) =>
           `git: commit ${sha}${dirty ? ', with uncommitted changes (commit or discard them before delivery)' : ', clean working tree'}`,
@@ -1931,6 +1964,7 @@ Commands:
                                                             Run the project's tests and record the result tied to the commit
   sync [--only <extractors>] [--skip <extractors>] [--force] [--dry-run] [--dir docs/handover]
                                                             Extract/refresh dependencies, schema and api only when changed
+  set-commit [<ref>] [--dir docs/handover]                  Set delivery.source.commit (default HEAD) and report what is now stale
   extract dependencies|schema|api [--dir docs/handover] [--spdx <file>] [--cyclonedx <file>] [--from <path>]
                                                             Single extractor (advanced)
   check [--final] [--json] [--verbose] [--dir docs/handover]

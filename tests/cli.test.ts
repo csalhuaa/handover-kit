@@ -167,6 +167,19 @@ describe('CLI commands', () => {
     expect(buildIo.logs.some((l) => l.includes('Aviso:'))).toBe(true);
   });
 
+  it('build prints the converter explanation when no PDF was produced', async () => {
+    const dir = makeTempDir();
+    expect(await runCli(['init', '--dir', dir], { io: createCaptureIo().io })).toBe(0);
+    const convertPdf = vi.fn(async () => ({
+      method: 'none' as const,
+      fieldsUpdated: false,
+      message: 'pdf.engine: docker requires pdf.image in handover.yaml',
+    }));
+    const buildIo = createCaptureIo();
+    expect(await runCli(['build', '--dir', dir], { io: buildIo.io, convertPdf })).toBe(0);
+    expect(buildIo.warns.join('\n')).toContain('pdf.engine: docker requires pdf.image');
+  });
+
   it('build aborts when lint finds errors and does not write manual.docx', async () => {
     const dir = makeTempDir();
     const initIo = createCaptureIo();

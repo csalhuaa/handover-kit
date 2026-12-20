@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { checkPackage } from '../src/check.js';
 import { runCli, type CliIo } from '../src/commands.js';
 import { loadPackage } from '../src/manifest.js';
+import { detectMigrateCommand } from '../src/sync.js';
 
 const tempDirs: string[] = [];
 
@@ -114,6 +115,32 @@ describe('handover sync', () => {
     expect(text).toContain('api: suggestion');
     expect(text).toContain('openapi: openapi.json');
     expect(fs.existsSync(path.join(pkgDir, 'data', 'api.json'))).toBe(false);
+  });
+
+  it('suggests the detected migration script (per lockfile) instead of a placeholder', async () => {
+    const files = {
+      'knexfile.js': 'module.exports = {};',
+      'package.json': JSON.stringify({ name: 'x', scripts: { 'db:migrate': 'knex migrate:latest', 'db:seed': 'x' } }),
+      'pnpm-lock.yaml': 'lockfileVersion: 9\n',
+    };
+    const { pkgDir } = setup('', files);
+    const a = capture();
+    await runCli(['sync', '--only', 'schema', '--dir', pkgDir], { io: a.io });
+    const text = a.out.join('\n');
+    expect(text).toContain('migrate: "pnpm db:migrate"');
+    expect(text).not.toContain('<your migration command>');
+  });
+
+  it('falls back to a localized placeholder and picks the runner from the lockfile', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'handover-mig-'));
+    tempDirs.push(dir);
+    expect(detectMigrateCommand(dir)).toBeNull();
+    fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ scripts: { 'migrate:create': 'x', migrate: 'y' } }));
+    expect(detectMigrateCommand(dir)).toBe('npm run migrate');
+    fs.writeFileSync(path.join(dir, 'yarn.lock'), '');
+    expect(detectMigrateCommand(dir)).toBe('yarn migrate');
+    fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ scripts: { 'migrate:create': 'x' } }));
+    expect(detectMigrateCommand(dir)).toBeNull();
   });
 
   it('skips schema with a reason (exit 0) when Docker is unavailable and runs the other extractors', async () => {

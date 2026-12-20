@@ -1042,6 +1042,46 @@ function parseYarnLockfile(
   };
 }
 
+/**
+ * pnpm shortens long virtual-store directory names (virtual-store-dir-max-length, 60 on Windows) to
+ * `<prefix>_<32 hex chars>`, dropping the version. The real package is the only non-link entry inside
+ * `<dir>/node_modules` whose escaped name starts with that prefix; read its package.json instead of the name.
+ */
+function readHashedPnpmEntry(pnpmDir: string, dirName: string): { name: string; version: string; pkgDir: string } | null {
+  const m = /^(.+)_[0-9a-f]{32}$/i.exec(dirName);
+  if (!m) return null;
+  // The prefix may include "@<version>" (hashed peer suffix) or stop inside the name (truncated).
+  const at = m[1].indexOf('@', m[1].startsWith('@') ? 1 : 0);
+  const prefix = at > 0 ? m[1].slice(0, at) : m[1];
+  const nm = path.join(pnpmDir, dirName, 'node_modules');
+  const candidates: string[] = [];
+  try {
+    for (const entry of fs.readdirSync(nm, { withFileTypes: true })) {
+      if (entry.name.startsWith('@')) {
+        for (const sub of fs.readdirSync(path.join(nm, entry.name))) candidates.push(`${entry.name}/${sub}`);
+      } else if (entry.name !== '.bin') {
+        candidates.push(entry.name);
+      }
+    }
+  } catch {
+    return null;
+  }
+  for (const cand of candidates) {
+    if (!cand.replace(/\//g, '+').startsWith(prefix)) continue;
+    const pkgDir = path.join(nm, ...cand.split('/'));
+    try {
+      if (fs.lstatSync(pkgDir).isSymbolicLink()) continue;
+    } catch {
+      continue;
+    }
+    const json = readJsonFileIfExists(path.join(pkgDir, 'package.json'));
+    if (json && typeof json.name === 'string' && typeof json.version === 'string') {
+      return { name: json.name, version: json.version, pkgDir };
+    }
+  }
+  return null;
+}
+
 function buildPnpmStoreIndex(repoDir: string): Map<string, string> {
   const index = new Map<string, string>();
   const pnpmDir = path.join(repoDir, 'node_modules', '.pnpm');
@@ -1051,17 +1091,24 @@ function buildPnpmStoreIndex(repoDir: string): Map<string, string> {
   for (const entry of fs.readdirSync(pnpmDir, { withFileTypes: true })) {
     if (!entry.isDirectory()) continue;
     const dirName = entry.name;
+    const hashed = readHashedPnpmEntry(pnpmDir, dirName);
+    if (hashed) {
+      if (!index.has(`${hashed.name}@${hashed.version}`)) index.set(`${hashed.name}@${hashed.version}`, hashed.pkgDir);
+      continue;
+    }
     const atIdx = dirName.indexOf('@', dirName.startsWith('@') ? 1 : 0);
-    if (atIdx <= 0) continue;
-    const escapedName = dirName.slice(0, atIdx);
-    const name = escapedName.startsWith('@') ? escapedName.replace(/\+/g, '/') : escapedName;
-    const version = dirName.slice(atIdx + 1).split('_')[0];
-    if (!name || !version) continue;
-    const mapKey = `${name}@${version}`;
-    if (index.has(mapKey)) continue;
-    const pkgDir = path.join(pnpmDir, dirName, 'node_modules', ...name.split('/'));
-    if (fs.existsSync(path.join(pkgDir, 'package.json'))) {
-      index.set(mapKey, pkgDir);
+    if (atIdx > 0) {
+      const escapedName = dirName.slice(0, atIdx);
+      const name = escapedName.startsWith('@') ? escapedName.replace(/\+/g, '/') : escapedName;
+      const version = dirName.slice(atIdx + 1).split('_')[0];
+      if (name && version) {
+        const mapKey = `${name}@${version}`;
+        const pkgDir = path.join(pnpmDir, dirName, 'node_modules', ...name.split('/'));
+        if (!index.has(mapKey) && fs.existsSync(path.join(pkgDir, 'package.json'))) {
+          index.set(mapKey, pkgDir);
+          continue;
+        }
+      }
     }
   }
   return index;

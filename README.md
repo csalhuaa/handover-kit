@@ -85,6 +85,8 @@ Copia la carpeta `skills/` dentro del directorio de skills de tu agente. Cada sk
    handover sync              # --dry-run para ver qué haría, --force para re-extraer, --only/--skip para elegir
    ```
 
+   Si tras fijar el commit entregas otro posterior (por ejemplo un arreglo fuera de `docs/handover`), `handover set-commit [<ref>]` (por defecto `HEAD`) actualiza `delivery.source.commit` conservando los comentarios del manifiesto, se niega si hay cambios sin confirmar fuera del paquete y lista los datos y resultados que quedaron desactualizados. `handover --version` muestra, en una compilación local, el commit y la fecha de compilación para distinguir una instalación obsoleta.
+
    Los comandos `handover extract dependencies|schema|api` siguen disponibles como uso avanzado (por ejemplo para exportar SBOM con `--spdx` y `--cyclonedx`, o `extract api --from openapi.yaml`).
 
 4. **Importa los resultados de pruebas** del commit entregado (JUnit XML, Vitest JSON, Jest JSON o Playwright JSON). Las pruebas deben ejecutarse sobre el commit entregado: el comando registra el commit actual del repositorio y lo muestra al terminar. Si los resultados se produjeron en otro checkout, atribúyelos explícitamente con `--commit <sha>`:
@@ -100,7 +102,7 @@ Copia la carpeta `skills/` dentro del directorio de skills de tu agente. Cada sk
    handover test backend --report reports/junit.xml -- pnpm test -- --reporter=junit --outputFile=reports/junit.xml
    ```
 
-   El comando de pruebas va después de `--` y debe escribir el informe en la ruta de `--report` (relativa a `--cwd`, por defecto la raíz del repositorio); un informe antiguo no se acepta. El informe se escribe dentro del repositorio, así que agrega su carpeta (por ejemplo `reports/`) a `.gitignore`: de lo contrario la siguiente ejecución verá el árbol como sucio. Un código de salida distinto de cero no impide registrar el resultado (las pruebas fallidas también son resultados), pero `handover test` termina con error. `results/<nombre>.json` guarda `runner: "handover test"`, `command`, `exitCode`, `startedAt` y `runDurationMs`; lo importado a mano queda con `runner: "import"` y `handover check --final` avisa (`result-unverified-provenance`) de que su procedencia no está verificada.
+   Con varios argumentos después de `--` el comando se ejecuta **sin shell** (los argumentos con espacios, comillas, `$VAR`, `;`, `&` o `|` llegan tal cual; en Windows los `.cmd` como `pnpm.cmd` se invocan con `cmd.exe` escapando cada argumento). Un único argumento se interpreta como línea de shell completa (`"pnpm build && pnpm test"`). El comando de pruebas va después de `--` y debe escribir el informe en la ruta de `--report` (relativa a `--cwd`, por defecto la raíz del repositorio); un informe antiguo no se acepta. El informe se escribe dentro del repositorio, así que agrega su carpeta (por ejemplo `reports/`) a `.gitignore`: de lo contrario la siguiente ejecución verá el árbol como sucio. Un código de salida distinto de cero no impide registrar el resultado (las pruebas fallidas también son resultados), pero `handover test` termina con error. `results/<nombre>.json` guarda `runner: "handover test"`, `command`, `exitCode`, `startedAt` y `runDurationMs`; lo importado a mano queda con `runner: "import"` y `handover check --final` avisa (`result-unverified-provenance`) de que su procedencia no está verificada.
 
    Después puedes hacer commit de la documentación (`docs/handover/`) por separado: los commits que solo tocan esa carpeta no invalidan los datos ni los resultados. Cualquier cambio fuera de ella sí los invalida.
 
@@ -158,7 +160,7 @@ api: { openapi: openapi.yaml, basePath: /api }   # archivo (relativo al reposito
 pdf: { engine: auto }           # auto | word | libreoffice | docker | none (image: imagen para docker)
 ```
 
-Rutas: `api.openapi` es relativa al **repositorio**; `brand.logo` y `brand.referenceDoc` son relativas a **`docs/handover/`**. Con `brand.referenceDoc` se heredan estilos, tamaño de página y márgenes del documento de referencia, pero los encabezados de tabla conservan el color de `brand.primaryColor`.
+Rutas: `api.openapi` es relativa al **repositorio**; `brand.logo` y `brand.referenceDoc` son relativas a **`docs/handover/`**. Con `brand.referenceDoc` se heredan estilos, tamaño de página y márgenes del documento de referencia, pero el color de los encabezados de tabla sale de `brand.tableHeaderColor` o, si no se indica, del color del estilo `Heading1` de la plantilla (y en último término de `brand.primaryColor`).
 
 ## Estructura
 

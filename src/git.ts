@@ -49,8 +49,9 @@ export function readGitInfo(
         encoding: 'utf8',
         stdio: ['ignore', 'pipe', 'pipe'],
       }).trim();
+      const realTop = realResolve(topLevel);
       const rel = path
-        .relative(realResolve(topLevel), realResolve(excludeDir))
+        .relative(realTop, realResolve(excludeDir))
         .replace(/\\/g, '/')
         .replace(/\/+$/, '');
       if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) {

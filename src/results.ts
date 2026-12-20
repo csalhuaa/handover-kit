@@ -595,9 +595,83 @@ export function formatCommandLine(command: string[]): string {
   return command.map(quoteShellArg).join(' ');
 }
 
-function runShell(commandLine: string, cwd: string): Promise<{ exitCode: number | null; error?: Error }> {
+/** Resolves `file` to an executable on Windows using PATH and PATHEXT (Node cannot run `pnpm` without the shim extension). */
+export function resolveWindowsExecutable(file: string, cwd: string, env: NodeJS.ProcessEnv = process.env): string {
+  const exts = (env.PATHEXT ?? '.COM;.EXE;.BAT;.CMD').split(';').filter(Boolean);
+  const hasExt = exts.some((e) => file.toLowerCase().endsWith(e.toLowerCase()));
+  const hasDir = /[\\/]/.test(file);
+  const dirs = hasDir ? [''] : (env.PATH ?? env.Path ?? '').split(';').filter(Boolean);
+  const names = hasExt ? [file, ...exts.map((e) => file + e)] : exts.map((e) => file + e);
+  for (const dir of dirs) {
+    for (const name of names) {
+      const candidate = path.resolve(cwd, dir, name);
+      try {
+        if (fs.statSync(candidate).isFile()) return candidate;
+      } catch {
+        // keep looking
+      }
+    }
+  }
+  return file;
+}
+
+const CMD_META = /([()\][%!^"`<>&|;, *?])/g;
+
+function cmdEscapeMeta(arg: string, twice: boolean): string {
+  let out = arg.replace(CMD_META, '^$1');
+  if (twice) out = out.replace(CMD_META, '^$1');
+  return out;
+}
+
+/**
+ * Escapes one argument for cmd.exe running a .cmd/.bat shim: first as a CommandLineToArgvW argument
+ * (so the target program receives it intact), then with ^ before every cmd metacharacter so cmd.exe
+ * does not interpret it. Shims under node_modules/.bin re-expand their arguments, hence the second pass.
+ */
+export function escapeCmdArgument(arg: string, twice: boolean): string {
+  let out = `${arg}`;
+  out = out.replace(/(\\*)"/g, '$1$1\\"');
+  out = out.replace(/(\\*)$/, '$1$1');
+  out = `"${out}"`;
+  return cmdEscapeMeta(out, twice);
+}
+
+/** Builds the spawn call for an argv without ever handing it to a shell to parse. */
+export function buildSpawnPlan(
+  argv: string[],
+  cwd: string,
+  platform: NodeJS.Platform = process.platform,
+  env: NodeJS.ProcessEnv = process.env,
+): { file: string; args: string[]; verbatim: boolean } {
+  if (platform !== 'win32') return { file: argv[0], args: argv.slice(1), verbatim: false };
+  const exe = resolveWindowsExecutable(argv[0], cwd, env);
+  if (!/\.(cmd|bat)$/i.test(exe)) return { file: exe, args: argv.slice(1), verbatim: false };
+  const twice = /node_modules[\\/]\.bin[\\/][^\\/]+\.(cmd|bat)$/i.test(exe);
+  const normalized = path.normalize(exe);
+  const line = [cmdEscapeMeta(normalized, false), ...argv.slice(1).map((a) => escapeCmdArgument(a, twice))].join(' ');
+  return {
+    file: env.ComSpec ?? process.env.ComSpec ?? 'cmd.exe',
+    args: ['/d', '/s', '/c', `"${line}"`],
+    verbatim: true,
+  };
+}
+
+function runCommand(command: string[], cwd: string): Promise<{ exitCode: number | null; error?: Error }> {
   return new Promise((resolve) => {
-    const child = spawn(commandLine, { cwd, shell: true, stdio: 'inherit' });
+    // A single argument is a complete shell command line ("pnpm build && pnpm test"), run by the shell on purpose.
+    // Several arguments are an argv: never go through a shell, so $VAR, backticks and ; & | stay literal.
+    const child =
+      command.length === 1
+        ? spawn(command[0], { cwd, shell: true, stdio: 'inherit' })
+        : (() => {
+            const plan = buildSpawnPlan(command, cwd);
+            return spawn(plan.file, plan.args, {
+              cwd,
+              shell: false,
+              stdio: 'inherit',
+              windowsVerbatimArguments: plan.verbatim,
+            });
+          })();
     child.on('error', (error) => resolve({ exitCode: null, error }));
     child.on('close', (code) => resolve({ exitCode: code }));
   });
@@ -631,7 +705,7 @@ export async function runTestCommand(options: RunTestCommandOptions): Promise<Ru
 
   const started = Date.now();
   const startedAt = new Date(started).toISOString();
-  const run = await runShell(commandLine, cwd);
+  const run = await runCommand(options.command, cwd);
   if (run.error) throw new ResultsError(rStrings.testSpawnError(run.error.message));
   const durationMs = Date.now() - started;
 
