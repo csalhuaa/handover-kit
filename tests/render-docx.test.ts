@@ -852,7 +852,9 @@ Texto dos.
       chapterPageBreak: false,
     });
     const withoutBreaksXml = await (await JSZip.loadAsync(withoutBreaksBuf)).file('word/document.xml')!.async('string');
-    expect(withoutBreaksXml).not.toContain('<w:br w:type="page"/>');
+    // Without chapter breaks, the body still starts on a new page after the front matter (once).
+    expect(withoutBreaksXml.match(/<w:br w:type="page"\/>/g) ?? []).toHaveLength(1);
+    expect(withoutBreaksXml).toMatch(/<w:br w:type="page"\/>[\s\S]*?1\. Primero/);
     expect(withoutBreaksXml).not.toContain('<w:pageBreakBefore/>');
   });
 

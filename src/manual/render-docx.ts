@@ -1173,9 +1173,13 @@ export async function renderDocx(options: RenderDocxOptions): Promise<Buffer> {
   const coverChildren = buildCoverChildren(manual, config, configDir, primaryHex, reference);
   const bodyChildren: FileChild[] = [];
 
+  // The body always starts on a new page after the front matter (TOC and lists of figures/tables),
+  // even for documents whose chapters do not break pages.
+  let afterFrontMatter = false;
   for (const block of manual.blocks) {
     switch (block.type) {
       case 'toc': {
+        afterFrontMatter = true;
         bodyChildren.push(
           reference
             ? new Paragraph({
@@ -1214,6 +1218,7 @@ export async function renderDocx(options: RenderDocxOptions): Promise<Buffer> {
       }
 
       case 'list_of_figures': {
+        afterFrontMatter = true;
         bodyChildren.push(
           new TableOfContents(strings.figuresTitle, {
             hyperlink: true,
@@ -1225,6 +1230,7 @@ export async function renderDocx(options: RenderDocxOptions): Promise<Buffer> {
       }
 
       case 'list_of_tables': {
+        afterFrontMatter = true;
         bodyChildren.push(
           new TableOfContents(strings.tablesTitle, {
             hyperlink: true,
@@ -1246,7 +1252,9 @@ export async function renderDocx(options: RenderDocxOptions): Promise<Buffer> {
         const children = block.anchor
           ? [new Bookmark({ id: toBookmarkName(block.anchor), children: headingRuns })]
           : headingRuns;
-        const needsChapterBreak = chapterPageBreak && block.level === 2 && bodyChildren.length > 0;
+        const needsChapterBreak =
+          block.level === 2 && bodyChildren.length > 0 && (chapterPageBreak || afterFrontMatter);
+        if (block.level === 2) afterFrontMatter = false;
         if (reference && needsChapterBreak) {
           bodyChildren.push(
             new Paragraph({
