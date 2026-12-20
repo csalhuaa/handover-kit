@@ -1,7 +1,21 @@
 import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
 import path from 'node:path';
 import type { Locale } from './config.js';
 import { getStrings } from './i18n.js';
+
+/**
+ * Resolves symlinks and Windows short (8.3) names so paths compare equal to what git prints
+ * (macOS tmpdir /var -> /private/var, Windows RUNNER~1). Falls back to path.resolve.
+ */
+function realResolve(p: string): string {
+  const resolved = path.resolve(p);
+  try {
+    return fs.realpathSync.native(resolved);
+  } catch {
+    return resolved;
+  }
+}
 
 export interface GitInfo {
   commit: string;
@@ -21,7 +35,7 @@ export function readGitInfo(
   locale: Locale = 'es',
   excludeDir?: string,
 ): GitInfo {
-  const resolvedRepo = path.resolve(repoDir);
+  const resolvedRepo = realResolve(repoDir);
   try {
     const commit = execFileSync('git', ['rev-parse', 'HEAD'], {
       cwd: resolvedRepo,
@@ -36,7 +50,7 @@ export function readGitInfo(
         stdio: ['ignore', 'pipe', 'pipe'],
       }).trim();
       const rel = path
-        .relative(topLevel, path.resolve(excludeDir))
+        .relative(realResolve(topLevel), realResolve(excludeDir))
         .replace(/\\/g, '/')
         .replace(/\/+$/, '');
       if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) {
@@ -91,7 +105,7 @@ export function sameCodeTree(
     let rel = '';
     if (packageDir) {
       rel = path.isAbsolute(packageDir)
-        ? path.relative(path.resolve(top), path.resolve(packageDir))
+        ? path.relative(realResolve(top), realResolve(packageDir))
         : packageDir;
       rel = rel.replace(/\\/g, '/').replace(/^\.\/+/, '').replace(/\/+$/, '');
       if (rel === '.' || rel.startsWith('..')) rel = '';

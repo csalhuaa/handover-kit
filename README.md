@@ -1,5 +1,7 @@
 # handover-kit
 
+[![CI](https://github.com/csalhuaa/handover-kit/actions/workflows/ci.yml/badge.svg)](https://github.com/csalhuaa/handover-kit/actions/workflows/ci.yml)
+
 Kit para preparar, con un agente de IA, el **paquete formal de entrega de un software** al cliente: manual de usuario, manual de despliegue, informe de verificación, acta de entrega y documentos complementarios. Los documentos salen en Word y PDF, son coherentes entre sí y se verifican contra el repositorio antes de firmar.
 
 Nace de dos entregas reales: un manual de 119 páginas con 130 figuras y un paquete de 10 documentos. En las dos aparecieron los mismos problemas:
@@ -143,6 +145,7 @@ documents:                      # el orden es el del acta de entrega
 dependencies: { attention: [GPL-3.0-only], exclude: [apps/mobile] }
 schema: { migrate: "npx prisma migrate deploy", env: { DATABASE_URL: "{url}" } }   # o urlEnv
 api: { openapi: openapi.yaml, basePath: /api }   # archivo (relativo al repositorio) o URL
+pdf: { engine: auto }           # auto | word | libreoffice | docker | none (image: imagen para docker)
 ```
 
 Rutas: `api.openapi` es relativa al **repositorio**; `brand.logo` y `brand.referenceDoc` son relativas a **`docs/handover/`**. Con `brand.referenceDoc` se heredan estilos, tamaño de página y márgenes del documento de referencia, pero los encabezados de tabla conservan el color de `brand.primaryColor`.
@@ -221,6 +224,26 @@ brand:
 | `pruebas-aceptacion` | Deriva el plan y los casos de aceptación del manual de usuario; el cliente los ejecuta y firma. |
 | `notas-version` | Redacta las notas de versión para el cliente desde el historial de Git, los PR y los hallazgos. |
 | `guias-rapidas` | Condensa el manual de usuario en guías de una o dos páginas por rol, con sus mismas capturas. |
+
+## Compatibilidad
+
+El CLI es TypeScript puro (Node ≥ 22) y se prueba en CI en Linux, Windows y macOS. Generar el `.docx` no necesita ninguna herramienta externa; lo demás es opcional:
+
+| Sistema | `.docx`, `lint`, `check`, `sync` | PDF con Word | PDF con LibreOffice | PDF con Docker |
+|---|---|---|---|---|
+| Windows | sí | sí (Word instalado) | sí | sí (`pdf.engine: docker`) |
+| Linux | sí | no | sí (`apt install libreoffice-writer`) | sí (`pdf.engine: docker`) |
+| macOS | sí | no | sí (`brew install --cask libreoffice`) | sí (`pdf.engine: docker`) |
+
+| Herramienta | Para qué | Cuándo se necesita |
+|---|---|---|
+| Microsoft Word (Windows) | PDF con índices y campos actualizados | Opcional; `auto` lo usa primero en Windows |
+| LibreOffice (`soffice`) | PDF | Opcional; los índices pueden requerir actualizar campos en Word |
+| Docker | `pdf.engine: docker` (LibreOffice en contenedor) y `extract schema` con Postgres | Solo si se pide de forma explícita; `auto` nunca usa Docker |
+| Playwright Chromium | `handover recapture` (capturas) y renderizado de diagramas | Solo para capturas/diagramas: `npx playwright install chromium` |
+| draw.io | Diagramas `.drawio` | Opcional |
+
+Sin ningún motor de PDF, `handover build` genera igualmente el `.docx`, termina con éxito e imprime cómo obtener el PDF. `handover check --final` exige el PDF de cada documento (`pdf-missing`) salvo con `pdf.engine: none`. La imagen de Docker por defecto es `linuxserver/libreoffice` (configurable con `pdf.image`); no es una imagen oficial de LibreOffice, así que elige la que tu organización confíe. `handover doctor` muestra qué hay disponible.
 
 ## Desarrollo
 

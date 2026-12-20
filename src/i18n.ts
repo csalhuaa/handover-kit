@@ -263,6 +263,7 @@ export interface CheckStrings {
   blockerFindingOpen: (id: string, title: string) => string;
   docDirMissing: (type: string, relDir: string) => string;
   docNotBuilt: (type: string, outFile: string) => string;
+  pdfMissing: (type: string, pdfFile: string) => string;
   docStale: (type: string, outFile: string, newerSource: string) => string;
   manifestPlaceholder: (fieldPath: string, placeholder: string) => string;
   unknownFindingRef: (id: string) => string;
@@ -477,13 +478,15 @@ const PDF_MESSAGES: Record<Locale, Record<PdfConversionMethod, string>> = {
     word: 'PDF generado con Microsoft Word (campos e índices actualizados).',
     libreoffice:
       'PDF generado con LibreOffice. Aviso: los índices y campos de Word pueden no haberse actualizado; abra el .docx en Microsoft Word y actualice los campos si es necesario.',
-    none: 'No se encontró Microsoft Word ni LibreOffice (soffice). Solo se generó el .docx. Para obtener el PDF, instale LibreOffice o abra el .docx en Word, actualice todos los campos (Ctrl+E, F9) y exporte como PDF.',
+    docker: 'PDF generado con LibreOffice en Docker. Aviso: los índices y campos de Word pueden no haberse actualizado.',
+    none: 'No hay motor PDF disponible (Microsoft Word, LibreOffice o Docker). Solo se generó el .docx. Para obtener PDF: instale LibreOffice o Word, o active pdf.engine: docker en handover.yaml.',
   },
   en: {
     word: 'PDF generated with Microsoft Word (fields and indexes updated).',
     libreoffice:
       'PDF generated with LibreOffice. Warning: tables of contents, figures, and Word fields may not be updated; open the .docx in Microsoft Word to refresh fields if needed.',
-    none: 'Neither Microsoft Word (Windows) nor LibreOffice (soffice) was found. Only the .docx was generated. To produce the PDF, install LibreOffice or open the .docx in Microsoft Word, update all fields (Ctrl+A, F9), and export as PDF.',
+    docker: 'PDF generated with LibreOffice in Docker. Warning: Word fields and indexes may not be updated.',
+    none: 'No PDF engine available (Microsoft Word, LibreOffice or Docker). Only the .docx was generated. To get PDFs: install LibreOffice or Word, or set pdf.engine: docker in handover.yaml.',
   },
 };
 
@@ -829,6 +832,8 @@ const STRINGS: Record<Locale, I18nStrings> = {
         `Hallazgo bloqueante abierto: ${id} — "${title}". Corríjalo y actualice su estado y fix.commit en findings.yaml.`,
       docDirMissing: (type, relDir) =>
         `No existe el directorio del documento "${type}" (${relDir}). Ejecute "handover new ${type}" o quítelo de handover.yaml.`,
+      pdfMissing: (type, pdfFile) =>
+        `Falta el PDF del documento "${type}" (${pdfFile}). Ejecute "handover build ${type}"; si no hay motor PDF, instale LibreOffice o Word, o active pdf.engine: docker en handover.yaml (o use pdf.engine: none si la entrega no incluye PDF).`,
       docNotBuilt: (type, outFile) =>
         `El documento "${type}" aún no está compilado (${outFile}). Ejecute "handover build ${type}".`,
       docStale: (type, outFile, newerSource) =>
@@ -1475,6 +1480,8 @@ Comandos:
         `Open blocker finding: ${id} — "${title}". Resolve it and update its status and fix.commit in findings.yaml.`,
       docDirMissing: (type, relDir) =>
         `Document directory for "${type}" is missing (${relDir}). Run "handover new ${type}" or remove it from handover.yaml.`,
+      pdfMissing: (type, pdfFile) =>
+        `The PDF for document "${type}" is missing (${pdfFile}). Run "handover build ${type}"; if no PDF engine is available, install LibreOffice or Word, or set pdf.engine: docker in handover.yaml (or pdf.engine: none if the delivery has no PDF).`,
       docNotBuilt: (type, outFile) =>
         `Document "${type}" has never been built (${outFile}). Run "handover build ${type}".`,
       docStale: (type, outFile, newerSource) =>

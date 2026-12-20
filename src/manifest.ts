@@ -246,6 +246,15 @@ export const apiConfigSchema = z.object({
 
 export type ApiConfig = z.infer<typeof apiConfigSchema>;
 
+export const pdfConfigSchema = z.object({
+  /** auto: Word (Windows) o LibreOffice; docker solo si se pide aquí de forma explícita. */
+  engine: z.enum(['auto', 'word', 'libreoffice', 'docker', 'none']).default('auto'),
+  /** Imagen con LibreOffice para engine: docker. */
+  image: z.string().min(1).optional(),
+});
+
+export type PdfConfig = z.infer<typeof pdfConfigSchema>;
+
 export type DocumentStatus = z.infer<typeof documentStatusSchema>;
 
 const stringOrDateSchema = z.union([
@@ -356,6 +365,7 @@ export function createManifestSchema(locale: Locale) {
       dependencies: dependenciesConfigSchema.optional(),
       schema: schemaConfigSchema.optional(),
       api: apiConfigSchema.optional(),
+      pdf: pdfConfigSchema.optional(),
       documents: z.array(documentEntrySchema).default([]),
     })
     .superRefine((manifest, ctx) => {

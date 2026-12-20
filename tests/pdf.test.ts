@@ -158,3 +158,70 @@ describe('PDF converter real integration', () => {
     }
   }, 60_000);
 });
+
+describe('PDF engine selection (pdf.engine)', () => {
+  const base = { platform: 'linux' as NodeJS.Platform };
+  const paths: [string, string] = [path.join(os.tmpdir(), 'x-in.docx'), path.join(os.tmpdir(), 'x-out.pdf')];
+
+  it('auto never uses docker', async () => {
+    const detectDocker = vi.fn().mockResolvedValue(true);
+    const runDocker = vi.fn();
+    const r = await convertDocxToPdf(...paths, {
+      ...base,
+      findSoffice: async () => null,
+      detectDocker,
+      runDocker,
+    });
+    expect(r.method).toBe('none');
+    expect(detectDocker).not.toHaveBeenCalled();
+    expect(runDocker).not.toHaveBeenCalled();
+  });
+
+  it('docker engine runs the injected runner with the configured image', async () => {
+    const runDocker = vi.fn().mockResolvedValue(undefined);
+    const findSoffice = vi.fn().mockResolvedValue('/usr/bin/soffice');
+    const r = await convertDocxToPdf(...paths, {
+      ...base,
+      engine: 'docker',
+      dockerImage: 'example/lo:1',
+      findSoffice,
+      detectDocker: async () => true,
+      runDocker,
+    });
+    expect(r.method).toBe('docker');
+    expect(runDocker).toHaveBeenCalledWith('example/lo:1', path.resolve(paths[0]), path.resolve(paths[1]), expect.any(Number));
+    expect(findSoffice).not.toHaveBeenCalled();
+  });
+
+  it('docker engine without docker degrades to none', async () => {
+    const r = await convertDocxToPdf(...paths, {
+      ...base,
+      engine: 'docker',
+      detectDocker: async () => false,
+      runDocker: vi.fn(),
+    });
+    expect(r.method).toBe('none');
+    expect(r.message).toContain('pdf.engine: docker');
+  });
+
+  it('libreoffice engine skips Word on Windows', async () => {
+    const runWordCom = vi.fn();
+    const r = await convertDocxToPdf(...paths, {
+      platform: 'win32',
+      engine: 'libreoffice',
+      detectWord: async () => true,
+      runWordCom,
+      findSoffice: async () => 'soffice',
+      runLibreOffice: vi.fn().mockResolvedValue(undefined),
+    });
+    expect(r.method).toBe('libreoffice');
+    expect(runWordCom).not.toHaveBeenCalled();
+  });
+
+  it('none engine converts nothing', async () => {
+    const findSoffice = vi.fn();
+    const r = await convertDocxToPdf(...paths, { ...base, engine: 'none', findSoffice });
+    expect(r.method).toBe('none');
+    expect(findSoffice).not.toHaveBeenCalled();
+  });
+});

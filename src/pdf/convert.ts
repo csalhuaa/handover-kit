@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { promisify } from 'node:util';
 
 const execFileAsync = promisify(execFile);
@@ -9,7 +10,12 @@ const execFileAsync = promisify(execFile);
 const DEFAULT_TIMEOUT_MS = 120_000;
 const DETECT_TIMEOUT_MS = 10_000;
 
-export type PdfConversionMethod = 'word' | 'libreoffice' | 'none';
+export type PdfConversionMethod = 'word' | 'libreoffice' | 'docker' | 'none';
+
+export type PdfEngine = 'auto' | 'word' | 'libreoffice' | 'docker' | 'none';
+
+/** Imagen por defecto para pdf.engine: docker (se puede cambiar con pdf.image). */
+export const DEFAULT_PDF_DOCKER_IMAGE = 'linuxserver/libreoffice:latest';
 
 export interface PdfConvertResult {
   method: PdfConversionMethod;
@@ -19,6 +25,11 @@ export interface PdfConvertResult {
 
 export interface PdfConvertDeps {
   platform?: NodeJS.Platform;
+  /** Motor pedido en el manifiesto (pdf.engine); por defecto auto. */
+  engine?: PdfEngine;
+  dockerImage?: string;
+  detectDocker?: () => Promise<boolean>;
+  runDocker?: (image: string, docxPath: string, pdfPath: string, timeoutMs: number) => Promise<void>;
   timeoutMs?: number;
   detectWord?: () => Promise<boolean>;
   runWordCom?: (docxPath: string, pdfPath: string, timeoutMs: number) => Promise<void>;
@@ -174,6 +185,74 @@ export async function runLibreOfficeConversion(
   }
 }
 
+export async function detectDockerAvailable(): Promise<boolean> {
+  try {
+    await execFileAsync('docker', ['version', '--format', '{{.Server.Version}}'], {
+      timeout: DETECT_TIMEOUT_MS,
+      windowsHide: true,
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Convierte con LibreOffice dentro de un contenedor efímero (--rm, nombre único).
+ * Solo monta un directorio temporal con una copia del .docx; no toca otros contenedores.
+ */
+export async function runDockerConversion(
+  image: string,
+  docxPath: string,
+  pdfPath: string,
+  timeoutMs: number = DEFAULT_TIMEOUT_MS,
+): Promise<void> {
+  const workDir = await fs.mkdtemp(path.join(os.tmpdir(), 'handover-pdf-docker-'));
+  const containerName = `handover-pdf-${crypto.randomBytes(6).toString('hex')}`;
+  try {
+    await fs.copyFile(docxPath, path.join(workDir, 'input.docx'));
+    try {
+      await execFileAsync(
+        'docker',
+        [
+          'run',
+          '--rm',
+          '--name',
+          containerName,
+          '-v',
+          `${workDir}:/data`,
+          '-e',
+          'HOME=/tmp',
+          '--entrypoint',
+          'soffice',
+          image,
+          '--headless',
+          '--convert-to',
+          'pdf',
+          '--outdir',
+          '/data',
+          '/data/input.docx',
+        ],
+        { timeout: timeoutMs, windowsHide: true },
+      );
+    } catch (err) {
+      // Si expiró el tiempo, el contenedor propio puede seguir vivo: se elimina solo por su nombre.
+      await execFileAsync('docker', ['rm', '-f', containerName], {
+        timeout: DETECT_TIMEOUT_MS,
+        windowsHide: true,
+      }).catch(() => undefined);
+      throw err;
+    }
+    const generated = path.join(workDir, 'input.pdf');
+    if (!(await fileExists(generated))) {
+      throw new Error(`Docker conversion completed without producing expected PDF at "${generated}".`);
+    }
+    await fs.copyFile(generated, pdfPath);
+  } finally {
+    await fs.rm(workDir, { recursive: true, force: true });
+  }
+}
+
 export async function convertDocxToPdf(
   docxPath: string,
   pdfPath: string,
@@ -186,11 +265,27 @@ export async function convertDocxToPdf(
   const findSoffice = deps.findSoffice ?? (() => findSofficeBinary(platform));
   const runLibreOffice = deps.runLibreOffice ?? runLibreOfficeConversion;
 
+  const engine = deps.engine ?? 'auto';
+  const detectDocker = deps.detectDocker ?? detectDockerAvailable;
+  const runDocker = deps.runDocker ?? runDockerConversion;
+  const dockerImage = deps.dockerImage ?? DEFAULT_PDF_DOCKER_IMAGE;
+
   const resolvedDocx = path.resolve(docxPath);
   const resolvedPdf = path.resolve(pdfPath);
+
+  const none = (): PdfConvertResult => ({
+    method: 'none',
+    fieldsUpdated: false,
+    message: NO_ENGINE_MESSAGE,
+  });
+
+  if (engine === 'none') {
+    return none();
+  }
+
   await fs.mkdir(path.dirname(resolvedPdf), { recursive: true });
 
-  if (platform === 'win32' && (await detectWord())) {
+  if ((engine === 'auto' || engine === 'word') && platform === 'win32' && (await detectWord())) {
     await runWordCom(resolvedDocx, resolvedPdf, timeoutMs);
     return {
       method: 'word',
@@ -199,21 +294,31 @@ export async function convertDocxToPdf(
     };
   }
 
-  const sofficePath = await findSoffice();
-  if (sofficePath) {
-    await runLibreOffice(sofficePath, resolvedDocx, resolvedPdf, timeoutMs);
+  if (engine === 'auto' || engine === 'libreoffice') {
+    const sofficePath = await findSoffice();
+    if (sofficePath) {
+      await runLibreOffice(sofficePath, resolvedDocx, resolvedPdf, timeoutMs);
+      return {
+        method: 'libreoffice',
+        fieldsUpdated: false,
+        message:
+          'PDF generated with LibreOffice. Warning: tables of contents, figures, and Word fields may not be updated; open the .docx in Microsoft Word to refresh fields if needed.',
+      };
+    }
+  }
+
+  // Docker solo cuando se pide de forma explícita; nunca con auto.
+  if (engine === 'docker' && (await detectDocker())) {
+    await runDocker(dockerImage, resolvedDocx, resolvedPdf, timeoutMs);
     return {
-      method: 'libreoffice',
+      method: 'docker',
       fieldsUpdated: false,
-      message:
-        'PDF generated with LibreOffice. Warning: tables of contents, figures, and Word fields may not be updated; open the .docx in Microsoft Word to refresh fields if needed.',
+      message: `PDF generated with LibreOffice in Docker (${dockerImage}). Fields may not be updated.`,
     };
   }
 
-  return {
-    method: 'none',
-    fieldsUpdated: false,
-    message:
-      'Neither Microsoft Word (Windows) nor LibreOffice (soffice) was found. Only the .docx was generated. To produce the PDF, install LibreOffice or open the .docx in Microsoft Word, update all fields (Ctrl+A, F9), and export as PDF.',
-  };
+  return none();
 }
+
+const NO_ENGINE_MESSAGE =
+  'No PDF engine available (Microsoft Word, LibreOffice or Docker). Only the .docx was generated. To get PDFs: install LibreOffice or Word, or set pdf.engine: docker in handover.yaml.';

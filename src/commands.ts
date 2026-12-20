@@ -1320,11 +1320,16 @@ export async function runBuild(args: string[], deps: CliDeps = {}): Promise<numb
 
     io.log(cli.buildSuccess(outPath, parsed.counts));
 
-    if (!noPdf) {
+    const pdfSettings = pkg.manifest?.pdf;
+    if (!noPdf && pdfSettings?.engine !== 'none') {
       const pdfPath = /\.docx$/i.test(outPath)
         ? outPath.replace(/\.docx$/i, '.pdf')
         : `${outPath}.pdf`;
-      const convertPdf = deps.convertPdf ?? ((d, p) => convertDocxToPdf(d, p));
+      const convertPdf = deps.convertPdf ?? ((d, p) =>
+        convertDocxToPdf(d, p, {
+          ...(pdfSettings ? { engine: pdfSettings.engine } : {}),
+          ...(pdfSettings?.image ? { dockerImage: pdfSettings.image } : {}),
+        }));
       const pdfResult = await convertPdf(outPath, pdfPath);
       io.log(cli.pdfResult(pdfResult.method));
     }

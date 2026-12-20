@@ -208,6 +208,16 @@ describe('handover check', () => {
 
     await buildPackage(pkgDir);
 
+    // Sin PDF, --final falla con pdf-missing (el motor PDF no es parte de esta prueba).
+    const missing = createCaptureIo();
+    expect(await runCli(['check', '--final', '--dir', pkgDir], { io: missing.io })).toBe(1);
+    expect(missing.errors.join('\n')).toContain('pdf-missing');
+    for (const f of fs.readdirSync(path.join(docDir, 'dist'))) {
+      if (f.endsWith('.docx')) {
+        fs.writeFileSync(path.join(docDir, 'dist', f.replace(/\.docx$/, '.pdf')), '%PDF-1.4');
+      }
+    }
+
     const io = createCaptureIo();
     const code = await runCli(['check', '--final', '--dir', pkgDir], { io: io.io });
     expect(code).toBe(0);

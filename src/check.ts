@@ -1435,6 +1435,18 @@ export async function checkPackage(options: CheckPackageOptions): Promise<CheckR
         message: cStrings.docNotBuilt(doc.type, outFileName),
       });
     } else {
+      if (final && pkg.manifest?.pdf?.engine !== 'none' && /\.docx$/i.test(outFileName)) {
+        const pdfName = outFileName.replace(/\.docx$/i, '.pdf');
+        if (!fs.existsSync(path.join(doc.dir, 'dist', pdfName))) {
+          issues.push({
+            code: 'pdf-missing',
+            level: 'error',
+            area: doc.type,
+            file: `${doc.relDir}/dist/${pdfName}`,
+            message: cStrings.pdfMissing(doc.type, pdfName),
+          });
+        }
+      }
       const staleInput = detectStaleOutput(pkg, doc, outPath, source, prepared?.parsed);
       if (staleInput) {
         issues.push({
