@@ -55,6 +55,7 @@ export const brandSchema = z.object({
     .default('#1F3A5F'),
   logo: z.string().min(1).optional(),
   font: z.string().min(1).default('Calibri'),
+  referenceDoc: z.string().min(1).optional(),
 });
 
 export function createAppSchema(locale: Locale) {

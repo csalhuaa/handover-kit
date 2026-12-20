@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import {
   AlignmentType,
   Bookmark,
@@ -17,7 +18,9 @@ import {
   Packer,
   PageBreak,
   PageNumber,
+  PageOrientation,
   Paragraph,
+  readTheme,
   SectionType,
   SequentialIdentifier,
   ShadingType,
@@ -33,12 +36,16 @@ import {
   UnderlineType,
   WidthType,
   type FileChild,
+  type IPageMarginAttributes,
+  type IPageSizeAttributes,
   type IParagraphOptions,
+  type IParagraphStyleOptions,
   type IRunOptions,
+  type IThemeOptions,
   type ParagraphChild,
 } from 'docx';
 import { imageSize } from 'image-size';
-import type { HandoverConfig } from '../config.js';
+import { ConfigError, type HandoverConfig, type Locale } from '../config.js';
 import { getStrings, type CalloutKind } from '../i18n.js';
 import {
   resolveFigureImagePath,
@@ -79,8 +86,11 @@ const CALLOUT_COLORS: Record<CalloutKind, { fill: string; border: string }> = {
   tip: { fill: 'EAF7EE', border: '5CB85C' },
 };
 
+const TWIPS_PER_CM = 566.929133858;
+const MAX_ZIP_ENTRY_BYTES = 50 * 1024 * 1024;
+
 function cmToTwips(cm: number): number {
-  return Math.round(cm * 566.929133858);
+  return Math.round(cm * TWIPS_PER_CM);
 }
 
 function cmToPx(cm: number): number {
@@ -318,8 +328,300 @@ function createImageRun(
   });
 }
 
-function computeFigureSizeCm(w: number, h: number): { widthCm: number; heightCm: number } {
-  let widthCm = Math.min(USABLE_WIDTH_CM, w < 1280 ? (MAX_FIGURE_WIDTH_CM * w) / 1280 : MAX_FIGURE_WIDTH_CM);
+function decodeXml(bytes: Buffer): string {
+  const encoding =
+    bytes[0] === 0xff && bytes[1] === 0xfe
+      ? 'utf-16le'
+      : bytes[0] === 0xfe && bytes[1] === 0xff
+        ? 'utf-16be'
+        : 'utf-8';
+  return new TextDecoder(encoding).decode(bytes).replace(/^\uFEFF/, '');
+}
+
+function normalizeZipPath(entryName: string): string {
+  return entryName.replace(/\\/g, '/').replace(/^\/+/, '').toLowerCase();
+}
+
+function readZipEntry(zipBuffer: Buffer, targetPath: string): Buffer | undefined {
+  const minEocdSize = 22;
+  const maxCommentSize = 0xffff;
+  if (zipBuffer.length < minEocdSize) {
+    throw new Error('not a valid ZIP archive');
+  }
+
+  let eocdOffset = -1;
+  const searchStart = Math.max(0, zipBuffer.length - minEocdSize - maxCommentSize);
+  for (let i = zipBuffer.length - minEocdSize; i >= searchStart; i--) {
+    if (zipBuffer.readUInt32LE(i) === 0x06054b50) {
+      const commentLen = zipBuffer.readUInt16LE(i + 20);
+      if (i + minEocdSize + commentLen === zipBuffer.length) {
+        eocdOffset = i;
+        break;
+      }
+    }
+  }
+  if (eocdOffset === -1) {
+    throw new Error('not a valid ZIP archive');
+  }
+
+  const totalEntries = zipBuffer.readUInt16LE(eocdOffset + 10);
+  const cdSize = zipBuffer.readUInt32LE(eocdOffset + 12);
+  const cdOffset = zipBuffer.readUInt32LE(eocdOffset + 16);
+  if (
+    totalEntries === 0xffff ||
+    cdOffset === 0xffffffff ||
+    cdOffset + cdSize > eocdOffset
+  ) {
+    throw new Error('unsupported or corrupted ZIP archive');
+  }
+
+  const wanted = normalizeZipPath(targetPath);
+  let pos = cdOffset;
+  for (let i = 0; i < totalEntries; i++) {
+    if (pos + 46 > eocdOffset || zipBuffer.readUInt32LE(pos) !== 0x02014b50) {
+      throw new Error('corrupted ZIP central directory');
+    }
+    const method = zipBuffer.readUInt16LE(pos + 10);
+    const compressedSize = zipBuffer.readUInt32LE(pos + 20);
+    const fileNameLen = zipBuffer.readUInt16LE(pos + 28);
+    const extraLen = zipBuffer.readUInt16LE(pos + 30);
+    const commentLen = zipBuffer.readUInt16LE(pos + 32);
+    const localHeaderOffset = zipBuffer.readUInt32LE(pos + 42);
+    const nameEnd = pos + 46 + fileNameLen;
+    if (nameEnd > eocdOffset) {
+      throw new Error('corrupted ZIP entry name');
+    }
+    const entryName = zipBuffer.subarray(pos + 46, nameEnd).toString('utf8');
+    pos = nameEnd + extraLen + commentLen;
+
+    if (normalizeZipPath(entryName) !== wanted) {
+      continue;
+    }
+
+    if (
+      localHeaderOffset + 30 > zipBuffer.length ||
+      zipBuffer.readUInt32LE(localHeaderOffset) !== 0x04034b50
+    ) {
+      throw new Error('corrupted ZIP local file header');
+    }
+    const localNameLen = zipBuffer.readUInt16LE(localHeaderOffset + 26);
+    const localExtraLen = zipBuffer.readUInt16LE(localHeaderOffset + 28);
+    const dataStart = localHeaderOffset + 30 + localNameLen + localExtraLen;
+    const dataEnd = dataStart + compressedSize;
+    if (dataEnd > zipBuffer.length) {
+      throw new Error('corrupted ZIP entry data');
+    }
+
+    const compressed = zipBuffer.subarray(dataStart, dataEnd);
+    if (method === 0) {
+      return compressed;
+    }
+    if (method === 8) {
+      return zlib.inflateRawSync(compressed, { maxOutputLength: MAX_ZIP_ENTRY_BYTES });
+    }
+    throw new Error(`unsupported ZIP compression method (${method})`);
+  }
+
+  return undefined;
+}
+
+function parseXmlAttr(tag: string, name: string): string | undefined {
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const match = tag.match(new RegExp(`(?:\\s|^)${escaped}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`));
+  return match ? (match[1] ?? match[2]) : undefined;
+}
+
+function parseTwipsAttr(tag: string, name: string): number | undefined {
+  const raw = parseXmlAttr(tag, name);
+  if (raw === undefined) return undefined;
+  const num = Number(raw);
+  return Number.isFinite(num) && Number.isInteger(num) ? num : undefined;
+}
+
+interface ParsedPageProps {
+  size: IPageSizeAttributes;
+  margin: IPageMarginAttributes;
+  usableWidthCm: number;
+}
+
+function defaultPageProps(): ParsedPageProps {
+  return {
+    size: {
+      width: cmToTwips(PAGE_WIDTH_CM),
+      height: cmToTwips(PAGE_HEIGHT_CM),
+    },
+    margin: {
+      top: cmToTwips(MARGIN_TOP_CM),
+      bottom: cmToTwips(MARGIN_BOTTOM_CM),
+      left: cmToTwips(MARGIN_LR_CM),
+      right: cmToTwips(MARGIN_LR_CM),
+    },
+    usableWidthCm: USABLE_WIDTH_CM,
+  };
+}
+
+function parseReferencePageProps(documentXml: string): ParsedPageProps {
+  const base = defaultPageProps();
+  const sectMatches = [...documentXml.matchAll(/<w:sectPr\b[\s\S]*?<\/w:sectPr>/g)];
+  if (sectMatches.length === 0) {
+    return base;
+  }
+  const sectPr = sectMatches[sectMatches.length - 1][0];
+
+  let actualWidthTwips = Number(base.size.width);
+  let size: IPageSizeAttributes = base.size;
+  const pgSzMatch = sectPr.match(/<w:pgSz\b[^>]*\/?>/);
+  if (pgSzMatch) {
+    const tag = pgSzMatch[0];
+    const w = parseTwipsAttr(tag, 'w:w');
+    const h = parseTwipsAttr(tag, 'w:h');
+    const orient = parseXmlAttr(tag, 'w:orient');
+    if (w !== undefined && w > 0 && h !== undefined && h > 0) {
+      actualWidthTwips = w;
+      if (orient === 'landscape') {
+        // docx's createPageSize swaps width/height when orientation is landscape
+        size = { width: h, height: w, orientation: PageOrientation.LANDSCAPE };
+      } else if (orient === 'portrait') {
+        size = { width: w, height: h, orientation: PageOrientation.PORTRAIT };
+      } else {
+        size = { width: w, height: h };
+      }
+    }
+  }
+
+  let margin: IPageMarginAttributes = base.margin;
+  let leftTwips = Number(base.margin.left);
+  let rightTwips = Number(base.margin.right);
+  const pgMarMatch = sectPr.match(/<w:pgMar\b[^>]*\/?>/);
+  if (pgMarMatch) {
+    const tag = pgMarMatch[0];
+    const top = parseTwipsAttr(tag, 'w:top');
+    const bottom = parseTwipsAttr(tag, 'w:bottom');
+    const left = parseTwipsAttr(tag, 'w:left');
+    const right = parseTwipsAttr(tag, 'w:right');
+    const header = parseTwipsAttr(tag, 'w:header');
+    const footer = parseTwipsAttr(tag, 'w:footer');
+    const gutter = parseTwipsAttr(tag, 'w:gutter');
+    margin = {
+      top: top ?? base.margin.top,
+      bottom: bottom ?? base.margin.bottom,
+      left: left ?? base.margin.left,
+      right: right ?? base.margin.right,
+      ...(header !== undefined ? { header } : {}),
+      ...(footer !== undefined ? { footer } : {}),
+      ...(gutter !== undefined ? { gutter } : {}),
+    };
+    leftTwips = Number(margin.left);
+    rightTwips = Number(margin.right);
+  }
+
+  const computedUsableCm = (actualWidthTwips - leftTwips - rightTwips) / TWIPS_PER_CM;
+  const usableWidthCm = computedUsableCm > 2 ? computedUsableCm : USABLE_WIDTH_CM;
+
+  return { size, margin, usableWidthCm };
+}
+
+function collectExistingStyleKeys(stylesXml: string): { ids: Set<string>; names: Set<string> } {
+  const ids = new Set<string>();
+  const names = new Set<string>();
+  const styleRe = /<w:style\b([^>]*)(?:\/>|>([\s\S]*?)<\/w:style>)/g;
+  for (const match of stylesXml.matchAll(styleRe)) {
+    const attrs = match[1] ?? '';
+    const body = match[2] ?? '';
+    const styleId = parseXmlAttr(attrs, 'w:styleId');
+    if (styleId) {
+      ids.add(styleId);
+    }
+    const nameMatch = body.match(/<w:name\b[^>]*\/?>/);
+    if (nameMatch) {
+      const styleName = parseXmlAttr(nameMatch[0], 'w:val');
+      if (styleName) {
+        names.add(styleName.trim().toLowerCase());
+      }
+    }
+  }
+  return { ids, names };
+}
+
+interface LoadedReferenceDoc {
+  resolvedPath: string;
+  stylesXml: string;
+  theme?: IThemeOptions;
+  pageProps: ParsedPageProps;
+  existingStyleIds: Set<string>;
+  existingStyleNames: Set<string>;
+}
+
+function loadReferenceDoc(
+  refPath: string,
+  configDir: string,
+  locale: Locale,
+): LoadedReferenceDoc {
+  const m = getStrings(locale).manifest;
+  const resolvedPath = path.resolve(configDir, refPath);
+  if (!fs.existsSync(resolvedPath) || !fs.statSync(resolvedPath).isFile()) {
+    throw new ConfigError(resolvedPath, m.referenceDocNotFound(refPath, resolvedPath));
+  }
+
+  let buffer: Buffer;
+  try {
+    buffer = fs.readFileSync(resolvedPath);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    throw new ConfigError(resolvedPath, m.referenceDocInvalid(refPath, msg));
+  }
+
+  let stylesBytes: Buffer | undefined;
+  let documentBytes: Buffer | undefined;
+  try {
+    stylesBytes = readZipEntry(buffer, 'word/styles.xml');
+    documentBytes = readZipEntry(buffer, 'word/document.xml');
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    throw new ConfigError(resolvedPath, m.referenceDocInvalid(refPath, msg));
+  }
+
+  if (!stylesBytes) {
+    throw new ConfigError(resolvedPath, m.referenceDocInvalid(refPath, 'missing word/styles.xml'));
+  }
+
+  const stylesXml = decodeXml(stylesBytes);
+  if (!/<w:styles\b/.test(stylesXml)) {
+    throw new ConfigError(resolvedPath, m.referenceDocInvalid(refPath, 'word/styles.xml has no <w:styles> element'));
+  }
+
+  let theme: IThemeOptions | undefined;
+  try {
+    theme = readTheme(buffer);
+  } catch {
+    theme = undefined;
+  }
+
+  const pageProps = documentBytes
+    ? parseReferencePageProps(decodeXml(documentBytes))
+    : defaultPageProps();
+  const { ids, names } = collectExistingStyleKeys(stylesXml);
+
+  return {
+    resolvedPath,
+    stylesXml,
+    theme,
+    pageProps,
+    existingStyleIds: ids,
+    existingStyleNames: names,
+  };
+}
+
+function computeFigureSizeCm(
+  w: number,
+  h: number,
+  usableWidthCm: number = USABLE_WIDTH_CM,
+): { widthCm: number; heightCm: number } {
+  const maxFigureWidthCm =
+    usableWidthCm === USABLE_WIDTH_CM
+      ? MAX_FIGURE_WIDTH_CM
+      : Math.max(1, Math.min(usableWidthCm - 0.5, usableWidthCm));
+  let widthCm = Math.min(usableWidthCm, w < 1280 ? (maxFigureWidthCm * w) / 1280 : maxFigureWidthCm);
   let heightCm = (widthCm * h) / w;
   if (heightCm > MAX_FIGURE_HEIGHT_CM) {
     widthCm = (widthCm * MAX_FIGURE_HEIGHT_CM) / heightCm;
@@ -332,8 +634,9 @@ function computeCompositeSlotSizeCm(
   w: number,
   h: number,
   count: number,
+  usableWidthCm: number = USABLE_WIDTH_CM,
 ): { widthCm: number; heightCm: number } {
-  const slotMaxWidth = (USABLE_WIDTH_CM - COMPOSITE_GAP_CM * (count - 1)) / count;
+  const slotMaxWidth = (usableWidthCm - COMPOSITE_GAP_CM * (count - 1)) / count;
   let widthCm = slotMaxWidth;
   let heightCm = (widthCm * h) / w;
   if (heightCm > MAX_COMPOSITE_HEIGHT_CM) {
@@ -480,6 +783,7 @@ function cellPlainText(cell: TableCellNode | undefined): string {
 export function computeTableColumnWidthsTwips(
   headers: TableCellNode[],
   rows: TableCellNode[][],
+  usableWidthCm: number = USABLE_WIDTH_CM,
 ): number[] {
   const largo = headers.map((header, colIdx) => {
     const maxLen = Math.max(
@@ -503,10 +807,10 @@ export function computeTableColumnWidthsTwips(
   });
 
   const totalLen = largo.reduce((acc, v) => acc + v, 0) || 1;
-  let widthsCm = largo.map((l, idx) => Math.max(mini[idx], (USABLE_WIDTH_CM * l) / totalLen));
+  let widthsCm = largo.map((l, idx) => Math.max(mini[idx], (usableWidthCm * l) / totalLen));
 
   const sumCm = widthsCm.reduce((acc, v) => acc + v, 0);
-  const excess = sumCm - USABLE_WIDTH_CM;
+  const excess = sumCm - usableWidthCm;
   if (excess > 0) {
     const slack = widthsCm.map((w, idx) => Math.max(0, w - mini[idx]));
     const totalSlack = slack.reduce((acc, v) => acc + v, 0);
@@ -521,7 +825,7 @@ export function computeTableColumnWidthsTwips(
       const isNarrow = mini.map((m, idx) => m <= NARROW_CM && largo[idx] <= NARROW_MAX_LEN);
       const narrowTotal = mini.reduce((acc, m, idx) => acc + (isNarrow[idx] ? m : 0), 0);
       const wideIdx = isNarrow.map((n, idx) => (!n ? idx : -1)).filter((idx) => idx >= 0);
-      const remaining = USABLE_WIDTH_CM - narrowTotal;
+      const remaining = usableWidthCm - narrowTotal;
       const wideLen = wideIdx.reduce((acc, idx) => acc + largo[idx], 0) || 1;
       const proposed = mini.map((m, idx) => (isNarrow[idx] ? m : (remaining * largo[idx]) / wideLen));
       if (
@@ -531,7 +835,7 @@ export function computeTableColumnWidthsTwips(
       ) {
         widthsCm = proposed;
       } else {
-        widthsCm = widthsCm.map((w) => (w * USABLE_WIDTH_CM) / sumCm);
+        widthsCm = widthsCm.map((w) => (w * usableWidthCm) / sumCm);
       }
     }
   }
@@ -543,6 +847,7 @@ function buildTableBlock(
   node: Extract<BlockNode, { type: 'table' }>,
   primaryHex: string,
   tableLabel: string,
+  usableWidthCm: number = USABLE_WIDTH_CM,
 ): FileChild[] {
   const out: FileChild[] = [];
 
@@ -562,7 +867,7 @@ function buildTableBlock(
   }
 
   const colCount = node.headers.length;
-  const colWidthsTwips = computeTableColumnWidthsTwips(node.headers, node.rows);
+  const colWidthsTwips = computeTableColumnWidthsTwips(node.headers, node.rows, usableWidthCm);
   const totalWidthTwips = colWidthsTwips.reduce((acc, v) => acc + v, 0);
 
   // Keep the whole table together only when it has <= 6 body rows; longer tables may break between rows.
@@ -685,9 +990,10 @@ function buildCalloutBlock(
   node: Extract<BlockNode, { type: 'callout' }>,
   label: string,
   primaryHex: string,
+  usableWidthCm: number = USABLE_WIDTH_CM,
 ): FileChild[] {
   const { fill, border } = CALLOUT_COLORS[node.kind];
-  const widthTwips = cmToTwips(USABLE_WIDTH_CM);
+  const widthTwips = cmToTwips(usableWidthCm);
   const borderSpec = {
     style: BorderStyle.SINGLE,
     size: 6,
@@ -804,19 +1110,16 @@ export async function renderDocx(options: RenderDocxOptions): Promise<Buffer> {
   const strings = getStrings(config.locale);
   const primaryHex = normalizeHex(config.brand.primaryColor);
   const font = config.brand.font;
+  const reference = config.brand.referenceDoc
+    ? loadReferenceDoc(config.brand.referenceDoc, configDir, config.locale)
+    : undefined;
 
+  const resolvedPage = reference ? reference.pageProps : defaultPageProps();
   const pageProps = {
-    size: {
-      width: cmToTwips(PAGE_WIDTH_CM),
-      height: cmToTwips(PAGE_HEIGHT_CM),
-    },
-    margin: {
-      top: cmToTwips(MARGIN_TOP_CM),
-      bottom: cmToTwips(MARGIN_BOTTOM_CM),
-      left: cmToTwips(MARGIN_LR_CM),
-      right: cmToTwips(MARGIN_LR_CM),
-    },
+    size: resolvedPage.size,
+    margin: resolvedPage.margin,
   };
+  const usableWidthCm = resolvedPage.usableWidthCm;
 
   const coverChildren = buildCoverChildren(manual, config, configDir, primaryHex);
   const bodyChildren: FileChild[] = [];
@@ -947,8 +1250,8 @@ export async function renderDocx(options: RenderDocxOptions): Promise<Buffer> {
           const imgRun = createImageRun(
             imgPath,
             count > 1
-              ? (w, h) => computeCompositeSlotSizeCm(w, h, count)
-              : computeFigureSizeCm,
+              ? (w, h) => computeCompositeSlotSizeCm(w, h, count, usableWidthCm)
+              : (w, h) => computeFigureSizeCm(w, h, usableWidthCm),
             {
               crop: img.crop,
               altDescription: block.caption,
@@ -979,12 +1282,12 @@ export async function renderDocx(options: RenderDocxOptions): Promise<Buffer> {
       }
 
       case 'table': {
-        bodyChildren.push(...buildTableBlock(block, primaryHex, strings.tableLabel));
+        bodyChildren.push(...buildTableBlock(block, primaryHex, strings.tableLabel, usableWidthCm));
         break;
       }
 
       case 'callout': {
-        bodyChildren.push(...buildCalloutBlock(block, strings.callouts[block.kind], primaryHex));
+        bodyChildren.push(...buildCalloutBlock(block, strings.callouts[block.kind], primaryHex, usableWidthCm));
         break;
       }
 
@@ -1000,173 +1303,205 @@ export async function renderDocx(options: RenderDocxOptions): Promise<Buffer> {
     ? `${manual.cover.title} — ${strings.versionLabel} ${version}`
     : manual.cover.title;
 
-  const doc = new Document({
-    title: manual.cover.title,
-    creator: config.author || undefined,
-    features: {
-      updateFields: true,
+  const builtInParagraphStyles: IParagraphStyleOptions[] = [
+    {
+      id: CAPTION_STYLE_ID,
+      name: strings.captionStyleName,
+      basedOn: 'Normal',
+      next: 'Normal',
+      run: {
+        size: ptToHalfPt(9),
+        italics: true,
+        color: GRAY_HEX,
+      },
+      paragraph: {
+        alignment: AlignmentType.CENTER,
+        spacing: { after: ptToTwips(10) },
+      },
     },
-    styles: {
-      default: {
-        document: {
-          run: {
-            font: {
-              ascii: font,
-              hAnsi: font,
-              cs: font,
-              eastAsia: font,
-            },
-            size: ptToHalfPt(10.5),
-          },
-          paragraph: {
-            spacing: {
-              after: ptToTwips(5),
-              line: Math.round(240 * 1.1),
-              lineRule: LineRuleType.AUTO,
-            },
-          },
-        },
-        heading1: {
-          run: {
-            font: { ascii: font, hAnsi: font, cs: font, eastAsia: font },
-            size: ptToHalfPt(16),
-            bold: true,
-            color: primaryHex,
-          },
-          paragraph: {
-            spacing: { before: ptToTwips(14), after: ptToTwips(5) },
-            keepNext: true,
-          },
-        },
-        heading2: {
-          run: {
-            font: { ascii: font, hAnsi: font, cs: font, eastAsia: font },
-            size: ptToHalfPt(13),
-            bold: true,
-            color: primaryHex,
-          },
-          paragraph: {
-            spacing: { before: ptToTwips(10), after: ptToTwips(5) },
-            keepNext: true,
-          },
-        },
-        heading3: {
-          run: {
-            font: { ascii: font, hAnsi: font, cs: font, eastAsia: font },
-            size: ptToHalfPt(11.5),
-            bold: true,
-            color: DARK_HEX,
-          },
-          paragraph: {
-            spacing: { before: ptToTwips(10), after: ptToTwips(5) },
-            keepNext: true,
-          },
+    {
+      id: 'TOC1',
+      name: 'toc 1',
+      basedOn: 'Normal',
+      next: 'Normal',
+      uiPriority: 39,
+      semiHidden: true,
+      unhideWhenUsed: true,
+      paragraph: {
+        spacing: {
+          before: 0,
+          after: ptToTwips(2),
+          line: 240,
+          lineRule: LineRuleType.AUTO,
         },
       },
-      paragraphStyles: [
+    },
+    {
+      id: 'TOC2',
+      name: 'toc 2',
+      basedOn: 'Normal',
+      next: 'Normal',
+      uiPriority: 39,
+      semiHidden: true,
+      unhideWhenUsed: true,
+      paragraph: {
+        indent: { left: ptToTwips(10.5) },
+        spacing: {
+          before: 0,
+          after: ptToTwips(2),
+          line: 240,
+          lineRule: LineRuleType.AUTO,
+        },
+      },
+    },
+  ];
+
+  const fallbackParagraphStyles = reference
+    ? builtInParagraphStyles.filter(
+        (style) =>
+          !reference.existingStyleIds.has(style.id) &&
+          !(style.name && reference.existingStyleNames.has(style.name.trim().toLowerCase())),
+      )
+    : builtInParagraphStyles;
+
+  let doc: Document;
+  try {
+    doc = new Document({
+      title: manual.cover.title,
+      creator: config.author || undefined,
+      features: {
+        updateFields: true,
+      },
+      ...(reference
+        ? {
+            externalStyles: reference.stylesXml,
+            ...(reference.theme ? { theme: reference.theme } : {}),
+            ...(fallbackParagraphStyles.length > 0
+              ? { styles: { paragraphStyles: fallbackParagraphStyles } }
+              : {}),
+          }
+        : {
+            styles: {
+              default: {
+                document: {
+                  run: {
+                    font: {
+                      ascii: font,
+                      hAnsi: font,
+                      cs: font,
+                      eastAsia: font,
+                    },
+                    size: ptToHalfPt(10.5),
+                  },
+                  paragraph: {
+                    spacing: {
+                      after: ptToTwips(5),
+                      line: Math.round(240 * 1.1),
+                      lineRule: LineRuleType.AUTO,
+                    },
+                  },
+                },
+                heading1: {
+                  run: {
+                    font: { ascii: font, hAnsi: font, cs: font, eastAsia: font },
+                    size: ptToHalfPt(16),
+                    bold: true,
+                    color: primaryHex,
+                  },
+                  paragraph: {
+                    spacing: { before: ptToTwips(14), after: ptToTwips(5) },
+                    keepNext: true,
+                  },
+                },
+                heading2: {
+                  run: {
+                    font: { ascii: font, hAnsi: font, cs: font, eastAsia: font },
+                    size: ptToHalfPt(13),
+                    bold: true,
+                    color: primaryHex,
+                  },
+                  paragraph: {
+                    spacing: { before: ptToTwips(10), after: ptToTwips(5) },
+                    keepNext: true,
+                  },
+                },
+                heading3: {
+                  run: {
+                    font: { ascii: font, hAnsi: font, cs: font, eastAsia: font },
+                    size: ptToHalfPt(11.5),
+                    bold: true,
+                    color: DARK_HEX,
+                  },
+                  paragraph: {
+                    spacing: { before: ptToTwips(10), after: ptToTwips(5) },
+                    keepNext: true,
+                  },
+                },
+              },
+              paragraphStyles: fallbackParagraphStyles,
+            },
+          }),
+      sections: [
         {
-          id: CAPTION_STYLE_ID,
-          name: strings.captionStyleName,
-          basedOn: 'Normal',
-          next: 'Normal',
-          run: {
-            size: ptToHalfPt(9),
-            italics: true,
-            color: GRAY_HEX,
+          properties: {
+            page: pageProps,
           },
-          paragraph: {
-            alignment: AlignmentType.CENTER,
-            spacing: { after: ptToTwips(10) },
-          },
+          children: coverChildren,
         },
         {
-          id: 'TOC1',
-          name: 'toc 1',
-          basedOn: 'Normal',
-          next: 'Normal',
-          uiPriority: 39,
-          semiHidden: true,
-          unhideWhenUsed: true,
-          paragraph: {
-            spacing: {
-              before: 0,
-              after: ptToTwips(2),
-              line: 240,
-              lineRule: LineRuleType.AUTO,
-            },
+          properties: {
+            type: SectionType.NEXT_PAGE,
+            page: pageProps,
           },
-        },
-        {
-          id: 'TOC2',
-          name: 'toc 2',
-          basedOn: 'Normal',
-          next: 'Normal',
-          uiPriority: 39,
-          semiHidden: true,
-          unhideWhenUsed: true,
-          paragraph: {
-            indent: { left: ptToTwips(10.5) },
-            spacing: {
-              before: 0,
-              after: ptToTwips(2),
-              line: 240,
-              lineRule: LineRuleType.AUTO,
-            },
+          headers: {
+            default: new Header({
+              children: [
+                new Paragraph({
+                  alignment: AlignmentType.RIGHT,
+                  children: [
+                    new TextRun({
+                      text: headerText,
+                      size: ptToHalfPt(8),
+                      color: GRAY_HEX,
+                    }),
+                  ],
+                }),
+              ],
+            }),
           },
+          footers: {
+            default: new Footer({
+              children: [
+                new Paragraph({
+                  alignment: AlignmentType.CENTER,
+                  children: [
+                    new TextRun({
+                      text: `${strings.pageLabel} `,
+                      size: ptToHalfPt(8),
+                    }),
+                    new TextRun({
+                      children: [PageNumber.CURRENT],
+                      size: ptToHalfPt(8),
+                    }),
+                  ],
+                }),
+              ],
+            }),
+          },
+          children: bodyChildren,
         },
       ],
-    },
-    sections: [
-      {
-        properties: {
-          page: pageProps,
-        },
-        children: coverChildren,
-      },
-      {
-        properties: {
-          type: SectionType.NEXT_PAGE,
-          page: pageProps,
-        },
-        headers: {
-          default: new Header({
-            children: [
-              new Paragraph({
-                alignment: AlignmentType.RIGHT,
-                children: [
-                  new TextRun({
-                    text: headerText,
-                    size: ptToHalfPt(8),
-                    color: GRAY_HEX,
-                  }),
-                ],
-              }),
-            ],
-          }),
-        },
-        footers: {
-          default: new Footer({
-            children: [
-              new Paragraph({
-                alignment: AlignmentType.CENTER,
-                children: [
-                  new TextRun({
-                    text: `${strings.pageLabel} `,
-                    size: ptToHalfPt(8),
-                  }),
-                  new TextRun({
-                    children: [PageNumber.CURRENT],
-                    size: ptToHalfPt(8),
-                  }),
-                ],
-              }),
-            ],
-          }),
-        },
-        children: bodyChildren,
-      },
-    ],
-  });
+    });
+  } catch (err) {
+    if (reference && config.brand.referenceDoc) {
+      const msg = err instanceof Error ? err.message : String(err);
+      throw new ConfigError(
+        reference.resolvedPath,
+        strings.manifest.referenceDocInvalid(config.brand.referenceDoc, msg),
+      );
+    }
+    throw err;
+  }
 
   return Packer.toBuffer(doc);
 }

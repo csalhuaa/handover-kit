@@ -56,6 +56,8 @@ export interface ManifestStrings {
   codePrefixRequired: string;
   credentialsInConfig: (key: string) => string;
   duplicateDocType: (type: string) => string;
+  referenceDocNotFound: (refPath: string, resolvedPath: string) => string;
+  referenceDocInvalid: (refPath: string, reason: string) => string;
 }
 
 export interface FindingsStrings {
@@ -473,6 +475,10 @@ const STRINGS: Record<Locale, I18nStrings> = {
       credentialsInConfig: (key) =>
         `No almacene credenciales en la configuración ("${key}"); use userEnv y passwordEnv en su lugar.`,
       duplicateDocType: (type) => `Tipo de documento duplicado "${type}" en el manifiesto.`,
+      referenceDocNotFound: (refPath, resolvedPath) =>
+        `No se encontró el documento de referencia "${refPath}" (esperado en ${resolvedPath}). Verifique brand.referenceDoc.`,
+      referenceDocInvalid: (refPath, reason) =>
+        `El documento de referencia "${refPath}" no es un archivo .docx/.dotx válido: ${reason}.`,
     },
     findings: {
       severities: {
@@ -1014,6 +1020,10 @@ Comandos:
       credentialsInConfig: (key) =>
         `Credentials must not be stored in config ("${key}"); use userEnv and passwordEnv instead.`,
       duplicateDocType: (type) => `Duplicate document type "${type}" in manifest.`,
+      referenceDocNotFound: (refPath, resolvedPath) =>
+        `Reference document "${refPath}" was not found (expected at ${resolvedPath}). Check brand.referenceDoc.`,
+      referenceDocInvalid: (refPath, reason) =>
+        `Reference document "${refPath}" is not a valid .docx/.dotx file: ${reason}.`,
     },
     findings: {
       severities: {

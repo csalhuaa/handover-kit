@@ -1,13 +1,100 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import JSZip from 'jszip';
-import { describe, expect, it } from 'vitest';
-import { loadConfig } from '../src/config.js';
+import { afterEach, describe, expect, it } from 'vitest';
+import { collectDocumentInputs } from '../src/check.js';
+import { ConfigError, loadConfig } from '../src/config.js';
+import { loadPackage } from '../src/manifest.js';
 import { parseManual } from '../src/manual/parse.js';
 import { computeTableColumnWidthsTwips, MissingImagesError, renderDocx, toBookmarkName } from '../src/manual/render-docx.js';
 
 const FIXTURE_DIR = path.resolve('tests/fixtures/basic');
 const MANUAL_DIR = path.join(FIXTURE_DIR, 'manual-usuario');
+
+const tempDirs: string[] = [];
+
+function makeTempDir(): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'handover-refdoc-'));
+  tempDirs.push(dir);
+  return dir;
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop()!;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+async function buildReferenceDocBuffer(opts?: {
+  stylesXml?: string;
+  documentXml?: string;
+  includeStyles?: boolean;
+}): Promise<Buffer> {
+  const zip = new JSZip();
+  if (opts?.includeStyles !== false) {
+    const stylesXml =
+      opts?.stylesXml ??
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:docDefaults>
+    <w:rPrDefault>
+      <w:rPr>
+        <w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:cs="Times New Roman"/>
+        <w:sz w:val="22"/>
+      </w:rPr>
+    </w:rPrDefault>
+  </w:docDefaults>
+  <w:style w:type="paragraph" w:default="1" w:styleId="Normal">
+    <w:name w:val="Normal"/>
+    <w:rPr>
+      <w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman"/>
+      <w:sz w:val="22"/>
+    </w:rPr>
+  </w:style>
+  <w:style w:type="paragraph" w:styleId="Heading1">
+    <w:name w:val="heading 1"/>
+    <w:basedOn w:val="Normal"/>
+    <w:pPr>
+      <w:spacing w:before="360" w:after="120"/>
+      <w:outlineLvl w:val="0"/>
+    </w:pPr>
+    <w:rPr>
+      <w:rFonts w:ascii="Georgia" w:hAnsi="Georgia" w:cs="Georgia"/>
+      <w:b/>
+      <w:color w:val="8B0000"/>
+      <w:sz w:val="40"/>
+    </w:rPr>
+  </w:style>
+  <w:style w:type="paragraph" w:styleId="TDC1">
+    <w:name w:val="toc 1"/>
+    <w:basedOn w:val="Normal"/>
+    <w:pPr>
+      <w:spacing w:after="180"/>
+    </w:pPr>
+  </w:style>
+</w:styles>`;
+    zip.file('word/styles.xml', stylesXml);
+  }
+  if (opts?.documentXml !== undefined) {
+    zip.file('word/document.xml', opts.documentXml);
+  } else {
+    zip.file(
+      'word/document.xml',
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>
+    <w:sectPr>
+      <w:pgSz w:w="12240" w:h="15840"/>
+      <w:pgMar w:top="1701" w:right="1984" w:bottom="1559" w:left="1984" w:header="850" w:footer="850" w:gutter="283"/>
+    </w:sectPr>
+  </w:body>
+</w:document>`,
+    );
+  }
+  return zip.generateAsync({ type: 'nodebuffer' });
+}
 
 describe('renderDocx', () => {
   it('renders a valid .docx with TOC, SEQ fields, styles, tables, images, and callouts', async () => {
@@ -392,5 +479,267 @@ describe('computeTableColumnWidthsTwips', () => {
     expect(widthsCm[2]).toBeGreaterThanOrEqual(1.25);
     expect(widthsCm[4]).toBeGreaterThan(4.0);
     expect(widthsCm.reduce((a, b) => a + b, 0)).toBeCloseTo(16.0, 1);
+  });
+});
+
+describe('renderDocx with brand.referenceDoc', () => {
+  it('reuses reference .docx styles, page size, and margins without overriding them', async () => {
+    const tmpDir = makeTempDir();
+    const assetsDir = path.join(tmpDir, 'assets');
+    fs.mkdirSync(assetsDir, { recursive: true });
+    const refPath = path.join(assetsDir, 'plantilla-cliente.docx');
+    fs.writeFileSync(refPath, await buildReferenceDocBuffer());
+
+    const baseConfig = loadConfig(path.join(FIXTURE_DIR, 'handover.config.yaml'));
+    const config = {
+      ...baseConfig,
+      brand: {
+        ...baseConfig.brand,
+        logo: undefined,
+        referenceDoc: 'assets/plantilla-cliente.docx',
+      },
+    };
+
+    const manual = parseManual(`# Manual con plantilla
+
+[[TOC]]
+
+## 1. Introducción
+
+Párrafo de ejemplo.
+
+Tabla: Datos
+| Columna A | Columna B |
+|---|---|
+| Uno | Dos |
+`);
+
+    const buffer = await renderDocx({
+      manual,
+      config,
+      manualDir: MANUAL_DIR,
+      configDir: tmpDir,
+    });
+
+    const zip = await JSZip.loadAsync(buffer);
+    const stylesXml = await zip.file('word/styles.xml')!.async('string');
+    const docXml = await zip.file('word/document.xml')!.async('string');
+
+    // Reference Heading1 wins over brand.font (Calibri) / brand.primaryColor (2B547E)
+    const h1Match = stylesXml.match(/<w:style[^>]*w:styleId="Heading1"[\s\S]*?<\/w:style>/);
+    expect(h1Match).not.toBeNull();
+    expect(h1Match![0]).toContain('Georgia');
+    expect(h1Match![0]).toContain('8B0000');
+    expect(h1Match![0]).toContain('w:val="40"');
+    expect(h1Match![0]).not.toContain('2B547E');
+
+    // Reference Normal font preserved
+    const normalMatch = stylesXml.match(/<w:style[^>]*w:styleId="Normal"[\s\S]*?<\/w:style>/);
+    expect(normalMatch?.[0]).toContain('Times New Roman');
+
+    // Reference Spanish TOC style (TDC1, name="toc 1") wins — built-in TOC1 not injected
+    expect(stylesXml).toContain('w:styleId="TDC1"');
+    expect(stylesXml).not.toContain('w:styleId="TOC1"');
+    // Missing HandoverCaption still added as fallback
+    expect(stylesXml).toContain('w:styleId="HandoverCaption"');
+    // Missing TOC2 still added as fallback
+    expect(stylesXml).toContain('w:styleId="TOC2"');
+
+    // Structure kept: TOC field, SEQ Tabla, table header
+    expect(docXml).toMatch(/TOC \\h \\o (&quot;|")1-2(&quot;|") \\u \\z/);
+    expect(docXml.match(/SEQ Tabla/g) ?? []).toHaveLength(1);
+    expect(docXml).toContain('<w:tblHeader/>');
+
+    // Reference page size and margins applied
+    expect(docXml).toContain('w:pgSz w:w="12240" w:h="15840"');
+    expect(docXml).toContain('w:top="1701"');
+    expect(docXml).toContain('w:right="1984"');
+    expect(docXml).toContain('w:bottom="1559"');
+    expect(docXml).toContain('w:left="1984"');
+    expect(docXml).toContain('w:header="850"');
+    expect(docXml).toContain('w:footer="850"');
+    expect(docXml).toContain('w:gutter="283"');
+
+    // Table width matches usable width (12240 - 1984 - 1984 = 8272 twips)
+    const tblGrid = docXml.match(/<w:tblGrid>([\s\S]*?)<\/w:tblGrid>/);
+    expect(tblGrid).not.toBeNull();
+    const gridSum = [...tblGrid![1].matchAll(/<w:gridCol w:w="(\d+)"/g)]
+      .map((m) => Number(m[1]))
+      .reduce((a, b) => a + b, 0);
+    expect(gridSum).toBeGreaterThanOrEqual(8268);
+    expect(gridSum).toBeLessThanOrEqual(8276);
+  });
+
+  it('supports .dotx templates and preserves landscape page orientation', async () => {
+    const tmpDir = makeTempDir();
+    const refPath = path.join(tmpDir, 'client.dotx');
+    fs.writeFileSync(
+      refPath,
+      await buildReferenceDocBuffer({
+        documentXml: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>
+    <w:sectPr>
+      <w:pgSz w:w="16838" w:h="11906" w:orient="landscape"/>
+      <w:pgMar w:top="1000" w:right="1200" w:bottom="1000" w:left="1200"/>
+    </w:sectPr>
+  </w:body>
+</w:document>`,
+      }),
+    );
+
+    const baseConfig = loadConfig(path.join(FIXTURE_DIR, 'handover.config.yaml'));
+    const config = {
+      ...baseConfig,
+      brand: { ...baseConfig.brand, logo: undefined, referenceDoc: 'client.dotx' },
+    };
+    const manual = parseManual('# Manual\n## 1. Landscape\n\nTexto.\n');
+
+    const buffer = await renderDocx({
+      manual,
+      config,
+      manualDir: MANUAL_DIR,
+      configDir: tmpDir,
+    });
+    const zip = await JSZip.loadAsync(buffer);
+    const docXml = await zip.file('word/document.xml')!.async('string');
+
+    expect(docXml).toMatch(/<w:pgSz[^>]*w:w="16838"[^>]*w:h="11906"[^>]*w:orient="landscape"/);
+  });
+
+  it('throws localized ConfigError when referenceDoc is missing or invalid', async () => {
+    const tmpDir = makeTempDir();
+    const baseConfig = loadConfig(path.join(FIXTURE_DIR, 'handover.config.yaml'));
+    const manual = parseManual('# Manual\n## 1. Test\n\nTexto.\n');
+
+    // Missing (es)
+    const missingEs = {
+      ...baseConfig,
+      locale: 'es' as const,
+      brand: { ...baseConfig.brand, logo: undefined, referenceDoc: 'no-existe.docx' },
+    };
+    await expect(
+      renderDocx({ manual, config: missingEs, manualDir: MANUAL_DIR, configDir: tmpDir }),
+    ).rejects.toSatisfy(
+      (err: unknown) =>
+        err instanceof ConfigError && err.message.includes('No se encontró el documento de referencia'),
+    );
+
+    // Missing (en)
+    const missingEn = {
+      ...baseConfig,
+      locale: 'en' as const,
+      brand: { ...baseConfig.brand, logo: undefined, referenceDoc: 'no-existe.docx' },
+    };
+    await expect(
+      renderDocx({ manual, config: missingEn, manualDir: MANUAL_DIR, configDir: tmpDir }),
+    ).rejects.toSatisfy(
+      (err: unknown) =>
+        err instanceof ConfigError && err.message.includes('was not found'),
+    );
+
+    // Not a zip file
+    const badZipPath = path.join(tmpDir, 'not-a-docx.docx');
+    fs.writeFileSync(badZipPath, 'this is plain text');
+    const badZipCfg = {
+      ...baseConfig,
+      locale: 'es' as const,
+      brand: { ...baseConfig.brand, logo: undefined, referenceDoc: 'not-a-docx.docx' },
+    };
+    await expect(
+      renderDocx({ manual, config: badZipCfg, manualDir: MANUAL_DIR, configDir: tmpDir }),
+    ).rejects.toSatisfy(
+      (err: unknown) =>
+        err instanceof ConfigError && err.message.includes('no es un archivo .docx/.dotx válido'),
+    );
+
+    // Zip without word/styles.xml
+    const noStylesPath = path.join(tmpDir, 'no-styles.docx');
+    fs.writeFileSync(noStylesPath, await buildReferenceDocBuffer({ includeStyles: false }));
+    const noStylesCfg = {
+      ...baseConfig,
+      locale: 'en' as const,
+      brand: { ...baseConfig.brand, logo: undefined, referenceDoc: 'no-styles.docx' },
+    };
+    await expect(
+      renderDocx({ manual, config: noStylesCfg, manualDir: MANUAL_DIR, configDir: tmpDir }),
+    ).rejects.toSatisfy(
+      (err: unknown) =>
+        err instanceof ConfigError &&
+        err.message.includes('is not a valid .docx/.dotx file') &&
+        err.message.includes('word/styles.xml'),
+    );
+
+    // Zip with malformed word/styles.xml
+    const badXmlPath = path.join(tmpDir, 'bad-styles.docx');
+    fs.writeFileSync(
+      badXmlPath,
+      await buildReferenceDocBuffer({ stylesXml: '<w:styles><unclosed' }),
+    );
+    const badXmlCfg = {
+      ...baseConfig,
+      locale: 'en' as const,
+      brand: { ...baseConfig.brand, logo: undefined, referenceDoc: 'bad-styles.docx' },
+    };
+    await expect(
+      renderDocx({ manual, config: badXmlCfg, manualDir: MANUAL_DIR, configDir: tmpDir }),
+    ).rejects.toThrowError(ConfigError);
+  });
+
+  it('includes brand.referenceDoc in build inputs hash and changes hash when file changes', async () => {
+    const tmpDir = makeTempDir();
+    const assetsDir = path.join(tmpDir, 'assets');
+    fs.mkdirSync(assetsDir, { recursive: true });
+    const refPath = path.join(assetsDir, 'ref.docx');
+    fs.writeFileSync(refPath, await buildReferenceDocBuffer());
+
+    const docDir = path.join(tmpDir, 'documents', 'manual-usuario');
+    fs.mkdirSync(docDir, { recursive: true });
+    fs.writeFileSync(path.join(docDir, 'manual.md'), '# Manual\n## 1. Test\n\nTexto.\n', 'utf8');
+
+    fs.writeFileSync(
+      path.join(tmpDir, 'handover.yaml'),
+      `locale: es
+brand:
+  primaryColor: "#1F3A5F"
+  font: Calibri
+  referenceDoc: assets/ref.docx
+delivery:
+  codePrefix: "TST"
+  product:
+    name: "Test"
+    version: "1.0"
+  source:
+    repo: "."
+    commit: "abc1234"
+  client:
+    organization: "Cliente"
+  provider:
+    name: "Proveedor"
+  dates:
+    delivery: "2026-12-20"
+documents:
+  - { type: manual-usuario, version: "1.0", status: draft }
+`,
+      'utf8',
+    );
+
+    const pkg = loadPackage(tmpDir);
+    expect(pkg.config.brand.referenceDoc).toBe('assets/ref.docx');
+    const inputsBefore = collectDocumentInputs(pkg, pkg.documents[0], null);
+    expect(inputsBefore['assets/ref.docx']).toBeDefined();
+
+    // Update template styles so file bytes change
+    const updatedBuf = await buildReferenceDocBuffer({
+      stylesXml: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>
+</w:styles>`,
+    });
+    fs.writeFileSync(refPath, updatedBuf);
+
+    const inputsAfter = collectDocumentInputs(pkg, pkg.documents[0], null);
+    expect(inputsAfter['assets/ref.docx']).toBeDefined();
+    expect(inputsAfter['assets/ref.docx']).not.toBe(inputsBefore['assets/ref.docx']);
   });
 });

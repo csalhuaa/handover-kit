@@ -487,6 +487,7 @@ locale: es                    # es | en: textos del documento («Figura», «Tab
 brand:
   primaryColor: "#1F3A5F"     # títulos y encabezados de tabla (hex de 6 dígitos)
   # logo: assets/logo.png     # opcional; ruta relativa a docs/handover/
+  # referenceDoc: assets/plantilla-cliente.docx  # opcional; reutiliza estilos y márgenes de un .docx/.dotx
   font: Calibri
 app:
   baseUrl: http://localhost:3000

@@ -544,6 +544,9 @@ export function collectDocumentInputs(
   if (pkg.config.brand.logo) {
     addFile(path.resolve(pkg.dir, pkg.config.brand.logo));
   }
+  if (pkg.config.brand.referenceDoc) {
+    addFile(path.resolve(pkg.dir, pkg.config.brand.referenceDoc));
+  }
 
   const inputs: Record<string, string> = {};
   const sorted = [...candidateSet]
@@ -649,6 +652,12 @@ function findNewestSource(
     const logoPath = path.resolve(pkg.dir, pkg.config.brand.logo);
     if (fs.existsSync(logoPath)) {
       candidates.push(logoPath);
+    }
+  }
+  if (pkg.config.brand.referenceDoc) {
+    const refPath = path.resolve(pkg.dir, pkg.config.brand.referenceDoc);
+    if (fs.existsSync(refPath)) {
+      candidates.push(refPath);
     }
   }
 

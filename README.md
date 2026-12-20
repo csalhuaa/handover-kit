@@ -141,6 +141,21 @@ Las estructuras toman como base ISO/IEC/IEEE 26514 y los productos de trabajo de
 - **Variables:** `{{product.name}}`, `{{source.commit}}`, `{{doc.code}}`, `{{docs.<tipo>.version}}`, `{{results.<nombre>.passed}}`, `{{findings.open}}`.
 - **Bloques:** `[[ENTREGABLES]]`, `[[DOCUMENTOS]]`, `[[HALLAZGOS estado=abierto|corregido|todos]]`, `[[PRUEBAS]]`, `[[CONTACTOS]]`, `[[ENTORNOS]]`, `[[PARTES]]`, `[[DEPENDENCIAS resumen|directas|licencias=A,B]]` (opcional: `dev=si`), `[[ESQUEMA resumen|tablas|tabla=<nombre>|relaciones|funciones]]`, `[[ENDPOINTS resumen|etiqueta=<nombre>]]` (o sin argumentos).
 
+### Formato del cliente (plantilla Word)
+
+Si el cliente exige su propia plantilla `.docx` o `.dotx`, puedes indicarla en `brand.referenceDoc` dentro de `handover.yaml` (ruta relativa a `docs/handover/`):
+
+```yaml
+brand:
+  primaryColor: "#1F3A5F"
+  font: Calibri
+  referenceDoc: assets/plantilla-cliente.docx
+```
+
+- Se reutilizan los estilos (`Normal`, `Heading1`–`Heading3`, `Title`, `TOC`, tablas, pies, etc.), el tema (si existe) y el tamaño de página y márgenes (`w:pgSz`, `w:pgMar`) de la plantilla de referencia.
+- Sin `referenceDoc`, `brand.primaryColor` y `brand.font` siguen siendo los valores por defecto. Si se configuran ambos, `referenceDoc` prevalece para los estilos; `brand.primaryColor` se conserva para rellenos directos como el encabezado de tabla, los enlaces y el título de portada.
+- **Limitación:** los encabezados y pies de página de la plantilla de referencia no se copian.
+
 ## Skills
 
 | Skill | Qué cubre |
