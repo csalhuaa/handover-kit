@@ -58,7 +58,7 @@ This order comes from real deliveries. Changing it produces documents that contr
 1. **User manual first** (skill `manual-usuario`). Going through the application role by role is what finds the product's defects. Record each one in `findings.yaml`.
 2. **Report the findings to the user**, ordered by severity. The fixes happen in the product repository, not here. When one is merged, update it to `status: fixed` with `fix.commit`. If the user decides not to fix one, mark it `accepted` and write the reason in `note`.
 3. **Freeze the delivered commit:** once the agreed fixes are in, write that commit in `delivery.source.commit`, check it out, and update the user manual if the fixes changed any screen.
-4. **Test results from that exact commit:** run the project's test suites (or take the CI results for that commit) and import them with `handover results import <nombre> <archivo>`. Never write test counts by hand: use `{{results.<nombre>.*}}` and `[[PRUEBAS]]`.
+4. **Verifiable data and test results from that exact commit:** run `handover sync` first. It re-extracts dependencies, schema and API only when missing or out of date, prints the exact `handover.yaml` snippet for anything it detects but that is not configured, skips the schema (with the reason) when Docker is unavailable, and warns about test results from another commit. `handover extract <dependencies|schema|api>` stays as an advanced single-extractor command. Then run the project's test suites (or take the CI results for that commit) and import them with `handover results import <nombre> <archivo>`. Never write test counts by hand: use `{{results.<nombre>.*}}` and `[[PRUEBAS]]`.
 5. **Deployment manual:** facts from `docker-compose`, `.env.example`, Dockerfiles, migrations and CI. Every command you document must have been run, or be marked `[por confirmar]` with what is missing to verify it. Never present an untested step as tested.
 6. **Verification report:** what was verified, how, and with what result. It cites `[[PRUEBAS]]` and `[[HALLAZGOS]]` and is honest about what was not verified.
 7. **The recommended documents** the user approved, then the **release notes** (from git, the PRs and the findings).
@@ -71,7 +71,7 @@ For documents that have no skill of their own yet, follow their template and the
 
 ## 4. Check and deliver
 
-1. Run `handover build --all`, then `handover check`. Fix every error. They indicate a real inconsistency: test results from another commit, a fix that is not in the delivered version, an out-of-date document, a non-existent finding.
+1. Run `handover sync`, `handover build --all`, then `handover check`. Fix every error; each issue with an obvious fix prints it after the message as `→ <command>`. They indicate a real inconsistency: test results from another commit, a fix that is not in the delivered version, an out-of-date document, a non-existent finding.
 2. **Look at every PDF.** Render the cover, the table of contents, and a few pages of each document, and look for cut-off or blurry images, broken tables and empty pages.
 3. Show the user a summary per document (pages, status), plus the open findings and the remaining `[por confirmar]` items, which are usually data the client still has to provide.
 4. When the client provides the missing data, set the documents to `status: final`. Then `handover check --final` must pass with no errors before anything is sent to be signed.

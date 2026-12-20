@@ -75,13 +75,13 @@ Copia la carpeta `skills/` dentro del directorio de skills de tu agente. Cada sk
    handover new acta-entrega
    ```
 
-3. **Extrae los datos verificables** desde el commit entregado (opcional según los documentos del paquete):
+3. **Sincroniza los datos verificables** desde el commit entregado. `sync` vuelve a extraer solo lo que falta o cambió (dependencias, esquema, API), sugiere la configuración de lo que detecta sin configurar (con el fragmento exacto de `handover.yaml`), omite el esquema con aviso si Docker no está disponible y avisa de los resultados de pruebas de otro commit:
 
    ```bash
-   handover extract dependencies --spdx docs/handover/data/sbom.spdx.json --cyclonedx docs/handover/data/sbom.cdx.json
-   handover extract schema
-   handover extract api --from openapi.yaml
+   handover sync              # --dry-run para ver qué haría, --force para re-extraer, --only/--skip para elegir
    ```
+
+   Los comandos `handover extract dependencies|schema|api` siguen disponibles como uso avanzado (por ejemplo para exportar SBOM con `--spdx` y `--cyclonedx`, o `extract api --from openapi.yaml`).
 
 4. **Importa los resultados de pruebas** del commit entregado (JUnit XML, Vitest JSON, Jest JSON o Playwright JSON):
 
@@ -95,7 +95,7 @@ Copia la carpeta `skills/` dentro del directorio de skills de tu agente. Cada sk
    handover build --all
    ```
 
-6. **Verifica consistencia antes de firmar** (con `--final` exige que no queden pendientes ni marcadores sin completar):
+6. **Verifica consistencia antes de firmar** (con `--final` exige que no queden pendientes ni marcadores sin completar; cada problema evidente indica el comando que lo corrige con `→`):
 
    ```bash
    handover check --final

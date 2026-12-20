@@ -85,6 +85,25 @@ export interface CheckIssue {
   file?: string;
   line?: number;
   message: string;
+  /** Exact command that fixes the issue, when it is obvious. */
+  fix?: string;
+}
+
+function fixHintFor(issue: CheckIssue): string | undefined {
+  const { code, area, file } = issue;
+  const dataArea = area === 'dependencies' || area === 'schema' || area === 'api';
+  if (dataArea && (code === 'data-commit-mismatch' || code === 'data-dirty' || code === 'schema-missing' || code === 'api-missing')) {
+    return 'handover sync';
+  }
+  if (dataArea && code === 'data-invalid' && file?.startsWith(`${DATA_DIRNAME}/`)) {
+    return 'handover sync --force';
+  }
+  if (code === 'doc-not-built' || code === 'doc-stale') return 'handover build --all';
+  if (area === 'results' && (code === 'result-commit-mismatch' || code === 'result-dirty')) {
+    const name = file?.match(/([^/\\]+)\.json$/)?.[1] ?? '<nombre>';
+    return `handover results import ${name} <archivo>`;
+  }
+  return undefined;
 }
 
 export interface CheckResult {
@@ -1530,6 +1549,8 @@ export async function checkPackage(options: CheckPackageOptions): Promise<CheckR
   let errors = 0;
   let warnings = 0;
   for (const issue of issues) {
+    const fix = fixHintFor(issue);
+    if (fix) issue.fix = fix;
     if (issue.level === 'error') {
       errors++;
     } else {

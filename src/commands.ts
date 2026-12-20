@@ -31,6 +31,7 @@ import {
   type Finding,
 } from './findings.js';
 import { getStrings } from './i18n.js';
+import { runSync as runSyncExtractors, SYNC_EXTRACTORS, type SyncDeps } from './sync.js';
 import {
   addDocumentToManifest,
   buildManifestYamlFromLegacy,
@@ -75,6 +76,7 @@ export interface CliDeps {
   convertPdf?: (docxPath: string, pdfPath: string) => Promise<PdfConvertResult>;
   recapture?: (options: RecaptureOptions) => Promise<RecaptureResult>;
   templatePath?: string;
+  sync?: SyncDeps;
 }
 
 const DEFAULT_IO: CliIo = {
@@ -514,6 +516,54 @@ function parseExtractArgs(
     from,
     help,
   };
+}
+
+function parseSyncArgs(
+  args: string[],
+  locale: Locale,
+): { dir: string; only: string[]; skip: string[]; force: boolean; dryRun: boolean; help: boolean } {
+  const cli = getStrings(locale).cli;
+  let dir = DEFAULT_DIR;
+  let only: string[] = [];
+  let skip: string[] = [];
+  let force = false;
+  let dryRun = false;
+  let help = false;
+  const valueOf = (opt: string, i: number): string => {
+    const next = args[i + 1];
+    if (!next || next.startsWith('--')) throw new Error(cli.optionRequiresArg(opt));
+    return next;
+  };
+  const list = (v: string): string[] => v.split(',').map((x) => x.trim()).filter(Boolean);
+
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === '--dir') {
+      dir = valueOf('--dir', i);
+      i++;
+    } else if (arg.startsWith('--dir=')) {
+      dir = arg.slice('--dir='.length);
+    } else if (arg === '--only') {
+      only = list(valueOf('--only', i));
+      i++;
+    } else if (arg.startsWith('--only=')) {
+      only = list(arg.slice('--only='.length));
+    } else if (arg === '--skip') {
+      skip = list(valueOf('--skip', i));
+      i++;
+    } else if (arg.startsWith('--skip=')) {
+      skip = list(arg.slice('--skip='.length));
+    } else if (arg === '--force') {
+      force = true;
+    } else if (arg === '--dry-run') {
+      dryRun = true;
+    } else if (arg === '--help' || arg === '-h') {
+      help = true;
+    } else {
+      throw new Error(cli.unknownOption('sync', arg));
+    }
+  }
+  return { dir, only, skip, force, dryRun, help };
 }
 
 function parseCheckArgs(
@@ -1643,6 +1693,29 @@ export async function runExtract(args: string[], deps: CliDeps = {}): Promise<nu
   return 0;
 }
 
+export async function runSync(args: string[], deps: CliDeps = {}): Promise<number> {
+  const io = deps.io ?? DEFAULT_IO;
+  const { dir, only, skip, force, dryRun, help } = parseSyncArgs(args, 'es');
+  if (help) {
+    io.log(getStrings('es').cli.usage);
+    return 0;
+  }
+  const configDir = path.resolve(dir);
+  const pkg = loadPackage(configDir);
+  const t = getStrings(pkg.config.locale);
+  if (pkg.mode !== 'manifest' || !pkg.manifest) {
+    io.error(t.cli.extractRequiresManifest);
+    return 1;
+  }
+  for (const name of [...only, ...skip]) {
+    if (!(SYNC_EXTRACTORS as readonly string[]).includes(name)) {
+      io.error(t.sync.unknownExtractor(name, [...SYNC_EXTRACTORS]));
+      return 1;
+    }
+  }
+  return runSyncExtractors({ pkg, only, skip, force, dryRun, ...io, deps: deps.sync });
+}
+
 function formatCheckIssueLine(issue: CheckIssue): string {
   const loc =
     issue.file !== undefined
@@ -1650,7 +1723,8 @@ function formatCheckIssueLine(issue: CheckIssue): string {
         ? `${issue.file}:${issue.line} `
         : `${issue.file} `
       : '';
-  return `  [${issue.level}] ${loc}[${issue.code}] ${issue.message}`;
+  const hint = issue.fix ? `\n      → ${issue.fix}` : '';
+  return `  [${issue.level}] ${loc}[${issue.code}] ${issue.message}${hint}`;
 }
 
 export async function runCheck(args: string[], deps: CliDeps = {}): Promise<number> {
@@ -1741,6 +1815,8 @@ export async function runCli(argv: string[], deps: CliDeps = {}): Promise<number
         return await runResults(rest, deps);
       case 'extract':
         return await runExtract(rest, deps);
+      case 'sync':
+        return await runSync(rest, deps);
       case 'check':
         return await runCheck(rest, deps);
       case 'status':

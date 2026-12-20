@@ -351,6 +351,27 @@ export interface CliStrings {
   usage: string;
 }
 
+export interface SyncStrings {
+  line: Record<'up-to-date' | 'extracted' | 'skipped' | 'suggestion' | 'failed' | 'would-run', (name: string, detail: string) => string>;
+  reason: {
+    forced: string;
+    missing: string;
+    invalid: (details: string) => string;
+    unknownRepoState: string;
+    changed: (from: string, to: string) => string;
+    byFlag: string;
+    noLockfile: string;
+    dockerUnavailable: string;
+  };
+  detail: (commit: string, dirty: boolean) => string;
+  suggestSchema: (hints: string[], snippet: string) => string;
+  suggestApi: (file: string, snippet: string) => string;
+  skippedRef: (ref: string) => string;
+  staleResult: (name: string, resultCommit: string, deliveredCommit: string, command: string) => string;
+  summary: (extracted: number, upToDate: number, skipped: number, suggestions: number, failed: number, wouldRun: number) => string;
+  unknownExtractor: (name: string, valid: string[]) => string;
+}
+
 export interface RecaptureStrings {
   invalidRecipe: (filePath: string, details: string, expectedShape: string) => string;
   invalidRecipeClipHint: string;
@@ -394,6 +415,7 @@ export interface I18nStrings {
   check: CheckStrings;
   lint: LintStrings;
   recapture: RecaptureStrings;
+  sync: SyncStrings;
   cli: CliStrings;
 }
 
@@ -830,6 +852,37 @@ const STRINGS: Record<Locale, I18nStrings> = {
       roleMissingCredentialPair: (roleId, roleName, missingField) =>
         `El rol "${roleId}" (${roleName}) debe definir tanto "userEnv" como "passwordEnv" en app.roles (falta "${missingField}").`,
     },
+    sync: {
+      line: {
+        'up-to-date': (n) => `  ${n}: al día`,
+        extracted: (n, d) => `  ${n}: extraído (${d})`,
+        skipped: (n, d) => `  ${n}: omitido (${d})`,
+        suggestion: (n, d) => `  ${n}: sugerencia. ${d}`,
+        failed: (n, d) => `  ${n}: falló. ${d}`,
+        'would-run': (n, d) => `  ${n}: se extraería (${d})`,
+      },
+      reason: {
+        forced: 'se fuerza con --force',
+        missing: 'no hay datos extraídos',
+        invalid: (d) => `datos inválidos: ${d}`,
+        unknownRepoState: 'no se pudo leer el estado del repositorio',
+        changed: (f, t) => `el repositorio cambió: ${f} -> ${t}`,
+        byFlag: 'indicado con --skip',
+        noLockfile: 'no hay lockfile (pnpm-lock.yaml, package-lock.json o yarn.lock)',
+        dockerUnavailable: 'Docker no está disponible; inícielo o defina schema.urlEnv',
+      },
+      detail: (c, dirty) => `commit ${c.slice(0, 7)}${dirty ? ', con cambios sin confirmar' : ''}`,
+      suggestSchema: (hints, snippet) =>
+        `se detectó ${hints.join(', ')}. Para extraer el esquema agregue a handover.yaml:\n${snippet.replace(/^/gm, '      ')}`,
+      suggestApi: (file, snippet) =>
+        `se detectó ${file}. Para extraer la API agregue a handover.yaml:\n${snippet.replace(/^/gm, '      ')}`,
+      skippedRef: (r) => `Aviso: referencia externa omitida en la API: ${r}`,
+      staleResult: (n, rc, dc, cmd) =>
+        `Resultado desactualizado: results/${n}.json es del commit ${rc} y la entrega es ${dc}. Vuelva a ejecutar las pruebas e importe: ${cmd}`,
+      summary: (e, u, s, g, f, w) =>
+        `Sincronización: ${e} extraído(s), ${u} al día, ${s} omitido(s), ${g} sugerencia(s), ${f} con error${w > 0 ? `, ${w} por ejecutar (--dry-run)` : ''}.`,
+      unknownExtractor: (n, v) => `Extractor desconocido: "${n}". Válidos: ${v.join(', ')}.`,
+    },
     cli: {
       errorsHeading: 'Errores',
       warningsHeading: 'Avisos',
@@ -947,8 +1000,10 @@ Comandos:
   recapture [<tipo>] [--dir docs/handover] [--only <glob>] [--role <id>] [--headed]
                                                             Ejecuta las recetas de captura
   results import <nombre> <archivo> [--dir docs/handover]   Importa resumen de pruebas (JUnit/Vitest/Jest/Playwright)
-  extract dependencies [--dir docs/handover] [--spdx <archivo>] [--cyclonedx <archivo>]
-                                                            Extrae dependencias y licencias (npm/pnpm/yarn)
+  sync [--only <extractores>] [--skip <extractores>] [--force] [--dry-run] [--dir docs/handover]
+                                                            Extrae/actualiza dependencies, schema y api solo lo que cambió
+  extract dependencies|schema|api [--dir docs/handover] [--spdx <archivo>] [--cyclonedx <archivo>] [--from <ruta>]
+                                                            Extracción individual (avanzado)
   check [--final] [--json] [--verbose] [--dir docs/handover]
                                                             Verifica consistencia del paquete de entrega
   status [--dir docs/handover]                              Muestra el estado del paquete`,
@@ -1367,6 +1422,37 @@ Comandos:
       roleMissingCredentialPair: (roleId, roleName, missingField) =>
         `Role "${roleId}" (${roleName}) must define both "userEnv" and "passwordEnv" in app.roles (missing "${missingField}").`,
     },
+    sync: {
+      line: {
+        'up-to-date': (n) => `  ${n}: up to date`,
+        extracted: (n, d) => `  ${n}: extracted (${d})`,
+        skipped: (n, d) => `  ${n}: skipped (${d})`,
+        suggestion: (n, d) => `  ${n}: suggestion. ${d}`,
+        failed: (n, d) => `  ${n}: failed. ${d}`,
+        'would-run': (n, d) => `  ${n}: would extract (${d})`,
+      },
+      reason: {
+        forced: 'forced with --force',
+        missing: 'no extracted data',
+        invalid: (d) => `invalid data: ${d}`,
+        unknownRepoState: 'could not read the repository state',
+        changed: (f, t) => `the repository changed: ${f} -> ${t}`,
+        byFlag: 'given with --skip',
+        noLockfile: 'no lockfile (pnpm-lock.yaml, package-lock.json or yarn.lock)',
+        dockerUnavailable: 'Docker is not available; start it or set schema.urlEnv',
+      },
+      detail: (c, dirty) => `commit ${c.slice(0, 7)}${dirty ? ', with uncommitted changes' : ''}`,
+      suggestSchema: (hints, snippet) =>
+        `detected ${hints.join(', ')}. To extract the schema add to handover.yaml:\n${snippet.replace(/^/gm, '      ')}`,
+      suggestApi: (file, snippet) =>
+        `detected ${file}. To extract the API add to handover.yaml:\n${snippet.replace(/^/gm, '      ')}`,
+      skippedRef: (r) => `Warning: external reference skipped in the API: ${r}`,
+      staleResult: (n, rc, dc, cmd) =>
+        `Stale result: results/${n}.json is from commit ${rc} and the delivery is ${dc}. Re-run the tests and import: ${cmd}`,
+      summary: (e, u, s, g, f, w) =>
+        `Sync: ${e} extracted, ${u} up to date, ${s} skipped, ${g} suggestion(s), ${f} failed${w > 0 ? `, ${w} pending (--dry-run)` : ''}.`,
+      unknownExtractor: (n, v) => `Unknown extractor: "${n}". Valid: ${v.join(', ')}.`,
+    },
     cli: {
       errorsHeading: 'Errors',
       warningsHeading: 'Warnings',
@@ -1484,8 +1570,10 @@ Commands:
   recapture [<type>] [--dir docs/handover] [--only <glob>] [--role <id>] [--headed]
                                                             Run Playwright capture recipes
   results import <name> <file> [--dir docs/handover]        Import test summary (JUnit/Vitest/Jest/Playwright)
-  extract dependencies [--dir docs/handover] [--spdx <file>] [--cyclonedx <file>]
-                                                            Extract dependencies and licenses (npm/pnpm/yarn)
+  sync [--only <extractors>] [--skip <extractors>] [--force] [--dry-run] [--dir docs/handover]
+                                                            Extract/refresh dependencies, schema and api only when changed
+  extract dependencies|schema|api [--dir docs/handover] [--spdx <file>] [--cyclonedx <file>] [--from <path>]
+                                                            Single extractor (advanced)
   check [--final] [--json] [--verbose] [--dir docs/handover]
                                                             Verify delivery package consistency
   status [--dir docs/handover]                              Show delivery package status summary`,
