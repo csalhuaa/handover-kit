@@ -11,7 +11,17 @@ The person asking decides and approves. You propose, write, verify and report.
 
 ## Setup
 
-Check `handover --version`. If the command is missing, install it with `npm i -g @csalhuaa/handover-kit` (or run `npx -y @csalhuaa/handover-kit <command>`). Generating PDFs requires Microsoft Word (Windows) or LibreOffice. Then run `handover doctor` first: it reports what is missing in the environment (PDF engine, Chromium, Docker, git) and how to fix it.
+1. Check `handover --version`. If the command is missing, ask before installing it (`npm i -g @csalhuaa/handover-kit`), or run it without installing with `npx -y @csalhuaa/handover-kit <command>`.
+2. Run `handover doctor`. Only Node 22+ and git are required. Everything else is optional and depends on what this delivery uses:
+
+   | Tool | Needed only for | Without it |
+   |---|---|---|
+   | Microsoft Word or LibreOffice | PDFs (Word or LibreOffice with Python-UNO update the table of contents) | Only the .docx is produced; `check --final` asks for PDFs unless `pdf.engine: none` |
+   | Chromium (`npx playwright install chromium`) | Screenshots (`recapture`) and Mermaid diagrams | Those two features report what is missing |
+   | draw.io desktop | Re-rendering `.drawio` diagrams | The committed rendered PNG is used |
+   | Docker | Only `schema.engine: docker` or `pdf.engine: docker` | Not needed: the schema is extracted with PGlite |
+
+3. **Never install system tools on your own.** Once the documents are chosen (step 2), tell the user which missing tools those documents need, what each one is for and the command to install it, and install only what they approve. If they decline, continue: say what will be missing from the result (for example "PDFs will not be generated") and record it as `[por confirmar]` in the final summary.
 
 ## 1. Set up the package
 
