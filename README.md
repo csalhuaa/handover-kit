@@ -127,7 +127,7 @@ Las salidas se llaman como en una entrega real: `dist/PROY-MU-001 Manual de usua
 |---|---|
 | Manual de usuario · Manual de despliegue y operación · Informe de verificación funcional · Acta de entrega y conformidad | Pruebas de aceptación · Notas de versión · Manual técnico · Diccionario de datos · Dependencias y licencias · Guías rápidas |
 
-Las estructuras toman como base ISO/IEC/IEEE 26514 y los productos de trabajo de ISO/IEC 29110. El kit no certifica cumplimiento.
+Las estructuras toman como base ISO/IEC/IEEE 26514 y los productos de trabajo de ISO/IEC 29110; el informe de verificación y las pruebas de aceptación se basan en ISO/IEC/IEEE 29119-3. El kit no certifica cumplimiento.
 
 ## Formato Markdown
 
@@ -148,11 +148,14 @@ Las estructuras toman como base ISO/IEC/IEEE 26514 y los productos de trabajo de
 | `entrega` | Orquesta el paquete formal completo de entrega, en orden, verificado contra el repositorio. |
 | `manual-usuario` | Crea o actualiza el manual de usuario con capturas reales y recetas de Playwright. |
 | `manual-despliegue` | Escribe y verifica el manual de despliegue y operación ejecutando cada procedimiento. |
-| `informe-verificacion` | Redacta el informe de verificación funcional a partir de resultados importados y hallazgos. |
+| `informe-verificacion` | Redacta el informe de verificación funcional (estructura basada en ISO/IEC/IEEE 29119-3) a partir de resultados importados y hallazgos. |
 | `acta-entrega` | Prepara el acta de entrega y conformidad lista para firmar con partes, entregables y observaciones. |
 | `manual-tecnico` | Documenta arquitectura, flujos, convenciones y catálogo de endpoints extraído del OpenAPI. |
 | `diccionario-datos` | Genera el diccionario de datos a partir del esquema real extraído al aplicar migraciones. |
 | `dependencias-licencias` | Inventaría dependencias, licencias y SBOM (SPDX y CycloneDX) desde el commit entregado. |
+| `pruebas-aceptacion` | Deriva el plan y los casos de aceptación del manual de usuario; el cliente los ejecuta y firma. |
+| `notas-version` | Redacta las notas de versión para el cliente desde el historial de Git, los PR y los hallazgos. |
+| `guias-rapidas` | Condensa el manual de usuario en guías de una o dos páginas por rol, con sus mismas capturas. |
 
 ## Desarrollo
 

@@ -42,12 +42,12 @@ Core, in every formal delivery:
 
 Recommended, depending on the project. Propose them with a one-line reason each:
 
-- `pruebas-aceptacion`: the client will run formal acceptance tests.
-- `notas-version`: this delivery follows earlier ones, or there will be updates.
+- `pruebas-aceptacion`: the client will run formal acceptance tests (skill `pruebas-aceptacion`, cases derived from the user manual).
+- `notas-version`: this delivery follows earlier ones, or there will be updates (skill `notas-version`, written from the git history).
 - `manual-tecnico`: another team will maintain or extend the system (skill `manual-tecnico`, endpoints extracted with `handover extract api`).
 - `diccionario-datos`: there is a relational database (skill `diccionario-datos`, extracted with `handover extract schema`).
 - `dependencias-licencias`: the software is for commercial use, or the client asks for license compliance.
-- `guias-rapidas`: there are many non-technical users with clearly separated roles.
+- `guias-rapidas`: there are many non-technical users with clearly separated roles (skill `guias-rapidas`, derived from the user manual).
 
 Once the user approves, run `handover new <tipo>` for each document.
 
