@@ -32,12 +32,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: pnpm/action-setup@v4
-
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node }}
-          cache: pnpm
+
+      # pnpm/action-setup@v4 self-installs with an older pnpm that cannot read pnpm 11's
+      # pnpm-workspace.yaml (allowBuilds); install the exact version from packageManager instead.
+      - name: Install pnpm
+        run: npm install -g "$(node -p "require('./package.json').packageManager")"
 
       - name: Configure git identity (tests create commits)
         run: |
