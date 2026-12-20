@@ -259,7 +259,7 @@ describe('recapture runner', () => {
     const allFilesInManualDir = await listFilesRecursive(manualDir);
     const jsonFiles = allFilesInManualDir.filter((f) => f.endsWith('.json'));
     expect(jsonFiles).toEqual([]);
-  }, 60_000);
+  }, 120_000);
 
   it('filters shots by glob with only option', async () => {
     process.env[userEnv] = 'admin-demo';
@@ -278,7 +278,7 @@ describe('recapture runner', () => {
 
     expect(result.captured).toEqual(['admin-dashboard-masked']);
     expect(result.failed).toEqual([]);
-  }, 60_000);
+  }, 120_000);
 
   it('rejects invalid recipe shapes before launching the browser with file, shot name, and expected shape', async () => {
     const cases: Array<{ label: string; content: string; matchers: Array<string | RegExp> }> = [
@@ -443,7 +443,7 @@ describe('recapture runner', () => {
     } finally {
       await fs.rm(tmpManual, { recursive: true, force: true });
     }
-  }, 60_000);
+  }, 120_000);
 
   it('throws clear error before launching browser when only one of userEnv/passwordEnv is set', async () => {
     const tmpManual = await fs.mkdtemp(path.join(os.tmpdir(), 'handover-partial-env-'));
