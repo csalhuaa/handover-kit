@@ -1763,7 +1763,7 @@ export async function runExtract(args: string[], deps: CliDeps = {}): Promise<nu
     }
     const repoDir = path.resolve(configDir, pkg.manifest.delivery.source?.repo ?? '../..');
     try {
-      const { outPath, data } = extractSchema({
+      const { outPath, data } = await extractSchema({
         packageDir: configDir,
         repoDir,
         config: pkg.manifest.schema,

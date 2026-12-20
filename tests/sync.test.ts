@@ -117,7 +117,7 @@ describe('handover sync', () => {
   });
 
   it('skips schema with a reason (exit 0) when Docker is unavailable and runs the other extractors', async () => {
-    const { pkgDir } = setup('schema:\n  migrate: "echo hi"\n');
+    const { pkgDir } = setup('schema:\n  engine: docker\n  migrate: "echo hi"\n');
     const extractSchema = vi.fn();
     const a = capture();
     const code = await runCli(['sync', '--dir', pkgDir], {
@@ -129,6 +129,19 @@ describe('handover sync', () => {
     const text = a.out.join('\n');
     expect(text).toContain('schema: skipped (Docker is not available');
     expect(text).toContain('dependencies: extracted');
+  });
+
+  it('runs schema without Docker when the engine is pglite (default)', async () => {
+    const { pkgDir } = setup('schema:\n  migrate: "echo hi"\n');
+    const extractSchema = vi.fn().mockResolvedValue({ data: { commit: 'abcdef1234567', dirty: false } });
+    const a = capture();
+    const code = await runCli(['sync', '--only', 'schema', '--dir', pkgDir], {
+      io: a.io,
+      sync: { dockerAvailable: () => false, extractSchema },
+    });
+    expect(code).toBe(0);
+    expect(extractSchema).toHaveBeenCalledTimes(1);
+    expect(a.out.join('\n')).not.toContain('Docker is not available');
   });
 
   it('exits non-zero when a configured extractor fails', async () => {

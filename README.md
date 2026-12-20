@@ -23,7 +23,7 @@ El kit los resuelve así:
 - **Node.js ≥ 22.**
 - **PDF:** Microsoft Word (Windows), que actualiza índices y marcadores, o LibreOffice.
 - **Capturas:** Playwright Chromium (`npx playwright install chromium`).
-- **Esquema de base de datos (`extract schema`):** Docker en ejecución.
+- **Esquema de base de datos (`extract schema`):** nada que instalar por defecto (`schema.engine: pglite`, un Postgres embebido en Node). Docker solo si eliges `schema.engine: docker`; `psql` solo con `schema.urlEnv`.
 
 Comprueba tu entorno con `handover doctor`: indica qué falta y cómo resolverlo. Después, `handover init` pre-rellena `handover.yaml` con lo que el repositorio ya sabe (nombre y versión del producto, remoto sin credenciales, commit sugerido y pistas del stack) y lista lo que aún debes aportar.
 
@@ -77,7 +77,7 @@ Copia la carpeta `skills/` dentro del directorio de skills de tu agente. Cada sk
    handover new acta-entrega
    ```
 
-3. **Sincroniza los datos verificables** desde el commit entregado. `sync` vuelve a extraer solo lo que falta o cambió (dependencias, esquema, API), sugiere la configuración de lo que detecta sin configurar (con el fragmento exacto de `handover.yaml`), omite el esquema con aviso si Docker no está disponible y avisa de los resultados de pruebas de otro commit:
+3. **Sincroniza los datos verificables** desde el commit entregado. `sync` vuelve a extraer solo lo que falta o cambió (dependencias, esquema, API), sugiere la configuración de lo que detecta sin configurar (con el fragmento exacto de `handover.yaml`), omite el esquema con aviso solo si has elegido `schema.engine: docker` y Docker no está disponible, y avisa de los resultados de pruebas de otro commit:
 
    ```bash
    handover sync              # --dry-run para ver qué haría, --force para re-extraer, --only/--skip para elegir
@@ -141,7 +141,7 @@ delivery:
 documents:                      # el orden es el del acta de entrega
   - { type: manual-usuario, version: "1.0", status: draft }   # status: draft | review | final
 dependencies: { attention: [GPL-3.0-only], exclude: [apps/mobile] }
-schema: { migrate: "npx prisma migrate deploy", env: { DATABASE_URL: "{url}" } }   # o urlEnv
+schema: { migrate: "npx prisma migrate deploy", env: { DATABASE_URL: "{url}" } }   # engine: pglite (por defecto) | docker | url (urlEnv)
 api: { openapi: openapi.yaml, basePath: /api }   # archivo (relativo al repositorio) o URL
 ```
 
