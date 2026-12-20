@@ -62,6 +62,13 @@ import {
 import { parseManual } from './manual/parse.js';
 import { MissingImagesError, renderDocx } from './manual/render-docx.js';
 import { convertDocxToPdf, type PdfConvertResult } from './pdf/convert.js';
+import {
+  collectReferencedDiagrams,
+  ensureDiagrams,
+  listDiagramSourcesInDir,
+  type DiagramOutcome,
+  type DiagramRenderers,
+} from './diagrams/index.js';
 import { listRecipeShots, runRecapture } from './recapture/run.js';
 import type { RecaptureOptions, RecaptureResult } from './recapture/types.js';
 import {
@@ -81,6 +88,8 @@ export interface CliDeps {
   io?: CliIo;
   convertPdf?: (docxPath: string, pdfPath: string) => Promise<PdfConvertResult>;
   recapture?: (options: RecaptureOptions) => Promise<RecaptureResult>;
+  /** Diagram renderers (tests inject fakes; default: Playwright + mermaid, draw.io desktop). */
+  diagrams?: DiagramRenderers;
   templatePath?: string;
   sync?: SyncDeps;
   doctorProbes?: DoctorProbes;
@@ -1302,6 +1311,25 @@ export async function runBuild(args: string[], deps: CliDeps = {}): Promise<numb
       io.warn(cli.buildWarningsCount(lintResult.warnings.length));
     }
 
+    const diagramSources = collectReferencedDiagrams(doc.dir, parsed);
+    if (diagramSources.length > 0) {
+      const outcomes = await ensureDiagrams(diagramSources, {
+        locale: pkg.config.locale,
+        primaryColor: pkg.config.brand.primaryColor,
+        font: pkg.config.brand.font,
+        display: (abs) => path.relative(pkg.dir, abs).replace(/\\/g, '/'),
+        renderers: deps.diagrams,
+      });
+      for (const o of outcomes) if (o.status === 'stale-used' && o.message) io.warn(o.message);
+      const failedDiagrams = outcomes.filter((o) => o.status === 'failed');
+      if (failedDiagrams.length > 0) {
+        for (const o of failedDiagrams) if (o.message) io.error(o.message);
+        io.error(getStrings(pkg.config.locale).diagrams.buildFailed(failedDiagrams.length));
+        failed = true;
+        continue;
+      }
+    }
+
     const outPath = out
       ? path.resolve(out)
       : path.join(doc.dir, 'dist', getDocumentOutputFilename(doc, pkg.mode));
@@ -1331,6 +1359,81 @@ export async function runBuild(args: string[], deps: CliDeps = {}): Promise<numb
   }
 
   return failed ? 1 : 0;
+}
+
+export async function runDiagrams(args: string[], deps: CliDeps = {}): Promise<number> {
+  const io = deps.io ?? DEFAULT_IO;
+  let dir = DEFAULT_DIR;
+  let force = false;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    const cliEs = getStrings('es').cli;
+    if (arg === '--dir') {
+      const next = args[i + 1];
+      if (!next || next.startsWith('--')) throw new Error(cliEs.optionRequiresArg('--dir'));
+      dir = next;
+      i++;
+    } else if (arg.startsWith('--dir=')) {
+      dir = arg.slice('--dir='.length);
+    } else if (arg === '--force') {
+      force = true;
+    } else if (arg === '--help' || arg === '-h') {
+      io.log(cliEs.usage);
+      return 0;
+    } else {
+      throw new Error(cliEs.unknownOption('diagrams', arg));
+    }
+  }
+
+  const configDir = path.resolve(dir);
+  const pkg = loadPackage(configDir);
+  warnIfLegacy(pkg, io);
+  const d = getStrings(pkg.config.locale).diagrams;
+  const pkgData = loadPackageData(pkg);
+  const display = (abs: string) => path.relative(pkg.dir, abs).replace(/\\/g, '/');
+
+  const sources = new Set<string>();
+  for (const doc of pkg.documents) {
+    const source = loadDocumentSource(doc.dir, doc.relDir);
+    if (!source) continue;
+    try {
+      const { parsed } = prepareDocument(pkg, doc, source, pkgData);
+      collectReferencedDiagrams(doc.dir, parsed).forEach((s) => sources.add(s));
+    } catch (err) {
+      io.error(err instanceof Error ? err.message : String(err));
+    }
+    listDiagramSourcesInDir(doc.dir).forEach((s) => sources.add(s));
+  }
+  if (sources.size === 0) {
+    io.log(d.noDiagrams);
+    return 0;
+  }
+
+  const outcomes: DiagramOutcome[] = await ensureDiagrams([...sources].sort(), {
+    locale: pkg.config.locale,
+    primaryColor: pkg.config.brand.primaryColor,
+    font: pkg.config.brand.font,
+    force,
+    display,
+    renderers: deps.diagrams,
+  });
+  let rendered = 0;
+  let cached = 0;
+  let problems = 0;
+  for (const o of outcomes) {
+    if (o.status === 'rendered') {
+      rendered++;
+      io.log(d.rendered(display(o.source)));
+    } else if (o.status === 'cached') {
+      cached++;
+      io.log(d.cached(display(o.source)));
+    } else {
+      problems++;
+      if (o.message) io.error(o.message);
+    }
+  }
+  io.log(d.summary(rendered, cached, problems));
+  return problems > 0 ? 1 : 0;
 }
 
 export async function runRecaptureCommand(args: string[], deps: CliDeps = {}): Promise<number> {
@@ -2014,6 +2117,8 @@ export async function runCli(argv: string[], deps: CliDeps = {}): Promise<number
         return await runBuild(rest, deps);
       case 'recapture':
         return await runRecaptureCommand(rest, deps);
+      case 'diagrams':
+        return await runDiagrams(rest, deps);
       case 'results':
         return await runResults(rest, deps);
       case 'extract':

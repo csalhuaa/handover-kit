@@ -35,7 +35,9 @@ La estructura se obtuvo aplicando las migraciones del repositorio en una base de
 
 ## 5. Relaciones entre tablas
 
-<!-- guía: La tabla de claves foráneas se genera sola. Si cuenta con un diagrama entidad-relación, agréguelo aquí como figura. -->
+<!-- guía: El diagrama entidad-relación (solo claves primarias y foráneas, para que sea legible) y la tabla de claves foráneas se generan solos. Si hay más de 25 tablas se genera un diagrama por grupo de notes/schema.yaml; defina grupos para ello. El diagrama se dibuja con "handover diagrams" (o al compilar); confirme en git los PNG generados. -->
+
+[[ESQUEMA diagrama]]
 
 [[ESQUEMA relaciones]]
 

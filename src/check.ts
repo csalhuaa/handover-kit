@@ -66,7 +66,8 @@ import {
   lintManual,
 } from './manual/lint.js';
 import { parseManual } from './manual/parse.js';
-import { resolveFigureImagePath, type ParsedManual } from './manual/parse.js';
+import { collectReferencedDiagrams, diagramMetaPath, diagramState, isDiagramSource } from './diagrams/index.js';
+import { resolveFigureImagePath, resolveFigureSourcePath, type ParsedManual } from './manual/parse.js';
 import { sameCodeTree } from './git.js';
 import {
   RESULTS_DIRNAME,
@@ -104,6 +105,7 @@ function fixHintFor(issue: CheckIssue, locale: Locale): string | undefined {
     return 'handover sync --force';
   }
   if (code === 'doc-not-built' || code === 'doc-stale') return 'handover build --all';
+  if (code === 'diagram-stale') return getStrings(locale).diagrams.checkFix;
   if (area === 'results' && (code === 'result-commit-mismatch' || code === 'result-dirty')) {
     const name = file?.match(/([^/\\]+)\.json$/)?.[1];
     return code === 'result-dirty' ? hints.resultCommitOutside(name) : hints.resultsImport(name);
@@ -544,6 +546,11 @@ export function collectDocumentInputs(
       if (block.type === 'figure') {
         for (const img of block.images) {
           addFile(resolveFigureImagePath(doc.dir, img.path));
+          const figSource = resolveFigureSourcePath(doc.dir, img.path);
+          if (isDiagramSource(figSource)) {
+            addFile(figSource);
+            addFile(diagramMetaPath(figSource));
+          }
         }
       }
     }
@@ -728,9 +735,13 @@ function detectStaleOutput(
     for (const block of parsed.blocks) {
       if (block.type === 'figure') {
         for (const img of block.images) {
-          const abs = resolveFigureImagePath(doc.dir, img.path);
-          if (fs.existsSync(abs) && fs.statSync(abs).isFile()) {
-            figureAbsFiles.push(abs);
+          for (const abs of [
+            resolveFigureImagePath(doc.dir, img.path),
+            resolveFigureSourcePath(doc.dir, img.path),
+          ]) {
+            if (fs.existsSync(abs) && fs.statSync(abs).isFile()) {
+              figureAbsFiles.push(abs);
+            }
           }
         }
       }
@@ -1460,6 +1471,23 @@ export async function checkPackage(options: CheckPackageOptions): Promise<CheckR
 
     // Rule 6: unresolved variables and unknown blocks (reuse build resolver without rendering)
     const { resolvedMarkdown, parsed, varIssues, blockIssues } = prepared;
+
+    // Rule 6a: rendered diagram images must match their sources (.mmd/.drawio)
+    for (const diagramSource of collectReferencedDiagrams(doc.dir, parsed)) {
+      const state = diagramState(diagramSource);
+      if (state === 'fresh') continue;
+      const rel = path.relative(pkg.dir, diagramSource).replace(/\\/g, '/');
+      issues.push({
+        code: 'diagram-stale',
+        level: final ? 'error' : 'warning',
+        area: doc.type,
+        file: rel,
+        message:
+          state === 'missing'
+            ? strings.diagrams.checkMissing(path.basename(diagramSource))
+            : strings.diagrams.checkStale(path.basename(diagramSource)),
+      });
+    }
 
     for (const err of varIssues) {
       issues.push({

@@ -431,6 +431,27 @@ export interface RecaptureStrings {
   roleMissingCredentialPair: (roleId: string, roleName: string, missingField: string) => string;
 }
 
+export interface DiagramsStrings {
+  drawioMissing: (name: string) => string;
+  chromiumMissing: (name: string) => string;
+  renderFailed: (name: string, tool: string, detail: string) => string;
+  staleUsed: (name: string, detail: string) => string;
+  sourceMissing: (name: string) => string;
+  buildFailed: (count: number) => string;
+  rendered: (name: string) => string;
+  cached: (name: string) => string;
+  noDiagrams: string;
+  summary: (rendered: number, cached: number, problems: number) => string;
+  checkStale: (name: string) => string;
+  checkMissing: (name: string) => string;
+  checkFix: string;
+  doctorOk: (bin: string) => string;
+  doctorMissing: string;
+  erCaption: (title: string | null) => string;
+  erTooLarge: (tables: number, max: number) => string;
+  erEmpty: string;
+}
+
 export interface I18nStrings {
   tocTitle: string;
   figuresTitle: string;
@@ -469,6 +490,7 @@ export interface I18nStrings {
   lint: LintStrings;
   recapture: RecaptureStrings;
   sync: SyncStrings;
+  diagrams: DiagramsStrings;
   cli: CliStrings;
 }
 
@@ -710,7 +732,7 @@ const STRINGS: Record<Locale, I18nStrings> = {
         missingDepsData:
           'No existe data/dependencies.json. Ejecute "handover extract dependencies" antes de compilar este bloque.',
         invalidSchemaArg: (raw) =>
-          `Argumento inválido en "${raw}". Use resumen, tablas, tabla=<nombre>, funciones o relaciones.`,
+          `Argumento inválido en "${raw}". Use resumen, tablas, tabla=<nombre>, funciones, relaciones o diagrama.`,
         unknownSchemaTable: (table) => `La tabla "${table}" no existe en data/schema.json.`,
         ambiguousSchemaTable: (table) =>
           `El nombre de tabla "${table}" es ambiguo (existe en varios esquemas). Use <esquema>.${table}.`,
@@ -935,6 +957,34 @@ const STRINGS: Record<Locale, I18nStrings> = {
       roleMissingCredentialPair: (roleId, roleName, missingField) =>
         `El rol "${roleId}" (${roleName}) debe definir tanto "userEnv" como "passwordEnv" en app.roles (falta "${missingField}").`,
     },
+    diagrams: {
+      drawioMissing: (name) =>
+        `No se puede generar "${name}": draw.io desktop no está instalado. Instálelo (https://github.com/jgraph/drawio-desktop/releases) o confirme en git el PNG renderizado ("${name}.png" y su ".png.json") desde un equipo que lo tenga.`,
+      chromiumMissing: (name) =>
+        `No se puede generar "${name}": falta Playwright Chromium. Ejecute "npx playwright install chromium" o confirme en git el PNG renderizado desde un equipo que lo tenga.`,
+      renderFailed: (name, tool, detail) => `No se pudo generar "${name}" con ${tool}:\n${detail}`,
+      staleUsed: (name, detail) =>
+        `El diagrama "${name}" cambió pero no se pudo volver a generar; se usa la imagen anterior, que puede estar desactualizada.\n${detail}`,
+      sourceMissing: (name) => `No existe el diagrama fuente "${name}".`,
+      buildFailed: (count) => `Compilación abortada: ${count} diagrama(s) sin imagen.`,
+      rendered: (name) => `generado  ${name}`,
+      cached: (name) => `vigente   ${name}`,
+      noDiagrams: 'No hay diagramas (.mmd/.drawio) en el paquete.',
+      summary: (rendered, cached, problems) =>
+        `Diagramas: ${rendered} generado(s), ${cached} vigente(s), ${problems} con problemas.`,
+      checkStale: (name) =>
+        `El diagrama "${name}" cambió desde que se generó su imagen: la imagen está desactualizada.`,
+      checkMissing: (name) => `El diagrama "${name}" no tiene imagen generada (${name}.png).`,
+      checkFix: 'handover diagrams',
+      doctorOk: (bin) => `draw.io desktop disponible (${bin})`,
+      doctorMissing:
+        'draw.io desktop no instalado (solo para diagramas .drawio; los Mermaid no lo necesitan). Instálelo o confirme en git los PNG ya generados',
+      erCaption: (title) =>
+        title ? `Diagrama entidad-relación: ${title}` : 'Diagrama entidad-relación de la base de datos',
+      erTooLarge: (tables, max) =>
+        `El esquema tiene ${tables} tablas (más de ${max}): un solo diagrama sería ilegible. Defina grupos en notes/schema.yaml para generar un diagrama por área.`,
+      erEmpty: 'No hay tablas extraídas para generar el diagrama entidad-relación.',
+    },
     sync: {
       line: {
         'up-to-date': (n) => `  ${n}: al día`,
@@ -1124,6 +1174,7 @@ Comandos:
   lint [<tipo>] [--dir docs/handover] [--refs] [--verbose]  Valida documento(s), variables, imágenes y estructura
   build [<tipo>] [--all] [--dir docs/handover] [--out <ruta>] [--no-pdf]
                                                             Compila documento(s) a Word (.docx) y PDF
+  diagrams [--dir docs/handover] [--force]                  Genera las imágenes de los diagramas (.mmd/.drawio) desactualizados
   recapture [<tipo>] [--dir docs/handover] [--only <glob>] [--role <id>] [--headed]
                                                             Ejecuta las recetas de captura
   results import <nombre> <archivo> [--commit <sha>] [--dir docs/handover]
@@ -1356,7 +1407,7 @@ Comandos:
         missingDepsData:
           'data/dependencies.json does not exist. Run "handover extract dependencies" before building this block.',
         invalidSchemaArg: (raw) =>
-          `Invalid argument in "${raw}". Use summary, tables, table=<name>, functions or relations.`,
+          `Invalid argument in "${raw}". Use summary, tables, table=<name>, functions, relations or diagram.`,
         unknownSchemaTable: (table) => `Table "${table}" does not exist in data/schema.json.`,
         ambiguousSchemaTable: (table) =>
           `Table name "${table}" is ambiguous (exists in multiple schemas). Use <schema>.${table}.`,
@@ -1581,6 +1632,34 @@ Comandos:
       roleMissingCredentialPair: (roleId, roleName, missingField) =>
         `Role "${roleId}" (${roleName}) must define both "userEnv" and "passwordEnv" in app.roles (missing "${missingField}").`,
     },
+    diagrams: {
+      drawioMissing: (name) =>
+        `Cannot render "${name}": draw.io desktop is not installed. Install it (https://github.com/jgraph/drawio-desktop/releases) or commit the rendered PNG ("${name}.png" and its ".png.json") from a machine that has it.`,
+      chromiumMissing: (name) =>
+        `Cannot render "${name}": Playwright Chromium is missing. Run "npx playwright install chromium" or commit the rendered PNG from a machine that has it.`,
+      renderFailed: (name, tool, detail) => `Could not render "${name}" with ${tool}:\n${detail}`,
+      staleUsed: (name, detail) =>
+        `Diagram "${name}" changed but could not be re-rendered; the previous image is used and may be out of date.\n${detail}`,
+      sourceMissing: (name) => `Diagram source "${name}" does not exist.`,
+      buildFailed: (count) => `Build aborted: ${count} diagram(s) without an image.`,
+      rendered: (name) => `rendered  ${name}`,
+      cached: (name) => `current   ${name}`,
+      noDiagrams: 'There are no diagrams (.mmd/.drawio) in the package.',
+      summary: (rendered, cached, problems) =>
+        `Diagrams: ${rendered} rendered, ${cached} current, ${problems} with problems.`,
+      checkStale: (name) =>
+        `Diagram "${name}" changed since its image was rendered: the image is out of date.`,
+      checkMissing: (name) => `Diagram "${name}" has no rendered image (${name}.png).`,
+      checkFix: 'handover diagrams',
+      doctorOk: (bin) => `draw.io desktop available (${bin})`,
+      doctorMissing:
+        'draw.io desktop not installed (only needed for .drawio diagrams; Mermaid does not need it). Install it or commit the rendered PNGs',
+      erCaption: (title) =>
+        title ? `Entity-relationship diagram: ${title}` : 'Entity-relationship diagram of the database',
+      erTooLarge: (tables, max) =>
+        `The schema has ${tables} tables (more than ${max}): a single diagram would be unreadable. Define groups in notes/schema.yaml to generate one diagram per area.`,
+      erEmpty: 'No extracted tables to build the entity-relationship diagram from.',
+    },
     sync: {
       line: {
         'up-to-date': (n) => `  ${n}: up to date`,
@@ -1770,6 +1849,7 @@ Commands:
   lint [<type>] [--dir docs/handover] [--refs] [--verbose]  Validate document(s), variables, images, and structure
   build [<type>] [--all] [--dir docs/handover] [--out <path>] [--no-pdf]
                                                             Compile document(s) to Word (.docx) and PDF
+  diagrams [--dir docs/handover] [--force]                  Render the images of outdated diagrams (.mmd/.drawio)
   recapture [<type>] [--dir docs/handover] [--only <glob>] [--role <id>] [--headed]
                                                             Run Playwright capture recipes
   results import <name> <file> [--commit <sha>] [--dir docs/handover]
