@@ -48,6 +48,8 @@ jobs:
           git config --global init.defaultBranch main
 
       - run: pnpm install --frozen-lockfile
+      # Screenshot (recapture) and Mermaid diagram tests drive a real Chromium.
+      - run: pnpm exec playwright install --with-deps chromium
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm build

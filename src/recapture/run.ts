@@ -163,7 +163,7 @@ async function loadRecipes(manualDir: string, locale: Locale = 'en'): Promise<Lo
   const loaded: LoadedRecipe[] = [];
 
   for (const filePath of files) {
-    const mod = (await import(pathToFileURL(filePath).href)) as { default?: unknown };
+    const mod = (await import(pathToFileURL(await fs.realpath(filePath)).href)) as { default?: unknown };
     const parsed = captureRecipeSchema.safeParse(mod.default);
     if (!parsed.success) {
       throw new Error(formatRecipeValidationError(filePath, mod.default, parsed.error, locale));
@@ -184,7 +184,7 @@ async function loadLoginFn(manualDir: string): Promise<LoginFn> {
     );
   }
 
-  const mod = (await import(pathToFileURL(loginPath).href)) as { login?: LoginFn };
+  const mod = (await import(pathToFileURL(await fs.realpath(loginPath)).href)) as { login?: LoginFn };
   if (typeof mod.login !== 'function') {
     throw new Error(
       `Invalid login recipe "${loginPath}": must export a "login(page, { user, password })" function.`,
