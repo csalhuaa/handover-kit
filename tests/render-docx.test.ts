@@ -923,3 +923,185 @@ Texto.
     expect(tocHeadingPara![0]).not.toContain('<w:b/>');
   });
 });
+
+const W_NS = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+const R_NS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+const TINY_PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+  'base64',
+);
+
+async function buildReferenceWithHeaders(opts?: {
+  titlePg?: boolean;
+  withFirst?: boolean;
+  heading1Color?: string | null;
+  onlyFooter?: boolean;
+}): Promise<Buffer> {
+  const zip = new JSZip();
+  const h1Color = opts?.heading1Color === undefined ? '8B0000' : opts.heading1Color;
+  zip.file(
+    'word/styles.xml',
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:styles xmlns:w="${W_NS}">
+  <w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>
+  <w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:basedOn w:val="Normal"/>
+    <w:rPr>${h1Color ? `<w:color w:val="${h1Color}"/>` : ''}<w:sz w:val="32"/></w:rPr></w:style>
+</w:styles>`,
+  );
+  const headerRefs = opts?.onlyFooter
+    ? ''
+    : `<w:headerReference w:type="default" r:id="rId10"/>${opts?.withFirst ? '<w:headerReference w:type="first" r:id="rId12"/>' : ''}`;
+  const footerRefs = `<w:footerReference w:type="default" r:id="rId11"/>${opts?.withFirst ? '<w:footerReference w:type="first" r:id="rId13"/>' : ''}`;
+  zip.file(
+    'word/document.xml',
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="${W_NS}" xmlns:r="${R_NS}"><w:body>
+<w:sectPr>${headerRefs}${footerRefs}<w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1417" w:right="1417" w:bottom="1417" w:left="1417" w:header="708" w:footer="708" w:gutter="0"/>${opts?.titlePg ? '<w:titlePg/>' : ''}</w:sectPr>
+</w:body></w:document>`,
+  );
+  zip.file(
+    'word/_rels/document.xml.rels',
+    `<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId10" Type="${R_NS}/header" Target="header1.xml"/>
+<Relationship Id="rId11" Type="${R_NS}/footer" Target="footer1.xml"/>
+<Relationship Id="rId12" Type="${R_NS}/header" Target="header2.xml"/>
+<Relationship Id="rId13" Type="${R_NS}/footer" Target="footer2.xml"/>
+</Relationships>`,
+  );
+  zip.file(
+    'word/header1.xml',
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:hdr xmlns:w="${W_NS}" xmlns:r="${R_NS}"><w:p><w:r><w:t>ENCABEZADO CLIENTE</w:t></w:r><w:r><w:drawing><a:blip xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" r:embed="rId1"/></w:drawing></w:r></w:p></w:hdr>`,
+  );
+  zip.file(
+    'word/_rels/header1.xml.rels',
+    `<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${R_NS}/image" Target="media/logo-cliente.png"/></Relationships>`,
+  );
+  zip.file('word/media/logo-cliente.png', TINY_PNG);
+  zip.file(
+    'word/header2.xml',
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:hdr xmlns:w="${W_NS}"><w:p><w:r><w:t>PRIMERA PAGINA</w:t></w:r></w:p></w:hdr>`,
+  );
+  zip.file(
+    'word/footer1.xml',
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:ftr xmlns:w="${W_NS}"><w:p><w:r><w:t xml:space="preserve">Pie cliente - </w:t></w:r><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> PAGE </w:instrText></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p></w:ftr>`,
+  );
+  zip.file(
+    'word/footer2.xml',
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:ftr xmlns:w="${W_NS}"><w:p><w:r><w:t>PIE PRIMERA</w:t></w:r></w:p></w:ftr>`,
+  );
+  return zip.generateAsync({ type: 'nodebuffer' });
+}
+
+async function renderWithReference(
+  refBuffer: Buffer,
+  brandExtra: Record<string, unknown> = {},
+): Promise<JSZip> {
+  const tmpDir = makeTempDir();
+  fs.writeFileSync(path.join(tmpDir, 'ref.docx'), refBuffer);
+  const baseConfig = loadConfig(path.join(FIXTURE_DIR, 'handover.config.yaml'));
+  const config = {
+    ...baseConfig,
+    brand: { ...baseConfig.brand, logo: undefined, referenceDoc: 'ref.docx', ...brandExtra },
+  };
+  const manual = parseManual('# Manual\n\n## 1. Intro\n\nTexto.\n\nTabla: Datos\n| A | B |\n|---|---|\n| 1 | 2 |\n');
+  const buffer = await renderDocx({ manual, config, manualDir: MANUAL_DIR, configDir: tmpDir });
+  return JSZip.loadAsync(buffer);
+}
+
+describe('renderDocx with reference headers and footers', () => {
+  it('copies reference header/footer parts, rels and media and points the body section to them', async () => {
+    const zip = await renderWithReference(await buildReferenceWithHeaders());
+    const docXml = await zip.file('word/document.xml')!.async('string');
+    const rels = await zip.file('word/_rels/document.xml.rels')!.async('string');
+    const types = await zip.file('[Content_Types].xml')!.async('string');
+
+    const header = await zip.file('word/refheader1.xml')!.async('string');
+    expect(header).toContain('ENCABEZADO CLIENTE');
+    const footer = await zip.file('word/reffooter2.xml')!.async('string');
+    expect(footer).toContain('PAGE');
+
+    // media + header rels rewritten to the copied image
+    const hdrRels = await zip.file('word/_rels/refheader1.xml.rels')!.async('string');
+    const target = hdrRels.match(/Target="(media\/[^"]+)"/)![1];
+    expect(zip.file(`word/${target}`)).not.toBeNull();
+    expect(Buffer.from(await zip.file(`word/${target}`)!.async('uint8array')).equals(TINY_PNG)).toBe(true);
+
+    // document rels + content types
+    expect(rels).toContain('Target="refheader1.xml"');
+    expect(rels).toContain('Target="reffooter2.xml"');
+    expect(types).toContain('PartName="/word/refheader1.xml"');
+    expect(types).toContain('PartName="/word/reffooter2.xml"');
+
+    // body (last) section references them; our own default header is gone from that section
+    const sects = [...docXml.matchAll(/<w:sectPr\b[\s\S]*?<\/w:sectPr>/g)].map((m) => m[0]);
+    expect(sects).toHaveLength(2);
+    const bodySect = sects[1];
+    const hid = rels.match(/Id="([^"]+)"[^>]*Target="refheader1.xml"/)![1];
+    const fid = rels.match(/Id="([^"]+)"[^>]*Target="reffooter2.xml"/)![1];
+    expect(bodySect).toContain(`<w:headerReference w:type="default" r:id="${hid}"/>`);
+    expect(bodySect).toContain(`<w:footerReference w:type="default" r:id="${fid}"/>`);
+    expect(bodySect.match(/<w:headerReference/g)).toHaveLength(1);
+    // cover has no header and no titlePg when the reference does not use it
+    expect(sects[0]).not.toContain('Reference');
+    expect(sects[0]).not.toContain('titlePg');
+  });
+
+  it('respects titlePg and the first-page header/footer on the cover section', async () => {
+    const zip = await renderWithReference(await buildReferenceWithHeaders({ titlePg: true, withFirst: true }));
+    const docXml = await zip.file('word/document.xml')!.async('string');
+    const sects = [...docXml.matchAll(/<w:sectPr\b[\s\S]*?<\/w:sectPr>/g)].map((m) => m[0]);
+    expect(sects[0]).toContain('<w:titlePg/>');
+    expect(sects[0]).toMatch(/<w:headerReference w:type="first"/);
+    expect(sects[0]).toMatch(/<w:footerReference w:type="first"/);
+    expect(sects[1]).not.toContain('titlePg');
+    expect(sects[1]).not.toContain('w:type="first"');
+    const first = await zip.file('word/refheader2.xml')!.async('string');
+    expect(first).toContain('PRIMERA PAGINA');
+  });
+
+  it('keeps the generated header when the reference only defines a footer', async () => {
+    const zip = await renderWithReference(await buildReferenceWithHeaders({ onlyFooter: true }));
+    const docXml = await zip.file('word/document.xml')!.async('string');
+    const sects = [...docXml.matchAll(/<w:sectPr\b[\s\S]*?<\/w:sectPr>/g)].map((m) => m[0]);
+    const rels = await zip.file('word/_rels/document.xml.rels')!.async('string');
+    expect(sects[1]).toContain('<w:footerReference');
+    expect(rels).toContain('Target="reffooter1.xml"');
+    const ownHeaderId = rels.match(/Id="([^"]+)"[^>]*Target="header1.xml"/)![1];
+    expect(sects[1]).toContain(`<w:headerReference w:type="default" r:id="${ownHeaderId}"/>`);
+    expect(zip.file('word/refheader1.xml')).toBeNull();
+  });
+
+  it('does not copy headers when brand.referenceHeaders is false', async () => {
+    const zip = await renderWithReference(await buildReferenceWithHeaders(), { referenceHeaders: false });
+    expect(Object.keys(zip.files).some((f) => f.includes('refheader') || f.includes('reffooter'))).toBe(false);
+    expect(await zip.file('word/footer1.xml')!.async('string')).toContain('Página');
+  });
+});
+
+describe('table header color resolution', () => {
+  it('uses the reference Heading1 color, then brand.tableHeaderColor overrides it', async () => {
+    const withRef = await renderWithReference(await buildReferenceWithHeaders());
+    expect(await withRef.file('word/document.xml')!.async('string')).toContain('w:fill="8B0000"');
+
+    const explicit = await renderWithReference(await buildReferenceWithHeaders(), {
+      tableHeaderColor: '#112233',
+    });
+    expect(await explicit.file('word/document.xml')!.async('string')).toContain('w:fill="112233"');
+  });
+
+  it('falls back to primaryColor when the reference Heading1 has no color, and without reference', async () => {
+    const noColor = await renderWithReference(await buildReferenceWithHeaders({ heading1Color: null }));
+    expect(await noColor.file('word/document.xml')!.async('string')).toContain('w:fill="2B547E"');
+
+    const config = loadConfig(path.join(FIXTURE_DIR, 'handover.config.yaml'));
+    const buffer = await renderDocx({
+      manual: parseManual('# M\n\n## 1. A\n\nTabla: D\n| A | B |\n|---|---|\n| 1 | 2 |\n'),
+      config,
+      manualDir: MANUAL_DIR,
+      configDir: FIXTURE_DIR,
+    });
+    const zip = await JSZip.loadAsync(buffer);
+    expect(await zip.file('word/document.xml')!.async('string')).toContain('w:fill="2B547E"');
+  });
+});

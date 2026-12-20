@@ -623,7 +623,9 @@ locale: es                    # es | en: textos del documento («Figura», «Tab
 brand:
   primaryColor: "#1F3A5F"     # títulos y encabezados de tabla (hex de 6 dígitos)
   # logo: assets/logo.png     # opcional; ruta relativa a docs/handover/
-  # referenceDoc: assets/plantilla-cliente.docx  # opcional; reutiliza estilos y márgenes de un .docx/.dotx
+  # referenceDoc: assets/plantilla-cliente.docx  # opcional; reutiliza estilos, márgenes, encabezados y pies de un .docx/.dotx
+  # referenceHeaders: true      # false = no copiar encabezados y pies de la plantilla
+  # tableHeaderColor: "#1F3A5F" # relleno del encabezado de tabla (por defecto: color de Título 1 de la plantilla o primaryColor)
   font: Calibri
 app:
   baseUrl: http://localhost:3000
@@ -676,6 +678,12 @@ export function buildManifestYamlFromLegacy(config: HandoverConfig): string {
   }
   if (config.brand.referenceDoc) {
     brandObj.referenceDoc = config.brand.referenceDoc;
+  }
+  if (config.brand.referenceHeaders !== undefined) {
+    brandObj.referenceHeaders = config.brand.referenceHeaders;
+  }
+  if (config.brand.tableHeaderColor) {
+    brandObj.tableHeaderColor = config.brand.tableHeaderColor;
   }
   brandObj.font = config.brand.font;
 

@@ -68,6 +68,7 @@ import {
   formatResultDate,
   importTestResults,
   loadAllResults,
+  runTestCommand,
   type StoredTestResult,
 } from './results.js';
 
@@ -1705,6 +1706,136 @@ export async function runResults(args: string[], deps: CliDeps = {}): Promise<nu
   return 0;
 }
 
+function parseTestArgs(
+  args: string[],
+  locale: Locale,
+): {
+  name?: string;
+  report?: string;
+  cwd?: string;
+  dir: string;
+  allowDirty: boolean;
+  command: string[];
+  help: boolean;
+} {
+  const cli = getStrings(locale).cli;
+  const sep = args.indexOf('--');
+  const own = sep === -1 ? args : args.slice(0, sep);
+  const command = sep === -1 ? [] : args.slice(sep + 1);
+  let dir = DEFAULT_DIR;
+  let report: string | undefined;
+  let cwd: string | undefined;
+  let allowDirty = false;
+  let help = false;
+  const positional: string[] = [];
+
+  const valueOf = (flag: string, i: number): string => {
+    const next = own[i + 1];
+    if (!next || next.startsWith('--')) throw new Error(cli.optionRequiresArg(flag));
+    return next;
+  };
+  for (let i = 0; i < own.length; i++) {
+    const arg = own[i];
+    if (arg === '--dir') {
+      dir = valueOf('--dir', i);
+      i++;
+    } else if (arg.startsWith('--dir=')) {
+      dir = arg.slice('--dir='.length);
+    } else if (arg === '--report') {
+      report = valueOf('--report', i);
+      i++;
+    } else if (arg.startsWith('--report=')) {
+      report = arg.slice('--report='.length);
+    } else if (arg === '--cwd') {
+      cwd = valueOf('--cwd', i);
+      i++;
+    } else if (arg.startsWith('--cwd=')) {
+      cwd = arg.slice('--cwd='.length);
+    } else if (arg === '--allow-dirty') {
+      allowDirty = true;
+    } else if (arg === '--help' || arg === '-h') {
+      help = true;
+    } else if (arg.startsWith('-')) {
+      throw new Error(cli.unknownOption('test', arg));
+    } else {
+      positional.push(arg);
+    }
+  }
+  if (positional.length > 1) throw new Error(cli.unknownOption('test', positional[1]));
+
+  return {
+    name: positional[0],
+    ...(report ? { report } : {}),
+    ...(cwd ? { cwd } : {}),
+    dir,
+    allowDirty,
+    command,
+    help,
+  };
+}
+
+export async function runTest(args: string[], deps: CliDeps = {}): Promise<number> {
+  const io = deps.io ?? DEFAULT_IO;
+  const { name, report, cwd, dir, allowDirty, command, help } = parseTestArgs(args, 'es');
+  if (help) {
+    io.log(getStrings('es').cli.usage);
+    return 0;
+  }
+
+  const configDir = path.resolve(dir);
+  const locale = detectLocaleFromDir(configDir);
+  const rStrings = getStrings(locale).results;
+
+  if (!name) {
+    io.error(rStrings.testUsage);
+    return 1;
+  }
+  if (command.length === 0) {
+    io.error(rStrings.testCommandRequired);
+    return 1;
+  }
+  if (!report) {
+    io.error(rStrings.testReportRequired);
+    return 1;
+  }
+
+  const pkg = loadPackage(configDir);
+  if (pkg.mode !== 'manifest' || !pkg.manifest) {
+    io.error(getStrings(pkg.config.locale).cli.resultsRequiresManifest);
+    return 1;
+  }
+
+  const repoDir = path.resolve(configDir, pkg.manifest.delivery.source?.repo ?? '../..');
+  const strings = getStrings(pkg.config.locale).results;
+  const { outPath, result, exitCode } = await runTestCommand({
+    packageDir: configDir,
+    name,
+    command,
+    report,
+    repoDir,
+    ...(cwd ? { cwd: path.resolve(cwd) } : {}),
+    allowDirty,
+    locale: pkg.config.locale,
+    onStart: (line, where) => io.log(strings.testStarting(line, where)),
+  });
+
+  io.log(
+    strings.imported(
+      result.name,
+      result.format,
+      outPath,
+      result,
+      result.commit.slice(0, 7),
+      result.dirty,
+    ),
+  );
+  if (exitCode !== 0) {
+    io.warn(strings.testNonZeroExit(exitCode ?? -1));
+    return 1;
+  }
+  return 0;
+}
+
 export async function runExtract(args: string[], deps: CliDeps = {}): Promise<number> {
   const io = deps.io ?? DEFAULT_IO;
   const { subcommand, dir, spdx, cyclonedx, from, help } = parseExtractArgs(args, 'es');
@@ -1990,7 +2121,9 @@ export async function runCli(argv: string[], deps: CliDeps = {}): Promise<number
     return 0;
   }
 
-  if (rest.includes('--help') || rest.includes('-h')) {
+  // For `test`, anything after `--` belongs to the user's command (it may contain its own --help).
+  const ownRest = command === 'test' && rest.includes('--') ? rest.slice(0, rest.indexOf('--')) : rest;
+  if (ownRest.includes('--help') || ownRest.includes('-h')) {
     const own = usageForCommand(command, defaultCli.usage);
     if (own) {
       io.log(own);
@@ -2016,6 +2149,8 @@ export async function runCli(argv: string[], deps: CliDeps = {}): Promise<number
         return await runRecaptureCommand(rest, deps);
       case 'results':
         return await runResults(rest, deps);
+      case 'test':
+        return await runTest(rest, deps);
       case 'extract':
         return await runExtract(rest, deps);
       case 'sync':

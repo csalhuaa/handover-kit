@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
@@ -26,6 +26,13 @@ export const storedTestResultSchema = z.object({
   dirty: z.boolean(),
   dirtyFiles: z.array(z.string()).max(20).optional(),
   importedAt: z.string().min(1),
+  /** How the result was produced: `handover test` ran the command itself; `import` was imported by hand. */
+  runner: z.enum(['import', 'handover test']).optional(),
+  command: z.string().optional(),
+  exitCode: z.number().int().nullable().optional(),
+  startedAt: z.string().optional(),
+  /** Wall-clock duration of the whole test command (not just the test time in the report). */
+  runDurationMs: z.number().int().nonnegative().optional(),
 });
 
 export type StoredTestResult = z.infer<typeof storedTestResultSchema>;
@@ -434,6 +441,15 @@ export interface ImportTestResultsOptions {
   importedAt?: string;
   /** Attribute the results to this commit instead of the repository HEAD. */
   commit?: string;
+  /** Git state already read by the caller (for example before running the tests). */
+  git?: { commit: string; dirty: boolean; dirtyFiles?: string[] };
+  /** Provenance of a result produced by `handover test`. */
+  run?: {
+    command: string;
+    exitCode: number | null;
+    startedAt: string;
+    durationMs: number;
+  };
 }
 
 export function importTestResults(
@@ -455,7 +471,9 @@ export function importTestResults(
   const sourceFile = path.basename(resolvedFile);
   const counts = parseTestResults(content, sourceFile, locale);
   let git: { commit: string; dirty: boolean; dirtyFiles?: string[] };
-  if (options.commit) {
+  if (options.git) {
+    git = options.git;
+  } else if (options.commit) {
     let full: string | null = null;
     if (!options.commit.startsWith('-')) {
       try {
@@ -488,6 +506,15 @@ export function importTestResults(
     dirty: git.dirty,
     ...(git.dirtyFiles && git.dirtyFiles.length > 0 ? { dirtyFiles: git.dirtyFiles } : {}),
     importedAt: options.importedAt ?? new Date().toISOString(),
+    runner: options.run ? 'handover test' : 'import',
+    ...(options.run
+      ? {
+          command: options.run.command,
+          exitCode: options.run.exitCode,
+          startedAt: options.run.startedAt,
+          runDurationMs: Math.max(0, Math.round(options.run.durationMs)),
+        }
+      : {}),
   };
 
   const resultsDir = path.join(path.resolve(options.packageDir), RESULTS_DIRNAME);
@@ -532,4 +559,102 @@ export function loadAllResults(packageDir: string, locale: Locale = 'es'): Store
   }
 
   return results;
+}
+
+export interface RunTestCommandOptions {
+  packageDir: string;
+  name: string;
+  /** Test command and its arguments (everything after `--`). */
+  command: string[];
+  /** Report written by the command (JUnit, Vitest JSON, Jest JSON or Playwright JSON); relative to `cwd`. */
+  report: string;
+  repoDir: string;
+  /** Working directory of the command (default: the repository root). */
+  cwd?: string;
+  allowDirty?: boolean;
+  locale?: Locale;
+  /** Called with the command line right before it starts. */
+  onStart?: (commandLine: string, cwd: string) => void;
+}
+
+export interface RunTestCommandResult {
+  outPath: string;
+  result: StoredTestResult;
+  exitCode: number | null;
+  commandLine: string;
+}
+
+function quoteShellArg(arg: string): string {
+  if (arg !== '' && !/[\s"'`$&|<>^;()]/.test(arg)) return arg;
+  return `"${arg.replace(/"/g, '\\"')}"`;
+}
+
+export function formatCommandLine(command: string[]): string {
+  // A single argument is already a complete shell command line ("pnpm build && pnpm test").
+  if (command.length === 1) return command[0];
+  return command.map(quoteShellArg).join(' ');
+}
+
+function runShell(commandLine: string, cwd: string): Promise<{ exitCode: number | null; error?: Error }> {
+  return new Promise((resolve) => {
+    const child = spawn(commandLine, { cwd, shell: true, stdio: 'inherit' });
+    child.on('error', (error) => resolve({ exitCode: null, error }));
+    child.on('close', (code) => resolve({ exitCode: code }));
+  });
+}
+
+/**
+ * Runs the project's test command itself so the result has real provenance: it refuses a dirty tree
+ * (unless allowed), runs the command streaming its output, and imports the report it wrote at HEAD.
+ * A non-zero exit is allowed: failing tests are still results.
+ */
+export async function runTestCommand(options: RunTestCommandOptions): Promise<RunTestCommandResult> {
+  const locale = options.locale ?? 'es';
+  const rStrings = getStrings(locale).results;
+
+  if (!isValidResultName(options.name)) {
+    throw new ResultsError(rStrings.invalidSlug(options.name));
+  }
+  if (options.command.length === 0) throw new ResultsError(rStrings.testCommandRequired);
+  if (!options.report) throw new ResultsError(rStrings.testReportRequired);
+
+  const repoDir = path.resolve(options.repoDir);
+  const git = readGitInfo(repoDir, locale, options.packageDir);
+  if (git.dirty && !options.allowDirty) {
+    throw new ResultsError(rStrings.testDirtyTree(git.dirtyFiles ?? []));
+  }
+
+  const cwd = path.resolve(options.cwd ?? repoDir);
+  const reportPath = path.resolve(cwd, options.report);
+  const commandLine = formatCommandLine(options.command);
+  options.onStart?.(commandLine, cwd);
+
+  const started = Date.now();
+  const startedAt = new Date(started).toISOString();
+  const run = await runShell(commandLine, cwd);
+  if (run.error) throw new ResultsError(rStrings.testSpawnError(run.error.message));
+  const durationMs = Date.now() - started;
+
+  // Only a report written by this run counts: a stale file from an earlier run is not evidence.
+  const fresh =
+    fs.existsSync(reportPath) &&
+    fs.statSync(reportPath).isFile() &&
+    fs.statSync(reportPath).mtimeMs >= started - 2000;
+  if (!fresh) throw new ResultsError(rStrings.testReportMissing(reportPath, run.exitCode));
+
+  const after = readGitInfo(repoDir, locale).commit;
+  if (after !== git.commit) {
+    throw new ResultsError(rStrings.testHeadChanged(git.commit.slice(0, 7), after.slice(0, 7)));
+  }
+
+  const { outPath, result } = importTestResults({
+    packageDir: options.packageDir,
+    name: options.name,
+    filePath: reportPath,
+    repoDir,
+    locale,
+    git,
+    run: { command: commandLine, exitCode: run.exitCode, startedAt, durationMs },
+  });
+  return { outPath, result, exitCode: run.exitCode, commandLine };
 }

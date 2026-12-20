@@ -100,6 +100,15 @@ export interface ResultsStrings {
     commit: string,
     dirty: boolean,
   ) => string;
+  testUsage: string;
+  testCommandRequired: string;
+  testReportRequired: string;
+  testDirtyTree: (files: string[]) => string;
+  testReportMissing: (report: string, exitCode: number | null) => string;
+  testHeadChanged: (before: string, after: string) => string;
+  testStarting: (command: string, cwd: string) => string;
+  testNonZeroExit: (exitCode: number) => string;
+  testSpawnError: (details: string) => string;
 }
 
 export interface DependenciesStrings {
@@ -233,6 +242,7 @@ export interface CheckStrings {
   resultInvalid: (details: string) => string;
   resultCommitMismatch: (name: string, resultShort: string, deliveredShort: string) => string;
   resultDirty: (name: string, dirtyFiles?: string[]) => string;
+  resultUnverifiedProvenance: (name: string) => string;
   dataInvalid: (relFile: string, details: string, extractor: 'dependencies' | 'schema' | 'api') => string;
   dataCommitMismatch: (relFile: string, dataShort: string, deliveredShort: string, extractor: 'dependencies' | 'schema' | 'api') => string;
   dataDirty: (relFile: string, extractor: 'dependencies' | 'schema' | 'api', dirtyFiles?: string[]) => string;
@@ -609,6 +619,22 @@ const STRINGS: Record<Locale, I18nStrings> = {
         `Resultados atribuidos al commit ${commit} indicado con --commit (sin cambios sin confirmar). Asegúrese de que las pruebas se ejecutaron en ese commit.`,
       imported: (name, format, outPath, { total, passed, failed, skipped }, commit, dirty) =>
         `Importado "${name}" (${format}) -> ${outPath} (${total} total, ${passed} aprobadas, ${failed} fallidas, ${skipped} omitidas · commit ${commit}${dirty ? ' · cambios sin confirmar' : ''})`,
+      testUsage:
+        'Uso: handover test <nombre> --report <archivo> [--allow-dirty] [--cwd <ruta>] [--dir docs/handover] -- <comando...>',
+      testCommandRequired:
+        'Falta el comando de pruebas. Escríbalo después de "--", por ejemplo: handover test api --report reports/junit.xml -- pnpm test',
+      testReportRequired:
+        'Falta --report <archivo>: el comando de pruebas debe escribir un informe JUnit/Vitest/Jest/Playwright y se indica aquí su ruta.',
+      testDirtyTree: (files) =>
+        `El árbol de trabajo tiene cambios fuera de docs/handover${files.length > 0 ? `: ${files.join(', ')}` : ''}. Confirme los cambios para que las pruebas queden atadas a un commit, o use --allow-dirty (el resultado quedará marcado como dirty).`,
+      testReportMissing: (report, exitCode) =>
+        `El comando terminó${exitCode === null ? '' : ` con código ${exitCode}`} sin generar el informe ${report}. Revise que el comando escriba el informe en esa ruta.`,
+      testHeadChanged: (before, after) =>
+        `HEAD cambió durante la ejecución de las pruebas (${before} -> ${after}); no se registra el resultado.`,
+      testStarting: (command, cwd) => `Ejecutando pruebas: ${command} (en ${cwd})`,
+      testNonZeroExit: (exitCode) =>
+        `El comando terminó con código ${exitCode}; el resultado se registró igualmente (pruebas fallidas son resultados).`,
+      testSpawnError: (details) => `No se pudo ejecutar el comando de pruebas: ${details}`,
     },
     dependencies: {
       invalidDataFile: (filePath, details) =>
@@ -773,6 +799,8 @@ const STRINGS: Record<Locale, I18nStrings> = {
           dirtyFiles && dirtyFiles.length > 0 ? `: ${dirtyFiles.join(', ')}` : '';
         return `El resultado "${name}" fue importado con cambios sin confirmar (dirty=true)${filesPart}. Confirme los cambios, vuelva a ejecutar las pruebas y reimporte con "handover results import ${name} <archivo>".`;
       },
+      resultUnverifiedProvenance: (name) =>
+        `El resultado "${name}" se importó a mano (runner: import) y su procedencia no está verificada. Para la entrega final ejecútelo con "handover test ${name} --report <archivo> -- <comando>".`,
       dataInvalid: (relFile, details, extractor) =>
         `Archivo de datos inválido (${relFile}): ${details}. Vuelva a generarlo con "handover extract ${extractor}".`,
       dataCommitMismatch: (relFile, dataShort, deliveredShort, extractor) =>
@@ -1128,6 +1156,8 @@ Comandos:
                                                             Ejecuta las recetas de captura
   results import <nombre> <archivo> [--commit <sha>] [--dir docs/handover]
                                                             Importa resumen de pruebas (JUnit/Vitest/Jest/Playwright)
+  test <nombre> --report <archivo> [--allow-dirty] [--cwd <ruta>] [--dir docs/handover] -- <comando...>
+                                                            Ejecuta las pruebas del proyecto y registra el resultado atado al commit
   sync [--only <extractores>] [--skip <extractores>] [--force] [--dry-run] [--dir docs/handover]
                                                             Extrae/actualiza dependencies, schema y api solo lo que cambió
   extract dependencies|schema|api [--dir docs/handover] [--spdx <archivo>] [--cyclonedx <archivo>] [--from <ruta>]
@@ -1255,6 +1285,22 @@ Comandos:
         `Results attributed to commit ${commit} given with --commit (no uncommitted changes). Make sure the tests ran on that commit.`,
       imported: (name, format, outPath, { total, passed, failed, skipped }, commit, dirty) =>
         `Imported "${name}" (${format}) -> ${outPath} (${total} total, ${passed} passed, ${failed} failed, ${skipped} skipped · commit ${commit}${dirty ? ' · dirty' : ''})`,
+      testUsage:
+        'Usage: handover test <name> --report <file> [--allow-dirty] [--cwd <path>] [--dir docs/handover] -- <command...>',
+      testCommandRequired:
+        'Missing test command. Put it after "--", for example: handover test api --report reports/junit.xml -- pnpm test',
+      testReportRequired:
+        'Missing --report <file>: the test command must write a JUnit/Vitest/Jest/Playwright report and its path is given here.',
+      testDirtyTree: (files) =>
+        `The working tree has changes outside docs/handover${files.length > 0 ? `: ${files.join(', ')}` : ''}. Commit them so the tests are tied to a commit, or use --allow-dirty (the result will be marked dirty).`,
+      testReportMissing: (report, exitCode) =>
+        `The command finished${exitCode === null ? '' : ` with exit code ${exitCode}`} without writing the report ${report}. Check that it writes the report at that path.`,
+      testHeadChanged: (before, after) =>
+        `HEAD changed while the tests ran (${before} -> ${after}); the result is not recorded.`,
+      testStarting: (command, cwd) => `Running tests: ${command} (in ${cwd})`,
+      testNonZeroExit: (exitCode) =>
+        `The command exited with code ${exitCode}; the result was recorded anyway (failing tests are still results).`,
+      testSpawnError: (details) => `Could not run the test command: ${details}`,
     },
     dependencies: {
       invalidDataFile: (filePath, details) =>
@@ -1419,6 +1465,8 @@ Comandos:
           dirtyFiles && dirtyFiles.length > 0 ? `: ${dirtyFiles.join(', ')}` : '';
         return `Result "${name}" was imported with uncommitted changes (dirty=true)${filesPart}. Commit changes, re-run tests, and re-import with "handover results import ${name} <file>".`;
       },
+      resultUnverifiedProvenance: (name) =>
+        `Result "${name}" was imported by hand (runner: import), so its provenance is unverified. For the final delivery run it with "handover test ${name} --report <file> -- <command>".`,
       dataInvalid: (relFile, details, extractor) =>
         `Invalid data file (${relFile}): ${details}. Re-run "handover extract ${extractor}".`,
       dataCommitMismatch: (relFile, dataShort, deliveredShort, extractor) =>
@@ -1774,6 +1822,8 @@ Commands:
                                                             Run Playwright capture recipes
   results import <name> <file> [--commit <sha>] [--dir docs/handover]
                                                             Import test summary (JUnit/Vitest/Jest/Playwright)
+  test <name> --report <file> [--allow-dirty] [--cwd <path>] [--dir docs/handover] -- <command...>
+                                                            Run the project's tests and record the result tied to the commit
   sync [--only <extractors>] [--skip <extractors>] [--force] [--dry-run] [--dir docs/handover]
                                                             Extract/refresh dependencies, schema and api only when changed
   extract dependencies|schema|api [--dir docs/handover] [--spdx <file>] [--cyclonedx <file>] [--from <path>]

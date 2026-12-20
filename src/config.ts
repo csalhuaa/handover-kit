@@ -56,6 +56,13 @@ export const brandSchema = z.object({
   logo: z.string().min(1).optional(),
   font: z.string().min(1).default('Calibri'),
   referenceDoc: z.string().min(1).optional(),
+  /** Copy the reference document's headers and footers (default: true when referenceDoc is set). */
+  referenceHeaders: z.boolean().optional(),
+  /** Fill color of table header rows (default: reference Heading1 color, else primaryColor). */
+  tableHeaderColor: z
+    .string()
+    .regex(HEX_COLOR_RE, 'Must be a 6-digit hex color like #1F3A5F')
+    .optional(),
 });
 
 export function createAppSchema(locale: Locale) {
