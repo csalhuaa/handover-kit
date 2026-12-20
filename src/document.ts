@@ -9,8 +9,12 @@ import {
 } from './dependencies.js';
 import {
   columnDescription,
+  displayTableName,
+  hasMultipleSchemas,
   loadSchemaData,
   loadSchemaNotes,
+  qualifiedTableName,
+  resolveSchemaTable,
   schemaNotesSchema,
   summarizeSchema,
   type SchemaData,
@@ -514,9 +518,17 @@ export function displaySqlType(type: string): string {
     .toUpperCase();
 }
 
+const SQL_IDENT = '(?:"(?:[^"]|"")*"|[a-z_][a-z0-9_]*)';
+const SQL_TYPMOD = '(?:\\(\\s*\\d+(?:\\s*,\\s*\\d+)*\\s*\\))?';
+const SQL_MULTI_WORD = '(?:\\s+(?:varying|precision|with(?:out)?\\s+time\\s+zone))?';
+const SQL_CAST_RE = new RegExp(
+  `('(?:[^']|'')*')::(?:${SQL_IDENT}\\.)?${SQL_IDENT}${SQL_TYPMOD}${SQL_MULTI_WORD}${SQL_TYPMOD}(?:\\[\\])*`,
+  'gi',
+);
+
 /** Default expression without redundant casts of literals ('X'::character varying -> 'X'). */
 export function displaySqlDefault(expr: string): string {
-  return expr.replace(/('(?:[^']|'')*')::[a-z][a-z0-9_ ]*(\[\])?/gi, '$1');
+  return expr.replace(SQL_CAST_RE, '$1');
 }
 
 /** Re-parse one column of a generated table as inline Markdown (for prose written in notes). */
@@ -988,11 +1000,12 @@ export function resolveDataBlocks(
         functions: [],
       };
       const notes = context.schemaNotes ?? schemaNotesSchema.parse({});
+      const multiSchema = hasMultipleSchemas(data);
       const kind = m[1].split('=')[0];
       const columnsTable = (t: SchemaTable) => {
         const node = table(
           block.line,
-          sb.columnsCaption(t.name),
+          sb.columnsCaption(displayTableName(t, multiSchema)),
           sb.columnsHeaders,
           t.columns.map((c) => [
             c.name,
@@ -1020,22 +1033,36 @@ export function resolveDataBlocks(
           ]),
         );
       } else if (kind === 'tabla' || kind === 'table') {
-        const t = data.tables.find((x) => x.name === m[2]);
-        if (!t) {
-          if (context.schema) pushError(block, bStrings.errors.unknownSchemaTable(m[2]));
+        const resolved = resolveSchemaTable(data.tables, m[2]);
+        if (!resolved.table) {
+          if (resolved.ambiguous) pushError(block, bStrings.errors.ambiguousSchemaTable(m[2]));
+          else if (context.schema) pushError(block, bStrings.errors.unknownSchemaTable(m[2]));
           else expanded.push(table(block.line, sb.columnsCaption(m[2]), sb.columnsHeaders, []));
           continue;
         }
-        expanded.push(columnsTable(t));
+        expanded.push(columnsTable(resolved.table));
       } else if (kind === 'tablas' || kind === 'tables') {
         // Order: tables listed in notes groups first (in that order), then the rest alphabetically.
-        const order: string[] = [];
-        for (const g of notes.groups) for (const n of g.tables) if (!order.includes(n)) order.push(n);
-        const rest = data.tables.map((t) => t.name).filter((n) => !order.includes(n)).sort();
-        for (const n of [...order, ...rest]) {
-          const t = data.tables.find((x) => x.name === n);
-          if (t) expanded.push(columnsTable(t));
+        const ordered: SchemaTable[] = [];
+        const seen = new Set<string>();
+        const pushTable = (t: SchemaTable) => {
+          const key = qualifiedTableName(t);
+          if (!seen.has(key)) {
+            seen.add(key);
+            ordered.push(t);
+          }
+        };
+        for (const g of notes.groups) {
+          for (const ref of g.tables) {
+            const resolved = resolveSchemaTable(data.tables, ref);
+            if (resolved.table) pushTable(resolved.table);
+            else if (resolved.ambiguous) pushError(block, bStrings.errors.ambiguousSchemaTable(ref));
+          }
         }
+        const rest = data.tables
+          .filter((t) => !seen.has(qualifiedTableName(t)))
+          .sort((a, b) => qualifiedTableName(a).localeCompare(qualifiedTableName(b)));
+        for (const t of [...ordered, ...rest]) expanded.push(columnsTable(t));
       } else if (kind === 'funciones' || kind === 'functions') {
         const fnNode = table(
           block.line,
@@ -1056,7 +1083,12 @@ export function resolveDataBlocks(
         for (const t of data.tables) {
           for (const k of t.constraints) {
             if (k.kind !== 'foreign' || !k.references) continue;
-            rows.push([t.name, k.columns.join(', '), `${k.references.table} (${k.references.columns.join(', ')})`, k.name]);
+            rows.push([
+              displayTableName(t, multiSchema),
+              k.columns.join(', '),
+              `${k.references.table} (${k.references.columns.join(', ')})`,
+              k.name,
+            ]);
           }
         }
         expanded.push(table(block.line, sb.relationsCaption, sb.relationsHeaders, rows));
@@ -1290,15 +1322,15 @@ export function prepareDocument(
     data.dependencyNotes,
   );
   // Schema data is optional and only read when present in the package.
-  const schemaData = data.schema !== undefined ? data.schema : loadSchemaData(pkg.dir);
+  const schemaData = data.schema !== undefined ? data.schema : loadSchemaData(pkg.dir, locale);
   if (schemaData) {
     context.schema = schemaData;
-    context.schemaNotes = data.schemaNotes ?? loadSchemaNotes(pkg.dir);
+    context.schemaNotes = data.schemaNotes ?? loadSchemaNotes(pkg.dir, locale);
   }
-  const apiData = data.api !== undefined ? data.api : loadApiData(pkg.dir);
+  const apiData = data.api !== undefined ? data.api : loadApiData(pkg.dir, locale);
   if (apiData) {
     context.api = apiData;
-    context.apiNotes = data.apiNotes ?? loadApiNotes(pkg.dir);
+    context.apiNotes = data.apiNotes ?? loadApiNotes(pkg.dir, locale);
   }
   const { markdown: resolvedMarkdown, errors: varErrors } = resolveVariables(source, context, locale);
   const parsed = parseManual(resolvedMarkdown);

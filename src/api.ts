@@ -96,11 +96,61 @@ function stripBase(p: string, basePath: string | null): string {
   return p.startsWith(`${base}/`) ? p.slice(base.length) : p;
 }
 
+/** Removes username and password from http(s) URLs before storing or displaying them. */
+export function stripUrlCredentials(location: string): string {
+  try {
+    const url = new URL(location);
+    if (url.username || url.password) {
+      url.username = '';
+      url.password = '';
+      return url.toString();
+    }
+    return location;
+  } catch {
+    return location;
+  }
+}
+
+function redactUrlError(message: string, rawLocation: string, safeLocation: string): string {
+  if (rawLocation === safeLocation) return message;
+  let out = message.replaceAll(rawLocation, safeLocation);
+  try {
+    const u = new URL(rawLocation);
+    if (u.password) {
+      out = out.replaceAll(u.password, '***');
+      const decoded = decodeURIComponent(u.password);
+      if (decoded !== u.password) out = out.replaceAll(decoded, '***');
+    }
+  } catch {
+    /* ignore */
+  }
+  return out;
+}
+
+function resolveJsonPointer(root: unknown, pointer: string): unknown {
+  if (!pointer.startsWith('#/')) return undefined;
+  const parts = pointer
+    .slice(2)
+    .split('/')
+    .map((p) => p.replace(/~1/g, '/').replace(/~0/g, '~'));
+  let cur: unknown = root;
+  for (const part of parts) {
+    if (!cur || typeof cur !== 'object' || Array.isArray(cur)) return undefined;
+    cur = (cur as Json)[part];
+  }
+  return cur;
+}
+
 /** Normalizes a parsed OpenAPI 3.x (or Swagger 2.0) document into the operations the document lists. */
 export function parseOpenApi(
   doc: unknown,
   options: { basePath?: string | null; rolesExtension?: string },
-): Pick<ApiData, 'tags' | 'securitySchemes' | 'operations'> & { specVersion: string; title: string | null; apiVersion: string | null } {
+): Pick<ApiData, 'tags' | 'securitySchemes' | 'operations'> & {
+  specVersion: string;
+  title: string | null;
+  apiVersion: string | null;
+  skippedRefs: string[];
+} {
   const root = asObject(doc);
   const specVersion = asString(root.openapi) ?? asString(root.swagger);
   if (!specVersion || !root.paths) throw new ApiError('not-openapi');
@@ -121,8 +171,28 @@ export function parseOpenApi(
   });
 
   const operations: ApiOperation[] = [];
+  const skippedRefs: string[] = [];
   for (const [rawPath, item] of Object.entries(asObject(root.paths))) {
-    const pathItem = asObject(item);
+    let pathItem = asObject(item);
+    const seenRefs = new Set<string>();
+    let unresolved = false;
+    while (typeof pathItem.$ref === 'string') {
+      const ref = pathItem.$ref;
+      if (!ref.startsWith('#/') || seenRefs.has(ref)) {
+        skippedRefs.push(rawPath);
+        unresolved = true;
+        break;
+      }
+      seenRefs.add(ref);
+      const target = resolveJsonPointer(root, ref);
+      if (!target || typeof target !== 'object' || Array.isArray(target)) {
+        skippedRefs.push(rawPath);
+        unresolved = true;
+        break;
+      }
+      pathItem = target as Json;
+    }
+    if (unresolved) continue;
     // Keep the document's own method order within a path.
     for (const key of Object.keys(pathItem)) {
       const method = key.toLowerCase();
@@ -142,7 +212,7 @@ export function parseOpenApi(
       });
     }
   }
-  return { specVersion, title: asString(info.title), apiVersion: asString(info.version), tags, securitySchemes, operations };
+  return { specVersion, title: asString(info.title), apiVersion: asString(info.version), tags, securitySchemes, operations, skippedRefs };
 }
 
 function parseText(text: string): unknown {
@@ -160,7 +230,7 @@ export interface ExtractApiOptions {
   extractedAt?: string;
 }
 
-export async function extractApi(options: ExtractApiOptions): Promise<{ outPath: string; data: ApiData }> {
+export async function extractApi(options: ExtractApiOptions): Promise<{ outPath: string; data: ApiData; skippedRefs: string[] }> {
   const locale = options.locale ?? 'es';
   const s = getStrings(locale).api;
   const repoDir = path.resolve(options.repoDir);
@@ -168,15 +238,20 @@ export async function extractApi(options: ExtractApiOptions): Promise<{ outPath:
   const git = readGitInfo(repoDir, locale, options.packageDir);
 
   const isUrl = /^https?:\/\//i.test(location);
+  const safeLocation = isUrl ? stripUrlCredentials(location) : location;
   let text: string;
   if (isUrl) {
     let res: Response;
     try {
-      res = await fetch(location, { headers: { accept: 'application/json, application/yaml;q=0.9, */*;q=0.5' } });
+      res = await fetch(location, {
+        headers: { accept: 'application/json, application/yaml;q=0.9, */*;q=0.5' },
+        signal: AbortSignal.timeout(30_000),
+      });
     } catch (err) {
-      throw new ApiError(s.fetchFailed(location, err instanceof Error ? err.message : String(err)));
+      const msg = redactUrlError(err instanceof Error ? err.message : String(err), location, safeLocation);
+      throw new ApiError(s.fetchFailed(safeLocation, msg));
     }
-    if (!res.ok) throw new ApiError(s.fetchFailed(location, `HTTP ${res.status}`));
+    if (!res.ok) throw new ApiError(s.fetchFailed(safeLocation, `HTTP ${res.status}`));
     text = await res.text();
   } else {
     const file = path.resolve(repoDir, location);
@@ -191,7 +266,7 @@ export async function extractApi(options: ExtractApiOptions): Promise<{ outPath:
       rolesExtension: options.config.rolesExtension,
     });
   } catch {
-    throw new ApiError(s.notOpenApi(location));
+    throw new ApiError(s.notOpenApi(safeLocation));
   }
 
   const data: ApiData = {
@@ -199,7 +274,7 @@ export async function extractApi(options: ExtractApiOptions): Promise<{ outPath:
     source: {
       format: 'openapi',
       specVersion: parsedDoc.specVersion,
-      location,
+      location: safeLocation,
       method: isUrl ? 'url' : 'file',
       title: parsedDoc.title,
       apiVersion: parsedDoc.apiVersion,
@@ -217,19 +292,42 @@ export async function extractApi(options: ExtractApiOptions): Promise<{ outPath:
   const outPath = path.join(options.packageDir, API_REL_PATH);
   fs.mkdirSync(path.dirname(outPath), { recursive: true });
   fs.writeFileSync(outPath, `${JSON.stringify(valid, null, 2)}\n`, 'utf8');
-  return { outPath, data: valid };
+  return { outPath, data: valid, skippedRefs: parsedDoc.skippedRefs };
 }
 
-export function loadApiData(packageDir: string): ApiData | null {
+export function loadApiData(packageDir: string, locale: Locale = 'es'): ApiData | null {
   const p = path.join(packageDir, API_REL_PATH);
   if (!fs.existsSync(p)) return null;
-  return apiDataSchema.parse(JSON.parse(fs.readFileSync(p, 'utf8')));
+  let raw: unknown;
+  try {
+    raw = JSON.parse(fs.readFileSync(p, 'utf8'));
+  } catch (err) {
+    throw new ApiError(getStrings(locale).api.invalidDataFile(API_REL_PATH, err instanceof Error ? err.message : String(err)));
+  }
+  const parsed = apiDataSchema.safeParse(raw);
+  if (!parsed.success) {
+    const details = parsed.error.issues.map((i) => `${i.path.join('.') || '<root>'}: ${i.message}`).join('; ');
+    throw new ApiError(getStrings(locale).api.invalidDataFile(API_REL_PATH, details));
+  }
+  return parsed.data;
 }
 
-export function loadApiNotes(packageDir: string): ApiNotes {
+export function loadApiNotes(packageDir: string, locale: Locale = 'es'): ApiNotes {
   const p = path.join(packageDir, API_NOTES_REL_PATH);
   if (!fs.existsSync(p)) return apiNotesSchema.parse({});
-  return apiNotesSchema.parse(YAML.parse(fs.readFileSync(p, 'utf8')) ?? {});
+  let raw: unknown;
+  try {
+    const content = fs.readFileSync(p, 'utf8');
+    raw = content.trim() ? YAML.parse(content) ?? {} : {};
+  } catch (err) {
+    throw new ApiError(getStrings(locale).api.invalidNotesFile(API_NOTES_REL_PATH, err instanceof Error ? err.message : String(err)));
+  }
+  const parsed = apiNotesSchema.safeParse(raw);
+  if (!parsed.success) {
+    const details = parsed.error.issues.map((i) => `${i.path.join('.') || '<root>'}: ${i.message}`).join('; ');
+    throw new ApiError(getStrings(locale).api.invalidNotesFile(API_NOTES_REL_PATH, details));
+  }
+  return parsed.data;
 }
 
 /** Key of an operation in notes/api.yaml, as shown in the document. */

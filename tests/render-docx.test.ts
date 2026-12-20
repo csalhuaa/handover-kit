@@ -4,7 +4,7 @@ import JSZip from 'jszip';
 import { describe, expect, it } from 'vitest';
 import { loadConfig } from '../src/config.js';
 import { parseManual } from '../src/manual/parse.js';
-import { MissingImagesError, renderDocx, toBookmarkName } from '../src/manual/render-docx.js';
+import { computeTableColumnWidthsTwips, MissingImagesError, renderDocx, toBookmarkName } from '../src/manual/render-docx.js';
 
 const FIXTURE_DIR = path.resolve('tests/fixtures/basic');
 const MANUAL_DIR = path.join(FIXTURE_DIR, 'manual-usuario');
@@ -328,5 +328,69 @@ Ver [A](#mi-id), [B](#mi_id), [C](#${longA}), [D](#${longB}).
     const coloredCheckRun = runs.find((r) => r.includes('>✓</w:t>') && r.includes('w:color w:val="2B547E"'));
     expect(coloredCheckRun).toBeDefined();
     expect(coloredCheckRun).toContain('Segoe UI Symbol');
+  });
+});
+
+describe('computeTableColumnWidthsTwips', () => {
+  const cell = (text: string) => ({ raw: text, inlines: [{ type: 'text' as const, text }] });
+  const twipsToCm = (t: number) => t / 566.929133858;
+
+  it('does not pin a prose column with short words to its minimum width', () => {
+    const headers = ['Campo', 'Tipo', 'Detalle', 'Estado', 'Notas'].map(cell);
+    const rows = [
+      [
+        cell('identificador_principal_de_cuenta'),
+        cell('caracteres_de_longitud_variable'),
+        cell('referencia_externa_del_registro'),
+        cell('OK'),
+        cell('la de en el si no es un texto largo con solo palabras de dos letras o una y ya'),
+      ],
+    ];
+    const widthsCm = computeTableColumnWidthsTwips(headers, rows).map(twipsToCm);
+    // Prose column ("Notas") must be wide, not pinned near ~1.3 cm.
+    expect(widthsCm[4]).toBeGreaterThan(3.0);
+    expect(widthsCm.reduce((a, b) => a + b, 0)).toBeCloseTo(16.0, 1);
+  });
+
+  it('falls back to proportional scaling when an 11-char header column would be squeezed below 1.5 cm', () => {
+    const headers = ['Descripción', 'ColumnaUnoLarga', 'ColumnaDosLarga', 'ColumnaTresLarga', 'ColumnaCuatroLarga'].map(cell);
+    const rows = [
+      [
+        cell('Descripción'),
+        cell('a'.repeat(60)),
+        cell('b'.repeat(60)),
+        cell('c'.repeat(60)),
+        cell('d'.repeat(60)),
+      ],
+    ];
+    const widthsCm = computeTableColumnWidthsTwips(headers, rows).map(twipsToCm);
+    // Without fallback, Descripción gets ~0.70 cm; proportional scaling keeps it >= 1.5 cm.
+    expect(widthsCm[0]).toBeGreaterThanOrEqual(1.8);
+    expect(widthsCm.reduce((a, b) => a + b, 0)).toBeCloseTo(16.0, 1);
+  });
+
+  it('keeps "Nulo" and "Sí"/"No" wide enough not to wrap in the data-dictionary layout', () => {
+    const headers = ['Columna', 'Tipo', 'Nulo', 'Valor por defecto', 'Descripción'].map(cell);
+    const rows = [
+      [
+        cell('created_at_organization_id'),
+        cell('CHARACTER_VARYING(255)'),
+        cell('Sí'),
+        cell('gen_random_uuid()'),
+        cell('Identificador de la organización que creó el registro de auditoría.'),
+      ],
+      [
+        cell('status'),
+        cell('VARCHAR(20)'),
+        cell('No'),
+        cell("'ACTIVO'"),
+        cell('Estado actual del registro dentro del flujo operativo.'),
+      ],
+    ];
+    const widthsCm = computeTableColumnWidthsTwips(headers, rows).map(twipsToCm);
+    // "Nulo" minimum width is 4 * 0.19 + 0.5 = 1.26 cm.
+    expect(widthsCm[2]).toBeGreaterThanOrEqual(1.25);
+    expect(widthsCm[4]).toBeGreaterThan(4.0);
+    expect(widthsCm.reduce((a, b) => a + b, 0)).toBeCloseTo(16.0, 1);
   });
 });

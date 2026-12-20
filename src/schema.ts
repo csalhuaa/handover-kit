@@ -99,6 +99,54 @@ export class SchemaError extends Error {
   }
 }
 
+/** Replaces raw and URL-encoded forms of a non-empty password in diagnostic text. */
+export function redact(text: string, password: string): string {
+  if (!password) return text;
+  let out = text.replaceAll(password, '***');
+  const encoded = encodeURIComponent(password);
+  if (encoded !== password) out = out.replaceAll(encoded, '***');
+  return out;
+}
+
+/** Builds psql connection fields and PG* environment variables from a parsed URL (no URL in argv). */
+export function buildPsqlConnection(parsed: URL): {
+  host: string;
+  port: string;
+  user: string;
+  password: string;
+  database: string;
+  env: Record<string, string>;
+} {
+  const host = parsed.hostname;
+  const port = parsed.port || '5432';
+  const user = decodeURIComponent(parsed.username);
+  const password = decodeURIComponent(parsed.password);
+  const database = decodeURIComponent(parsed.pathname.replace(/^\//, ''));
+  return {
+    host,
+    port,
+    user,
+    password,
+    database,
+    env: {
+      PGHOST: host,
+      PGPORT: port,
+      PGUSER: user,
+      PGPASSWORD: password,
+      PGDATABASE: database,
+    },
+  };
+}
+
+function errorText(err: unknown): string {
+  const e = err as { stderr?: string | Buffer; stdout?: string | Buffer; message?: string };
+  const parts = [e?.stderr, e?.stdout, e?.message]
+    .filter(Boolean)
+    .map((v) => String(v).trim())
+    .filter(Boolean);
+  return parts.length > 0 ? parts.join('\n') : String(err);
+}
+
 /** One query returning the whole catalog as JSON. Comments use COMMENT ON. */
 export function introspectionSql(schemas: string[]): string {
   const list = schemas.map((s) => `'${s.replace(/'/g, "''")}'`).join(',');
@@ -107,6 +155,7 @@ WITH t AS (
   SELECT c.oid, n.nspname AS schema, c.relname AS name, obj_description(c.oid, 'pg_class') AS comment
   FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
   WHERE c.relkind IN ('r','p') AND n.nspname IN (${list}) AND NOT c.relispartition
+    AND NOT EXISTS (SELECT 1 FROM pg_depend dep WHERE dep.objid = c.oid AND dep.deptype = 'e')
 )
 SELECT json_build_object(
   'serverVersion', current_setting('server_version'),
@@ -162,12 +211,17 @@ interface DbTarget {
   cleanup: () => void;
 }
 
-function run(cmd: string, args: string[], opts: { timeoutMs?: number; input?: string } = {}): string {
+function run(
+  cmd: string,
+  args: string[],
+  opts: { timeoutMs?: number; input?: string; env?: NodeJS.ProcessEnv } = {},
+): string {
   return execFileSync(cmd, args, {
     encoding: 'utf8',
     stdio: ['pipe', 'pipe', 'pipe'],
     timeout: opts.timeoutMs ?? 120_000,
     input: opts.input,
+    env: opts.env,
     maxBuffer: 256 * 1024 * 1024,
   });
 }
@@ -183,16 +237,20 @@ function startContainer(image: string, locale: Locale): DbTarget {
   } catch {
     throw new SchemaError(s.dockerMissing);
   }
-  run(
-    'docker',
-    [
-      'run', '-d', '--rm', '--name', name,
-      '-e', `POSTGRES_USER=${user}`, '-e', `POSTGRES_PASSWORD=${password}`, '-e', `POSTGRES_DB=${database}`,
-      '-p', '127.0.0.1::5432',
-      image,
-    ],
-    { timeoutMs: 300_000 },
-  );
+  try {
+    run(
+      'docker',
+      [
+        'run', '-d', '--rm', '--name', name,
+        '-e', `POSTGRES_USER=${user}`, '-e', `POSTGRES_PASSWORD=${password}`, '-e', `POSTGRES_DB=${database}`,
+        '-p', '127.0.0.1::5432',
+        image,
+      ],
+      { timeoutMs: 300_000 },
+    );
+  } catch (err) {
+    throw new SchemaError(s.containerFailed(name, redact(errorText(err), password)));
+  }
   const cleanup = () => {
     try {
       run('docker', ['rm', '-f', name], { timeoutMs: 60_000 });
@@ -232,15 +290,20 @@ function startContainer(image: string, locale: Locale): DbTarget {
       user,
       password,
       database,
-      psql: (sql) =>
-        run('docker', ['exec', '-i', name, 'psql', '-X', '-q', '-v', 'ON_ERROR_STOP=1', '-At', '-U', user, '-d', database, '-f', '-'], {
-          input: sql,
-        }),
+      psql: (sql) => {
+        try {
+          return run('docker', ['exec', '-i', name, 'psql', '-X', '-q', '-v', 'ON_ERROR_STOP=1', '-At', '-U', user, '-d', database, '-f', '-'], {
+            input: sql,
+          });
+        } catch (err) {
+          throw new SchemaError(redact(errorText(err), password));
+        }
+      },
       cleanup,
     };
   } catch (err) {
     cleanup();
-    throw err;
+    throw new SchemaError(redact(err instanceof SchemaError ? err.message : errorText(err), password));
   }
 }
 
@@ -259,14 +322,24 @@ function connectUrl(urlEnv: string, locale: Locale): DbTarget {
   } catch {
     throw new SchemaError(s.psqlMissing);
   }
+  const conn = buildPsqlConnection(parsed);
   return {
     url,
-    host: parsed.hostname,
-    port: parsed.port || '5432',
-    user: decodeURIComponent(parsed.username),
-    password: decodeURIComponent(parsed.password),
-    database: parsed.pathname.replace(/^\//, ''),
-    psql: (sql) => run('psql', ['-X', '-q', '-v', 'ON_ERROR_STOP=1', '-At', url, '-f', '-'], { input: sql }),
+    host: conn.host,
+    port: conn.port,
+    user: conn.user,
+    password: conn.password,
+    database: conn.database,
+    psql: (sql) => {
+      try {
+        return run('psql', ['-X', '-q', '-v', 'ON_ERROR_STOP=1', '-At', '-f', '-'], {
+          input: sql,
+          env: { ...process.env, ...conn.env },
+        });
+      } catch (err) {
+        throw new SchemaError(redact(errorText(err), conn.password));
+      }
+    },
     cleanup: () => undefined,
   };
 }
@@ -297,7 +370,7 @@ function runMigration(command: string, repoDir: string, db: DbTarget, extraEnv: 
   const r = spawnSync(command, { cwd: repoDir, env, shell: true, encoding: 'utf8', timeout: 600_000, maxBuffer: 64 * 1024 * 1024 });
   if (r.status !== 0) {
     const tail = `${r.stdout ?? ''}\n${r.stderr ?? ''}`.trim().split(/\r?\n/).slice(-15).join('\n');
-    throw new SchemaError(s.migrateFailed(command, r.status ?? -1, tail.replaceAll(db.password, '***')));
+    throw new SchemaError(s.migrateFailed(command, r.status ?? -1, redact(tail, db.password)));
   }
 }
 
@@ -359,29 +432,88 @@ export function extractSchema(options: ExtractSchemaOptions): { outPath: string;
   return { outPath, data: parsed };
 }
 
-export function loadSchemaData(packageDir: string): SchemaData | null {
+export function loadSchemaData(packageDir: string, locale: Locale = 'es'): SchemaData | null {
   const p = path.join(packageDir, SCHEMA_REL_PATH);
   if (!fs.existsSync(p)) return null;
-  return schemaDataSchema.parse(JSON.parse(fs.readFileSync(p, 'utf8')));
+  let raw: unknown;
+  try {
+    raw = JSON.parse(fs.readFileSync(p, 'utf8'));
+  } catch (err) {
+    throw new SchemaError(getStrings(locale).schema.invalidDataFile(SCHEMA_REL_PATH, err instanceof Error ? err.message : String(err)));
+  }
+  const parsed = schemaDataSchema.safeParse(raw);
+  if (!parsed.success) {
+    const details = parsed.error.issues.map((i) => `${i.path.join('.') || '<root>'}: ${i.message}`).join('; ');
+    throw new SchemaError(getStrings(locale).schema.invalidDataFile(SCHEMA_REL_PATH, details));
+  }
+  return parsed.data;
 }
 
-export function loadSchemaNotes(packageDir: string): SchemaNotes {
+export function loadSchemaNotes(packageDir: string, locale: Locale = 'es'): SchemaNotes {
   const p = path.join(packageDir, SCHEMA_NOTES_REL_PATH);
   if (!fs.existsSync(p)) return schemaNotesSchema.parse({});
-  const raw = YAML.parse(fs.readFileSync(p, 'utf8')) ?? {};
-  return schemaNotesSchema.parse(raw);
+  let raw: unknown;
+  try {
+    const content = fs.readFileSync(p, 'utf8');
+    raw = content.trim() ? YAML.parse(content) ?? {} : {};
+  } catch (err) {
+    throw new SchemaError(getStrings(locale).schema.invalidNotesFile(SCHEMA_NOTES_REL_PATH, err instanceof Error ? err.message : String(err)));
+  }
+  const parsed = schemaNotesSchema.safeParse(raw);
+  if (!parsed.success) {
+    const details = parsed.error.issues.map((i) => `${i.path.join('.') || '<root>'}: ${i.message}`).join('; ');
+    throw new SchemaError(getStrings(locale).schema.invalidNotesFile(SCHEMA_NOTES_REL_PATH, details));
+  }
+  return parsed.data;
+}
+
+/** Qualified name `schema.table`. */
+export function qualifiedTableName(table: Pick<SchemaTable, 'schema' | 'name'>): string {
+  return `${table.schema}.${table.name}`;
+}
+
+/** True when the extraction spans more than one schema. */
+export function hasMultipleSchemas(data: Pick<SchemaData, 'tables'>): boolean {
+  return new Set(data.tables.map((t) => t.schema)).size > 1;
+}
+
+/** Display name of a table: `schema.table` when multiple schemas are extracted, else `table`. */
+export function displayTableName(table: Pick<SchemaTable, 'schema' | 'name'>, multiSchema: boolean): string {
+  return multiSchema ? qualifiedTableName(table) : table.name;
+}
+
+/**
+ * Resolves a table reference (`name` or `schema.name`) against the extracted tables.
+ * A bare name matches only when unique; duplicate bare names return `{ table: null, ambiguous: true }`.
+ */
+export function resolveSchemaTable(
+  tables: SchemaTable[],
+  ref: string,
+): { table: SchemaTable; ambiguous?: false } | { table: null; ambiguous: boolean } {
+  if (ref.includes('.')) {
+    const exact = tables.find((t) => qualifiedTableName(t) === ref);
+    return exact ? { table: exact } : { table: null, ambiguous: false };
+  }
+  const matches = tables.filter((t) => t.name === ref);
+  if (matches.length === 1) return { table: matches[0] };
+  if (matches.length > 1) return { table: null, ambiguous: true };
+  return { table: null, ambiguous: false };
+}
+
+function tableNoteEntry(table: SchemaTable, notes: SchemaNotes) {
+  return notes.tables[qualifiedTableName(table)] ?? notes.tables[table.name];
 }
 
 /** Description of a column: notes win over COMMENT ON. */
 export function columnDescription(table: SchemaTable, column: string, notes: SchemaNotes): string | null {
-  const fromNotes = notes.tables[table.name]?.columns[column]?.trim();
+  const fromNotes = tableNoteEntry(table, notes)?.columns[column]?.trim();
   if (fromNotes) return fromNotes;
   const col = table.columns.find((c) => c.name === column);
   return col?.comment?.trim() || null;
 }
 
 export function tableDescription(table: SchemaTable, notes: SchemaNotes): string | null {
-  return notes.tables[table.name]?.description?.trim() || table.comment?.trim() || null;
+  return tableNoteEntry(table, notes)?.description?.trim() || table.comment?.trim() || null;
 }
 
 export interface SchemaSummary {
@@ -404,9 +536,13 @@ export function summarizeSchema(data: SchemaData, notes: SchemaNotes): SchemaSum
   let indexes = 0;
   let triggers = 0;
   for (const t of data.tables) {
+    const qName = qualifiedTableName(t);
+    const bareAmbiguous = resolveSchemaTable(data.tables, t.name).ambiguous === true;
     columns += t.columns.length;
     for (const c of t.columns) {
-      if (!columnDescription(t, c.name, notes) && !undocumented.has(`${t.name}.${c.name}`)) undescribed++;
+      const markedUndocumented =
+        undocumented.has(`${qName}.${c.name}`) || (!bareAmbiguous && undocumented.has(`${t.name}.${c.name}`));
+      if (!columnDescription(t, c.name, notes) && !markedUndocumented) undescribed++;
     }
     fks += t.constraints.filter((k) => k.kind === 'foreign').length;
     checks += t.constraints.filter((k) => k.kind === 'check').length;

@@ -4,9 +4,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { checkPackage } from '../src/check.js';
+import { runCli } from '../src/commands.js';
 import { displaySqlDefault, displaySqlType, loadDocumentSource, prepareDocument } from '../src/document.js';
-import { loadPackage } from '../src/manifest.js';
-import { introspectionSql, summarizeSchema, type SchemaData } from '../src/schema.js';
+import { loadPackage, schemaConfigSchema } from '../src/manifest.js';
+import { buildPsqlConnection, introspectionSql, redact, summarizeSchema, type SchemaData } from '../src/schema.js';
 
 const tempDirs: string[] = [];
 
@@ -137,13 +138,41 @@ describe('schema display helpers', () => {
     expect(displaySqlDefault("'{}'::jsonb")).toBe("'{}'");
     expect(displaySqlDefault('now()')).toBe('now()');
     expect(displaySqlDefault("'[]'::text[]")).toBe("'[]'");
+    expect(displaySqlDefault("'active'::public.user_status")).toBe("'active'");
+    expect(displaySqlDefault(`'x'::"My Type"`)).toBe("'x'");
+    expect(displaySqlDefault(`'a'::"My Schema"."My Type"[]`)).toBe("'a'");
+    expect(displaySqlDefault("'0'::numeric(10,2)")).toBe("'0'");
+    expect(displaySqlDefault("'2026-01-01'::timestamp(6) with time zone")).toBe("'2026-01-01'");
+    expect(displaySqlDefault("'a'::text || 'b'")).toBe("'a' || 'b'");
   });
 
-  it('builds one introspection query for the configured schemas', () => {
+  it('builds one introspection query excluding extension-owned tables and validates non-empty schemas', () => {
     const sql = introspectionSql(['public', "o'hara"]);
     expect(sql).toContain("n.nspname IN ('public','o''hara')");
     expect(sql).toContain('pg_get_constraintdef');
     expect(sql).toContain('pg_get_triggerdef');
+    const extFilterCount = sql.match(/dep\.deptype = 'e'/g)?.length ?? 0;
+    expect(extFilterCount).toBe(2);
+    expect(schemaConfigSchema.safeParse({ schemas: [] }).success).toBe(false);
+    expect(schemaConfigSchema.safeParse({ schemas: ['public'] }).success).toBe(true);
+  });
+
+  it('redacts raw and URL-encoded passwords without breaking on empty passwords', () => {
+    expect(redact('error for p@ss and p%40ss', 'p@ss')).toBe('error for *** and ***');
+    expect(redact('keep text unchanged', '')).toBe('keep text unchanged');
+    const conn = buildPsqlConnection(new URL('postgres://alice:s%40cret@db.local:5433/my%20db'));
+    expect(conn.host).toBe('db.local');
+    expect(conn.port).toBe('5433');
+    expect(conn.user).toBe('alice');
+    expect(conn.password).toBe('s@cret');
+    expect(conn.database).toBe('my db');
+    expect(conn.env).toEqual({
+      PGHOST: 'db.local',
+      PGPORT: '5433',
+      PGUSER: 'alice',
+      PGPASSWORD: 's@cret',
+      PGDATABASE: 'my db',
+    });
   });
 });
 
@@ -273,6 +302,143 @@ undocumented: ["clientes.estado"]
     expect(undescribed).toHaveLength(1);
     expect(undescribed[0].message).toContain('"visitas"');
     expect(undescribed[0].message).toContain('3 columna(s)');
+    // Extractor-specific messages (not hardcoded "dependencies").
+    expect(res.issues.find((i) => i.code === 'data-dirty')?.message).toContain('handover extract schema');
+    expect(res.issues.find((i) => i.code === 'data-commit-mismatch')?.message).toContain('handover extract schema');
+  });
+
+  it('handles duplicate table names across schemas and rejects ambiguous bare references', async () => {
+    const { repoDir, commit } = initRepo();
+    const pkgDir = path.join(repoDir, 'docs', 'handover');
+    writePackage(
+      pkgDir,
+      commit,
+      '# D\n\n## 1. A\n\n[[ESQUEMA tablas]]\n\n[[ESQUEMA tabla=auth.users]]\n\n[[ESQUEMA tabla=users]]\n\n[[ESQUEMA relaciones]]\n',
+    );
+    const multiSchema: SchemaData = {
+      extractor: 'schema',
+      source: { engine: 'postgres', method: 'url', migrate: null, serverVersion: '16.4' },
+      commit,
+      dirty: false,
+      extractedAt: '2026-12-19T12:00:00.000Z',
+      tables: [
+        {
+          schema: 'app',
+          name: 'users',
+          comment: null,
+          columns: [{ name: 'id', type: 'uuid', nullable: false, default: null, comment: 'App user id' }],
+          constraints: [
+            {
+              name: 'app_users_auth_fk',
+              kind: 'foreign',
+              definition: 'FOREIGN KEY (id) REFERENCES auth.users(id)',
+              columns: ['id'],
+              references: { table: 'auth.users', columns: ['id'] },
+            },
+          ],
+          indexes: [],
+          triggers: [],
+        },
+        {
+          schema: 'auth',
+          name: 'users',
+          comment: null,
+          columns: [{ name: 'id', type: 'uuid', nullable: false, default: null, comment: 'Auth user id' }],
+          constraints: [],
+          indexes: [],
+          triggers: [],
+        },
+      ],
+      functions: [],
+    };
+    fs.mkdirSync(path.join(pkgDir, 'data'), { recursive: true });
+    fs.writeFileSync(path.join(pkgDir, 'data', 'schema.json'), JSON.stringify(multiSchema), 'utf8');
+    fs.mkdirSync(path.join(pkgDir, 'notes'), { recursive: true });
+    fs.writeFileSync(
+      path.join(pkgDir, 'notes', 'schema.yaml'),
+      `groups:
+  - title: Auth
+    tables: [auth.users]
+tables:
+  app.users:
+    columns:
+      id: "ID de aplicación."
+  users:
+    description: "Ambiguo"
+`,
+      'utf8',
+    );
+
+    const pkg = loadPackage(pkgDir);
+    const doc = pkg.documents[0];
+    const prepared = prepareDocument(pkg, doc, loadDocumentSource(doc.dir, doc.relDir)!, { findings: [], results: [] });
+    expect(prepared.blockIssues).toHaveLength(1);
+    expect(prepared.blockIssues[0].message).toContain('users');
+    expect(prepared.blockIssues[0].message).toContain('.users');
+    const tables = prepared.parsed.blocks.filter((b) => b.type === 'table');
+    expect(tables.map((t) => t.caption)).toEqual([
+      'Columnas de auth.users',
+      'Columnas de app.users',
+      'Columnas de auth.users',
+      'Relaciones entre tablas (claves foráneas)',
+    ]);
+    expect(tables[1].rows[0][4].raw).toBe('ID de aplicación.');
+    expect(tables[3].rows[0][0].raw).toBe('app.users');
+
+    const res = await checkPackage({ pkg, final: false });
+    const stale = res.issues.filter((i) => i.code === 'schema-note-stale');
+    expect(stale).toHaveLength(1);
+    expect(stale[0].message).toContain('.users');
+  });
+
+  it('does not crash check, status or build on malformed schema.json or schema.yaml and uses schema extractor hint', async () => {
+    const { repoDir, commit } = initRepo();
+    const pkgDir = path.join(repoDir, 'docs', 'handover');
+    writePackage(pkgDir, commit, '# D\n\n## 1. A\n\n[[ESQUEMA resumen]]\n');
+    fs.mkdirSync(path.join(pkgDir, 'data'), { recursive: true });
+    fs.writeFileSync(path.join(pkgDir, 'data', 'schema.json'), '{ bad json', 'utf8');
+
+    const res = await checkPackage({ pkg: loadPackage(pkgDir), final: false });
+    const invalid = res.issues.find((i) => i.code === 'data-invalid' && i.file === 'data/schema.json');
+    expect(invalid).toBeDefined();
+    expect(invalid!.message).toContain('handover extract schema');
+
+    const statusIo = { log: [] as string[], error: [] as string[] };
+    expect(
+      await runCli(['status', '--dir', pkgDir], {
+        io: { log: (m) => statusIo.log.push(m), warn: (m) => statusIo.log.push(m), error: (m) => statusIo.error.push(m) },
+      }),
+    ).toBe(0);
+    expect(statusIo.error.join('\n')).toContain('data/schema.json');
+
+    const buildIo = { log: [] as string[], error: [] as string[] };
+    expect(
+      await runCli(['build', 'diccionario-datos', '--dir', pkgDir, '--no-pdf'], {
+        io: { log: (m) => buildIo.log.push(m), warn: (m) => buildIo.log.push(m), error: (m) => buildIo.error.push(m) },
+      }),
+    ).toBe(1);
+    expect(buildIo.error.join('\n')).toContain('data/schema.json');
+
+    // Valid schema.json + malformed notes/schema.yaml
+    fs.writeFileSync(path.join(pkgDir, 'data', 'schema.json'), JSON.stringify(sampleSchema(commit)), 'utf8');
+    fs.mkdirSync(path.join(pkgDir, 'notes'), { recursive: true });
+    fs.writeFileSync(path.join(pkgDir, 'notes', 'schema.yaml'), 'tables: [not-a-map]\n', 'utf8');
+    const resNotes = await checkPackage({ pkg: loadPackage(pkgDir), final: false });
+    const invalidNotes = resNotes.issues.find((i) => i.code === 'data-invalid' && i.file === 'notes/schema.yaml');
+    expect(invalidNotes).toBeDefined();
+    expect(invalidNotes!.message).toContain('handover extract schema');
+  });
+
+  it('ignores [[ESQUEMA]] mentioned inside HTML comments or fenced code blocks', async () => {
+    const { repoDir, commit } = initRepo();
+    const pkgDir = path.join(repoDir, 'docs', 'handover');
+    writePackage(
+      pkgDir,
+      commit,
+      '# D\n\n<!--\nguía: puede usar [[ESQUEMA tabla=<nombre>]]\n-->\n\n```\n[[ESQUEMA resumen]]\n```\n',
+    );
+    const res = await checkPackage({ pkg: loadPackage(pkgDir), final: true });
+    expect(res.issues.find((i) => i.code === 'schema-missing')).toBeUndefined();
   });
 
   it('summarizes counts consistently', () => {

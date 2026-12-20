@@ -477,7 +477,7 @@ function cellPlainText(cell: TableCellNode | undefined): string {
   return cell.inlines.map((n) => n.text).join('');
 }
 
-function computeTableColumnWidthsTwips(
+export function computeTableColumnWidthsTwips(
   headers: TableCellNode[],
   rows: TableCellNode[][],
 ): number[] {
@@ -513,15 +513,23 @@ function computeTableColumnWidthsTwips(
     if (totalSlack >= excess && totalSlack > 0) {
       widthsCm = widthsCm.map((w, idx) => w - (excess * slack[idx]) / totalSlack);
     } else if (sumCm > 0) {
-      // Extreme case: the minimum widths do not fit. Keep narrow columns (short words such as "Nulo",
-      // "Sí", dates) at their minimum, and let the wide columns, whose long tokens can wrap, share the rest.
+      // Extreme case: the minimum widths do not fit. Keep genuinely narrow columns (short words
+      // such as "Nulo", "Sí", dates) at their minimum, and let wide columns share the rest.
       const NARROW_CM = 2.5;
-      const narrowTotal = mini.reduce((acc, m) => acc + (m <= NARROW_CM ? m : 0), 0);
-      const wideIdx = mini.map((m, idx) => (m > NARROW_CM ? idx : -1)).filter((idx) => idx >= 0);
+      const NARROW_MAX_LEN = 12;
+      const WIDE_FLOOR_CM = 1.5;
+      const isNarrow = mini.map((m, idx) => m <= NARROW_CM && largo[idx] <= NARROW_MAX_LEN);
+      const narrowTotal = mini.reduce((acc, m, idx) => acc + (isNarrow[idx] ? m : 0), 0);
+      const wideIdx = isNarrow.map((n, idx) => (!n ? idx : -1)).filter((idx) => idx >= 0);
       const remaining = USABLE_WIDTH_CM - narrowTotal;
       const wideLen = wideIdx.reduce((acc, idx) => acc + largo[idx], 0) || 1;
-      if (wideIdx.length > 0 && remaining > wideIdx.length * 1.5) {
-        widthsCm = mini.map((m, idx) => (m <= NARROW_CM ? m : (remaining * largo[idx]) / wideLen));
+      const proposed = mini.map((m, idx) => (isNarrow[idx] ? m : (remaining * largo[idx]) / wideLen));
+      if (
+        wideIdx.length > 0 &&
+        remaining > wideIdx.length * WIDE_FLOOR_CM &&
+        wideIdx.every((idx) => proposed[idx] >= WIDE_FLOOR_CM)
+      ) {
+        widthsCm = proposed;
       } else {
         widthsCm = widthsCm.map((w) => (w * USABLE_WIDTH_CM) / sumCm);
       }

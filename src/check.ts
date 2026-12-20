@@ -21,16 +21,22 @@ import {
 } from './dependencies.js';
 import {
   columnDescription,
+  displayTableName,
+  hasMultipleSchemas,
   loadSchemaData,
   loadSchemaNotes,
+  qualifiedTableName,
+  resolveSchemaTable,
   SCHEMA_NOTES_REL_PATH,
   SCHEMA_REL_PATH,
+  schemaNotesSchema,
   type SchemaData,
   type SchemaNotes,
 } from './schema.js';
 import {
   API_NOTES_REL_PATH,
   API_REL_PATH,
+  apiNotesSchema,
   loadApiData,
   loadApiNotes,
   operationKey,
@@ -58,6 +64,7 @@ import {
   findUnresolvedMarkersOnLine,
   lintManual,
 } from './manual/lint.js';
+import { parseManual } from './manual/parse.js';
 import { resolveFigureImagePath, type ParsedManual } from './manual/parse.js';
 import {
   RESULTS_DIRNAME,
@@ -391,7 +398,7 @@ function inspectDependencies(
             level: 'error',
             area: 'dependencies',
             file: DEPENDENCIES_REL_PATH,
-            message: cStrings.dataInvalid(DEPENDENCIES_REL_PATH, details),
+            message: cStrings.dataInvalid(DEPENDENCIES_REL_PATH, details, 'dependencies'),
           });
         } else {
           data = parsed.data;
@@ -405,6 +412,7 @@ function inspectDependencies(
           message: cStrings.dataInvalid(
             DEPENDENCIES_REL_PATH,
             err instanceof Error ? err.message : String(err),
+            'dependencies',
           ),
         });
       }
@@ -856,6 +864,15 @@ export async function checkPackage(options: CheckPackageOptions): Promise<CheckR
   let repoDir = pkg.dir;
   let deliveredFullSha: string | null = null;
   let deliveredShortSha: string | null = null;
+  let schemaData: SchemaData | null = null;
+  let schemaNotes: SchemaNotes = schemaNotesSchema.parse({});
+  let apiData: ApiData | null = null;
+  let apiNotes: ApiNotes = apiNotesSchema.parse({});
+  const documentUsesDataBlock = (doc: ResolvedDocument, names: ReadonlySet<string>): boolean => {
+    const src = loadDocumentSource(doc.dir, doc.relDir);
+    if (!src) return false;
+    return parseManual(src.markdown).blocks.some((b) => b.type === 'data_block' && names.has(b.name));
+  };
 
   if (pkg.mode === 'manifest' && pkg.manifest) {
     const source = pkg.manifest.delivery.source;
@@ -964,7 +981,7 @@ export async function checkPackage(options: CheckPackageOptions): Promise<CheckR
           level: 'error',
           area: 'dependencies',
           file: DEPENDENCIES_REL_PATH,
-          message: cStrings.dataDirty(DEPENDENCIES_REL_PATH, d.dirtyFiles),
+          message: cStrings.dataDirty(DEPENDENCIES_REL_PATH, 'dependencies', d.dirtyFiles),
         });
       }
 
@@ -982,6 +999,7 @@ export async function checkPackage(options: CheckPackageOptions): Promise<CheckR
               DEPENDENCIES_REL_PATH,
               d.commit.slice(0, 7),
               deliveredShortSha,
+              'dependencies',
             ),
           });
         }
@@ -1025,24 +1043,22 @@ export async function checkPackage(options: CheckPackageOptions): Promise<CheckR
 
     // Rule 3c: data/schema.json commit/dirty, undescribed columns, stale notes
     {
-      let schemaData: SchemaData | null = null;
-      let schemaNotes: SchemaNotes | null = null;
+      let schemaNotesLoaded = false;
       try {
-        schemaData = loadSchemaData(pkg.dir);
+        schemaData = loadSchemaData(pkg.dir, locale);
       } catch (err) {
+        schemaData = null;
         issues.push({
           code: 'data-invalid',
           level: 'error',
           area: 'schema',
           file: SCHEMA_REL_PATH,
-          message: cStrings.dataInvalid(SCHEMA_REL_PATH, err instanceof Error ? err.message : String(err)),
+          message: cStrings.dataInvalid(SCHEMA_REL_PATH, err instanceof Error ? err.message : String(err), 'schema'),
         });
       }
       if (!schemaData) {
-        const usesSchema = pkg.documents.some((doc) => {
-          const src = loadDocumentSource(doc.dir, doc.relDir);
-          return src ? /\[\[(ESQUEMA|SCHEMA)\b/.test(src.markdown) : false;
-        });
+        const schemaBlockNames = new Set(['ESQUEMA', 'SCHEMA']);
+        const usesSchema = pkg.documents.some((doc) => documentUsesDataBlock(doc, schemaBlockNames));
         if (usesSchema) {
           issues.push({
             code: 'schema-missing',
@@ -1055,14 +1071,16 @@ export async function checkPackage(options: CheckPackageOptions): Promise<CheckR
       }
       if (schemaData) {
         try {
-          schemaNotes = loadSchemaNotes(pkg.dir);
+          schemaNotes = loadSchemaNotes(pkg.dir, locale);
+          schemaNotesLoaded = true;
         } catch (err) {
+          schemaNotes = schemaNotesSchema.parse({});
           issues.push({
             code: 'data-invalid',
             level: 'error',
             area: 'schema',
             file: SCHEMA_NOTES_REL_PATH,
-            message: cStrings.dataInvalid(SCHEMA_NOTES_REL_PATH, err instanceof Error ? err.message : String(err)),
+            message: cStrings.dataInvalid(SCHEMA_NOTES_REL_PATH, err instanceof Error ? err.message : String(err), 'schema'),
           });
         }
         if (schemaData.dirty) {
@@ -1071,7 +1089,7 @@ export async function checkPackage(options: CheckPackageOptions): Promise<CheckR
             level: 'error',
             area: 'schema',
             file: SCHEMA_REL_PATH,
-            message: cStrings.dataDirty(SCHEMA_REL_PATH, schemaData.dirtyFiles),
+            message: cStrings.dataDirty(SCHEMA_REL_PATH, 'schema', schemaData.dirtyFiles),
           });
         }
         if (deliveredFullSha && deliveredShortSha) {
@@ -1084,15 +1102,23 @@ export async function checkPackage(options: CheckPackageOptions): Promise<CheckR
               level: 'error',
               area: 'schema',
               file: SCHEMA_REL_PATH,
-              message: cStrings.dataCommitMismatch(SCHEMA_REL_PATH, schemaData.commit.slice(0, 7), deliveredShortSha),
+              message: cStrings.dataCommitMismatch(SCHEMA_REL_PATH, schemaData.commit.slice(0, 7), deliveredShortSha, 'schema'),
             });
           }
         }
-        if (schemaNotes) {
+        if (schemaNotesLoaded) {
           const undocumented = new Set(schemaNotes.undocumented);
+          const multiSchema = hasMultipleSchemas(schemaData);
           for (const t of schemaData.tables) {
+            const qName = qualifiedTableName(t);
+            const bareAmbiguous = resolveSchemaTable(schemaData.tables, t.name).ambiguous === true;
             const missing = t.columns
-              .filter((c) => !columnDescription(t, c.name, schemaNotes!) && !undocumented.has(`${t.name}.${c.name}`))
+              .filter((c) => {
+                if (columnDescription(t, c.name, schemaNotes)) return false;
+                if (undocumented.has(`${qName}.${c.name}`)) return false;
+                if (!bareAmbiguous && undocumented.has(`${t.name}.${c.name}`)) return false;
+                return true;
+              })
               .map((c) => c.name);
             if (missing.length > 0) {
               issues.push({
@@ -1100,30 +1126,45 @@ export async function checkPackage(options: CheckPackageOptions): Promise<CheckR
                 level: 'warning',
                 area: 'schema',
                 file: SCHEMA_NOTES_REL_PATH,
-                message: cStrings.schemaUndescribed(t.name, missing.length, missing),
+                message: cStrings.schemaUndescribed(displayTableName(t, multiSchema), missing.length, missing),
               });
             }
           }
-          for (const [tableName, note] of Object.entries(schemaNotes.tables)) {
-            const t = schemaData.tables.find((x) => x.name === tableName);
-            if (!t) {
-              issues.push({
-                code: 'schema-note-stale',
-                level: 'error',
-                area: 'schema',
-                file: SCHEMA_NOTES_REL_PATH,
-                message: cStrings.schemaNoteUnknownTable(tableName),
-              });
-              continue;
-            }
-            for (const col of Object.keys(note.columns)) {
-              if (!t.columns.some((c) => c.name === col)) {
+          for (const g of schemaNotes.groups) {
+            for (const tableRef of g.tables) {
+              if (resolveSchemaTable(schemaData.tables, tableRef).ambiguous) {
                 issues.push({
                   code: 'schema-note-stale',
                   level: 'error',
                   area: 'schema',
                   file: SCHEMA_NOTES_REL_PATH,
-                  message: cStrings.schemaNoteUnknownColumn(tableName, col),
+                  message: cStrings.schemaNoteAmbiguousTable(tableRef),
+                });
+              }
+            }
+          }
+          for (const [tableRef, note] of Object.entries(schemaNotes.tables)) {
+            const resolved = resolveSchemaTable(schemaData.tables, tableRef);
+            if (!resolved.table) {
+              issues.push({
+                code: 'schema-note-stale',
+                level: 'error',
+                area: 'schema',
+                file: SCHEMA_NOTES_REL_PATH,
+                message: resolved.ambiguous
+                  ? cStrings.schemaNoteAmbiguousTable(tableRef)
+                  : cStrings.schemaNoteUnknownTable(tableRef),
+              });
+              continue;
+            }
+            for (const col of Object.keys(note.columns)) {
+              if (!resolved.table.columns.some((c) => c.name === col)) {
+                issues.push({
+                  code: 'schema-note-stale',
+                  level: 'error',
+                  area: 'schema',
+                  file: SCHEMA_NOTES_REL_PATH,
+                  message: cStrings.schemaNoteUnknownColumn(tableRef, col),
                 });
               }
             }
@@ -1134,25 +1175,22 @@ export async function checkPackage(options: CheckPackageOptions): Promise<CheckR
 
     // Rule 3d: data/api.json commit/dirty, operations without summary, stale notes
     {
-      let apiData: ApiData | null = null;
-      let apiNotes: ApiNotes | null = null;
+      let apiNotesLoaded = false;
       try {
-        apiData = loadApiData(pkg.dir);
-        apiNotes = loadApiNotes(pkg.dir);
+        apiData = loadApiData(pkg.dir, locale);
       } catch (err) {
+        apiData = null;
         issues.push({
           code: 'data-invalid',
           level: 'error',
           area: 'api',
-          file: apiData ? API_NOTES_REL_PATH : API_REL_PATH,
-          message: cStrings.dataInvalid(apiData ? API_NOTES_REL_PATH : API_REL_PATH, err instanceof Error ? err.message : String(err)),
+          file: API_REL_PATH,
+          message: cStrings.dataInvalid(API_REL_PATH, err instanceof Error ? err.message : String(err), 'api'),
         });
       }
       if (!apiData) {
-        const usesApi = pkg.documents.some((doc) => {
-          const src = loadDocumentSource(doc.dir, doc.relDir);
-          return src ? /\[\[ENDPOINTS\b/.test(src.markdown) : false;
-        });
+        const apiBlockNames = new Set(['ENDPOINTS']);
+        const usesApi = pkg.documents.some((doc) => documentUsesDataBlock(doc, apiBlockNames));
         if (usesApi) {
           issues.push({
             code: 'api-missing',
@@ -1163,13 +1201,26 @@ export async function checkPackage(options: CheckPackageOptions): Promise<CheckR
           });
         }
       } else {
+        try {
+          apiNotes = loadApiNotes(pkg.dir, locale);
+          apiNotesLoaded = true;
+        } catch (err) {
+          apiNotes = apiNotesSchema.parse({});
+          issues.push({
+            code: 'data-invalid',
+            level: 'error',
+            area: 'api',
+            file: API_NOTES_REL_PATH,
+            message: cStrings.dataInvalid(API_NOTES_REL_PATH, err instanceof Error ? err.message : String(err), 'api'),
+          });
+        }
         if (apiData.dirty) {
           issues.push({
             code: 'data-dirty',
             level: 'error',
             area: 'api',
             file: API_REL_PATH,
-            message: cStrings.dataDirty(API_REL_PATH, apiData.dirtyFiles),
+            message: cStrings.dataDirty(API_REL_PATH, 'api', apiData.dirtyFiles),
           });
         }
         if (deliveredFullSha && deliveredShortSha) {
@@ -1182,12 +1233,12 @@ export async function checkPackage(options: CheckPackageOptions): Promise<CheckR
               level: 'error',
               area: 'api',
               file: API_REL_PATH,
-              message: cStrings.dataCommitMismatch(API_REL_PATH, apiData.commit.slice(0, 7), deliveredShortSha),
+              message: cStrings.dataCommitMismatch(API_REL_PATH, apiData.commit.slice(0, 7), deliveredShortSha, 'api'),
             });
           }
         }
-        if (apiNotes) {
-          const missing = apiData.operations.filter((op) => !operationSummary(op, apiNotes!)).map(operationKey);
+        if (apiNotesLoaded) {
+          const missing = apiData.operations.filter((op) => !operationSummary(op, apiNotes)).map(operationKey);
           if (missing.length > 0) {
             issues.push({
               code: 'api-undescribed',
@@ -1316,6 +1367,10 @@ export async function checkPackage(options: CheckPackageOptions): Promise<CheckR
           results: resultsState.results,
           dependencies: depsState.data,
           dependencyNotes: depsState.notes,
+          schema: schemaData,
+          schemaNotes,
+          api: apiData,
+          apiNotes,
         })
       : null;
 

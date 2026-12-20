@@ -17,8 +17,8 @@ import {
   type DependenciesData,
   type DependenciesNotes,
 } from './dependencies.js';
-import { API_REL_PATH, extractApi, loadApiData, type ApiData } from './api.js';
-import { extractSchema, loadSchemaData, SCHEMA_REL_PATH, type SchemaData } from './schema.js';
+import { API_REL_PATH, apiNotesSchema, extractApi, loadApiData, loadApiNotes, type ApiData, type ApiNotes } from './api.js';
+import { extractSchema, loadSchemaData, loadSchemaNotes, SCHEMA_REL_PATH, schemaNotesSchema, type SchemaData, type SchemaNotes } from './schema.js';
 import {
   listDocumentMarkdownFiles,
   loadDocumentSource,
@@ -989,12 +989,15 @@ export async function runLint(args: string[], deps: CliDeps = {}): Promise<numbe
       continue;
     }
 
-    const { resolvedMarkdown, parsed, varIssues, blockIssues } = prepareDocument(
-      pkg,
-      doc,
-      source,
-      pkgData,
-    );
+    let prepared;
+    try {
+      prepared = prepareDocument(pkg, doc, source, pkgData);
+    } catch (err) {
+      io.error(err instanceof Error ? err.message : String(err));
+      totalErrors++;
+      continue;
+    }
+    const { resolvedMarkdown, parsed, varIssues, blockIssues } = prepared;
     const result = await lintManual({
       dir: configDir,
       config,
@@ -1068,12 +1071,15 @@ export async function runBuild(args: string[], deps: CliDeps = {}): Promise<numb
       continue;
     }
 
-    const { resolvedMarkdown, parsed, varIssues, blockIssues } = prepareDocument(
-      pkg,
-      doc,
-      source,
-      pkgData,
-    );
+    let prepared;
+    try {
+      prepared = prepareDocument(pkg, doc, source, pkgData);
+    } catch (err) {
+      io.error(err instanceof Error ? err.message : String(err));
+      failed = true;
+      continue;
+    }
+    const { resolvedMarkdown, parsed, varIssues, blockIssues } = prepared;
 
     if (varIssues.length > 0 || blockIssues.length > 0) {
       printGroupedIssues([...varIssues, ...blockIssues], [], pkg.config.locale, io);
@@ -1322,16 +1328,36 @@ export async function runStatus(args: string[], deps: CliDeps = {}): Promise<num
   }
 
   let schemaData: SchemaData | null = null;
+  let schemaNotes: SchemaNotes = schemaNotesSchema.parse({});
   try {
-    schemaData = loadSchemaData(pkg.dir);
-  } catch {
+    schemaData = loadSchemaData(pkg.dir, pkg.config.locale);
+  } catch (err) {
+    io.error(err instanceof Error ? err.message : String(err));
     schemaData = null;
   }
+  if (schemaData) {
+    try {
+      schemaNotes = loadSchemaNotes(pkg.dir, pkg.config.locale);
+    } catch (err) {
+      io.error(err instanceof Error ? err.message : String(err));
+      schemaNotes = schemaNotesSchema.parse({});
+    }
+  }
   let apiData: ApiData | null = null;
+  let apiNotes: ApiNotes = apiNotesSchema.parse({});
   try {
-    apiData = loadApiData(pkg.dir);
-  } catch {
+    apiData = loadApiData(pkg.dir, pkg.config.locale);
+  } catch (err) {
+    io.error(err instanceof Error ? err.message : String(err));
     apiData = null;
+  }
+  if (apiData) {
+    try {
+      apiNotes = loadApiNotes(pkg.dir, pkg.config.locale);
+    } catch (err) {
+      io.error(err instanceof Error ? err.message : String(err));
+      apiNotes = apiNotesSchema.parse({});
+    }
   }
   if (!pkgData.dependencies && !schemaData && !apiData) {
     io.log(`  ${cli.statusDataNone}`);
@@ -1396,7 +1422,13 @@ export async function runStatus(args: string[], deps: CliDeps = {}): Promise<num
       pkg,
       doc,
       source,
-      pkgData,
+      {
+        ...pkgData,
+        schema: schemaData,
+        schemaNotes,
+        api: apiData,
+        apiNotes,
+      },
     );
     const lintResult = await lintManual({
       dir: configDir,
@@ -1515,13 +1547,16 @@ export async function runExtract(args: string[], deps: CliDeps = {}): Promise<nu
     }
     const repoDir = path.resolve(configDir, pkg.manifest.delivery.source?.repo ?? '../..');
     try {
-      const { outPath, data } = await extractApi({
+      const { outPath, data, skippedRefs } = await extractApi({
         packageDir: configDir,
         repoDir,
         config: pkg.manifest.api ?? { openapi: from!, rolesExtension: 'x-roles' },
         from,
         locale: pkg.config.locale,
       });
+      if (skippedRefs.length > 0) {
+        io.warn(aStrings.skippedExternalRefs(skippedRefs));
+      }
       const tags = new Set(data.operations.map((o) => o.tags[0] ?? '')).size;
       io.log(aStrings.extracted(outPath, data.operations.length, tags, data.commit.slice(0, 7), data.dirty));
       return 0;

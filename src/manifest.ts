@@ -160,7 +160,7 @@ export const schemaConfigSchema = z.object({
   /** Use an existing database instead of a container: the name of the env var holding its URL. */
   urlEnv: z.string().min(1).optional(),
   /** Schemas to read. */
-  schemas: z.array(z.string().min(1)).default(['public']),
+  schemas: z.array(z.string().min(1)).min(1).default(['public']),
   /** Tables to leave out (migration bookkeeping, for example). */
   excludeTables: z.array(z.string().min(1)).default([]),
   /** Extra env vars for the migration command; values may use {host} {port} {user} {password} {database} {url}. */

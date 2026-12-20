@@ -125,6 +125,9 @@ export interface ApiStrings {
   fileMissing: (location: string) => string;
   fetchFailed: (location: string, details: string) => string;
   notOpenApi: (location: string) => string;
+  invalidDataFile: (filePath: string, details: string) => string;
+  invalidNotesFile: (filePath: string, details: string) => string;
+  skippedExternalRefs: (paths: string[]) => string;
   extracted: (outPath: string, operations: number, tags: number, commit: string, dirty: boolean) => string;
 }
 
@@ -174,6 +177,7 @@ export interface BlocksStrings {
     missingDepsData: string;
     invalidSchemaArg: (raw: string) => string;
     unknownSchemaTable: (table: string) => string;
+    ambiguousSchemaTable: (table: string) => string;
     invalidApiArg: (raw: string) => string;
     unknownApiTag: (tag: string) => string;
   };
@@ -215,15 +219,16 @@ export interface CheckStrings {
   resultInvalid: (details: string) => string;
   resultCommitMismatch: (name: string, resultShort: string, deliveredShort: string) => string;
   resultDirty: (name: string, dirtyFiles?: string[]) => string;
-  dataInvalid: (relFile: string, details: string) => string;
-  dataCommitMismatch: (relFile: string, dataShort: string, deliveredShort: string) => string;
-  dataDirty: (relFile: string, dirtyFiles?: string[]) => string;
+  dataInvalid: (relFile: string, details: string, extractor: 'dependencies' | 'schema' | 'api') => string;
+  dataCommitMismatch: (relFile: string, dataShort: string, deliveredShort: string, extractor: 'dependencies' | 'schema' | 'api') => string;
+  dataDirty: (relFile: string, extractor: 'dependencies' | 'schema' | 'api', dirtyFiles?: string[]) => string;
   depsNotesInvalid: (details: string) => string;
   depsMissingPurpose: (pkgName: string, version: string) => string;
   depsAttentionLicense: (pkgName: string, version: string, license: string) => string;
   depsNoAssertion: (pkgName: string, version: string) => string;
   schemaUndescribed: (table: string, count: number, columns: string[]) => string;
   schemaNoteUnknownTable: (table: string) => string;
+  schemaNoteAmbiguousTable: (table: string) => string;
   schemaMissing: string;
   apiMissing: string;
   apiNoSummary: (count: number, keys: string[]) => string;
@@ -552,6 +557,10 @@ const STRINGS: Record<Locale, I18nStrings> = {
       fileMissing: (location) => `No existe el documento OpenAPI "${location}" (ruta relativa al repositorio).`,
       fetchFailed: (location, details) => `No se pudo descargar el OpenAPI de ${location}: ${details}. ¿Está la aplicación en ejecución?`,
       notOpenApi: (location) => `"${location}" no es un documento OpenAPI válido (falta openapi/swagger o paths).`,
+      invalidDataFile: (filePath, details) => `Archivo de datos de la API inválido (${filePath}): ${details}`,
+      invalidNotesFile: (filePath, details) => `Archivo de notas de la API inválido (${filePath}): ${details}`,
+      skippedExternalRefs: (paths) =>
+        `Aviso: se omitieron ${paths.length} ruta(s) con $ref externo o no resoluble: ${paths.join(', ')}.`,
       extracted: (outPath, operations, tags, commit, dirty) =>
         `Extraída la API -> ${outPath} (${operations} operaciones en ${tags} etiquetas · commit ${commit}${dirty ? ' · cambios sin confirmar' : ''})`,
     },
@@ -609,6 +618,8 @@ const STRINGS: Record<Locale, I18nStrings> = {
         invalidSchemaArg: (raw) =>
           `Argumento inválido en "${raw}". Use resumen, tablas, tabla=<nombre>, funciones o relaciones.`,
         unknownSchemaTable: (table) => `La tabla "${table}" no existe en data/schema.json.`,
+        ambiguousSchemaTable: (table) =>
+          `El nombre de tabla "${table}" es ambiguo (existe en varios esquemas). Use <esquema>.${table}.`,
         invalidApiArg: (raw) =>
           `Argumento inválido en "${raw}". Use resumen o etiqueta=<nombre>, o el bloque sin argumentos.`,
         unknownApiTag: (tag) => `La etiqueta "${tag}" no tiene operaciones en data/api.json.`,
@@ -668,14 +679,14 @@ const STRINGS: Record<Locale, I18nStrings> = {
           dirtyFiles && dirtyFiles.length > 0 ? `: ${dirtyFiles.join(', ')}` : '';
         return `El resultado "${name}" fue importado con cambios sin confirmar (dirty=true)${filesPart}. Confirme los cambios, vuelva a ejecutar las pruebas y reimporte con "handover results import ${name} <archivo>".`;
       },
-      dataInvalid: (relFile, details) =>
-        `Archivo de datos inválido (${relFile}): ${details}. Vuelva a generarlo con "handover extract dependencies".`,
-      dataCommitMismatch: (relFile, dataShort, deliveredShort) =>
-        `El archivo "${relFile}" corresponde al commit ${dataShort}, distinto al entregado (${deliveredShort}). Vuelva a extraerlo desde el commit entregado con "handover extract dependencies".`,
-      dataDirty: (relFile, dirtyFiles) => {
+      dataInvalid: (relFile, details, extractor) =>
+        `Archivo de datos inválido (${relFile}): ${details}. Vuelva a generarlo con "handover extract ${extractor}".`,
+      dataCommitMismatch: (relFile, dataShort, deliveredShort, extractor) =>
+        `El archivo "${relFile}" corresponde al commit ${dataShort}, distinto al entregado (${deliveredShort}). Vuelva a extraerlo desde el commit entregado con "handover extract ${extractor}".`,
+      dataDirty: (relFile, extractor, dirtyFiles) => {
         const filesPart =
           dirtyFiles && dirtyFiles.length > 0 ? `: ${dirtyFiles.join(', ')}` : '';
-        return `El archivo "${relFile}" fue extraído con cambios sin confirmar (dirty=true)${filesPart}. Confirme los cambios y vuelva a ejecutar "handover extract dependencies".`;
+        return `El archivo "${relFile}" fue extraído con cambios sin confirmar (dirty=true)${filesPart}. Confirme los cambios y vuelva a ejecutar "handover extract ${extractor}".`;
       },
       depsNotesInvalid: (details) =>
         `Archivo notes/dependencies.yaml inválido: ${details}.`,
@@ -697,6 +708,8 @@ const STRINGS: Record<Locale, I18nStrings> = {
         'Un documento usa [[ESQUEMA]] pero no existe data/schema.json. Ejecute "handover extract schema".',
       schemaNoteUnknownTable: (table) =>
         `notes/schema.yaml describe la tabla "${table}", que no existe en el esquema extraído: la nota quedó desactualizada.`,
+      schemaNoteAmbiguousTable: (table) =>
+        `notes/schema.yaml usa el nombre ambiguo "${table}" (existe en varios esquemas). Use <esquema>.${table}.`,
       schemaNoteUnknownColumn: (table, column) =>
         `notes/schema.yaml describe la columna "${table}.${column}", que no existe en el esquema extraído: la nota quedó desactualizada.`,
       findingFixCommitMissing: (id) =>
@@ -1078,6 +1091,10 @@ Comandos:
       fileMissing: (location) => `OpenAPI document "${location}" does not exist (path relative to the repository).`,
       fetchFailed: (location, details) => `Could not download the OpenAPI from ${location}: ${details}. Is the application running?`,
       notOpenApi: (location) => `"${location}" is not a valid OpenAPI document (openapi/swagger or paths missing).`,
+      invalidDataFile: (filePath, details) => `Invalid API data file (${filePath}): ${details}`,
+      invalidNotesFile: (filePath, details) => `Invalid API notes file (${filePath}): ${details}`,
+      skippedExternalRefs: (paths) =>
+        `Notice: skipped ${paths.length} path(s) with external or unresolved $ref: ${paths.join(', ')}.`,
       extracted: (outPath, operations, tags, commit, dirty) =>
         `Extracted API -> ${outPath} (${operations} operations in ${tags} tags · commit ${commit}${dirty ? ' · uncommitted changes' : ''})`,
     },
@@ -1135,6 +1152,8 @@ Comandos:
         invalidSchemaArg: (raw) =>
           `Invalid argument in "${raw}". Use summary, tables, table=<name>, functions or relations.`,
         unknownSchemaTable: (table) => `Table "${table}" does not exist in data/schema.json.`,
+        ambiguousSchemaTable: (table) =>
+          `Table name "${table}" is ambiguous (exists in multiple schemas). Use <schema>.${table}.`,
         invalidApiArg: (raw) =>
           `Invalid argument in "${raw}". Use summary or tag=<name>, or the block without arguments.`,
         unknownApiTag: (tag) => `Tag "${tag}" has no operations in data/api.json.`,
@@ -1194,14 +1213,14 @@ Comandos:
           dirtyFiles && dirtyFiles.length > 0 ? `: ${dirtyFiles.join(', ')}` : '';
         return `Result "${name}" was imported with uncommitted changes (dirty=true)${filesPart}. Commit changes, re-run tests, and re-import with "handover results import ${name} <file>".`;
       },
-      dataInvalid: (relFile, details) =>
-        `Invalid data file (${relFile}): ${details}. Re-run "handover extract dependencies".`,
-      dataCommitMismatch: (relFile, dataShort, deliveredShort) =>
-        `File "${relFile}" was extracted at commit ${dataShort}, which differs from delivered commit (${deliveredShort}). Re-extract it from the delivered commit with "handover extract dependencies".`,
-      dataDirty: (relFile, dirtyFiles) => {
+      dataInvalid: (relFile, details, extractor) =>
+        `Invalid data file (${relFile}): ${details}. Re-run "handover extract ${extractor}".`,
+      dataCommitMismatch: (relFile, dataShort, deliveredShort, extractor) =>
+        `File "${relFile}" was extracted at commit ${dataShort}, which differs from delivered commit (${deliveredShort}). Re-extract it from the delivered commit with "handover extract ${extractor}".`,
+      dataDirty: (relFile, extractor, dirtyFiles) => {
         const filesPart =
           dirtyFiles && dirtyFiles.length > 0 ? `: ${dirtyFiles.join(', ')}` : '';
-        return `File "${relFile}" was extracted with uncommitted changes (dirty=true)${filesPart}. Commit changes and re-run "handover extract dependencies".`;
+        return `File "${relFile}" was extracted with uncommitted changes (dirty=true)${filesPart}. Commit changes and re-run "handover extract ${extractor}".`;
       },
       depsNotesInvalid: (details) =>
         `Invalid notes/dependencies.yaml file: ${details}.`,
@@ -1223,6 +1242,8 @@ Comandos:
         'A document uses [[SCHEMA]] but data/schema.json does not exist. Run "handover extract schema".',
       schemaNoteUnknownTable: (table) =>
         `notes/schema.yaml describes table "${table}", which does not exist in the extracted schema: the note is stale.`,
+      schemaNoteAmbiguousTable: (table) =>
+        `notes/schema.yaml uses ambiguous table name "${table}" (exists in multiple schemas). Use <schema>.${table}.`,
       schemaNoteUnknownColumn: (table, column) =>
         `notes/schema.yaml describes column "${table}.${column}", which does not exist in the extracted schema: the note is stale.`,
       findingFixCommitMissing: (id) =>

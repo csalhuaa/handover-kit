@@ -4,8 +4,8 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
-import { extractApi, orderedTags, parseOpenApi } from '../src/api.js';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { extractApi, orderedTags, parseOpenApi, stripUrlCredentials } from '../src/api.js';
 import { checkPackage } from '../src/check.js';
 import { runCli } from '../src/commands.js';
 import { loadDocumentSource, prepareDocument } from '../src/document.js';
@@ -124,6 +124,27 @@ describe('parseOpenApi', () => {
 
   it('rejects documents that are not OpenAPI', () => {
     expect(() => parseOpenApi({ hello: 'world' }, {})).toThrow();
+  });
+
+  it('resolves internal #/ pathItem $ref pointers and returns skipped external/broken refs', () => {
+    const r = parseOpenApi(
+      {
+        openapi: '3.1.0',
+        components: {
+          pathItems: {
+            'users/list': { get: { summary: 'Lista usuarios.' } },
+          },
+        },
+        paths: {
+          '/users': { $ref: '#/components/pathItems/users~1list' },
+          '/ext': { $ref: './other.yaml#/paths/~1ext' },
+          '/broken': { $ref: '#/components/pathItems/missing' },
+        },
+      },
+      {},
+    );
+    expect(r.operations.map((o) => `${o.method} ${o.path}`)).toEqual(['GET /users']);
+    expect(r.skippedRefs).toEqual(['/ext', '/broken']);
   });
 });
 
@@ -248,5 +269,96 @@ operations:
     expect(api.map((i) => i.code).sort()).toEqual(['api-note-stale', 'api-undescribed', 'data-commit-mismatch']);
     expect(api.find((i) => i.code === 'api-undescribed')?.message).toContain('DELETE /clientes/{id}');
     expect(api.find((i) => i.code === 'api-note-stale')?.level).toBe('error');
+    expect(api.find((i) => i.code === 'data-commit-mismatch')?.message).toContain('handover extract api');
+  });
+
+  it('strips URL credentials, passes a fetch timeout signal, and warns on skipped external refs', async () => {
+    expect(stripUrlCredentials('https://alice:s3cr3t@api.example.com:8443/openapi.json?a=1')).toBe(
+      'https://api.example.com:8443/openapi.json?a=1',
+    );
+    expect(stripUrlCredentials('http://127.0.0.1:3000/docs-json')).toBe('http://127.0.0.1:3000/docs-json');
+
+    const { repoDir, commit } = initRepo();
+    const pkgDir = path.join(repoDir, 'docs', 'handover');
+    writePackage(pkgDir, commit, '# T\n');
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(JSON.stringify(OPENAPI), { status: 200, headers: { 'content-type': 'application/json' } }),
+    );
+    try {
+      const res = await extractApi({
+        packageDir: pkgDir,
+        repoDir,
+        config: { openapi: 'http://user:supersecret@127.0.0.1:9999/openapi.json', basePath: '/api', rolesExtension: 'x-roles' },
+      });
+      expect(res.data.source.location).toBe('http://127.0.0.1:9999/openapi.json');
+      expect(res.data.source.location).not.toContain('supersecret');
+      const init = fetchSpy.mock.calls[0]?.[1];
+      expect(init?.signal).toBeInstanceOf(AbortSignal);
+    } finally {
+      fetchSpy.mockRestore();
+    }
+
+    // Fetch error must not leak URL credentials.
+    const errSpy = vi.spyOn(globalThis, 'fetch').mockRejectedValueOnce(new Error('failed http://user:supersecret@127.0.0.1:9999/openapi.json'));
+    try {
+      await expect(
+        extractApi({
+          packageDir: pkgDir,
+          repoDir,
+          config: { openapi: 'http://user:supersecret@127.0.0.1:9999/openapi.json', rolesExtension: 'x-roles' },
+        }),
+      ).rejects.toThrow(/^(?!.*supersecret).*$/);
+    } finally {
+      errSpy.mockRestore();
+    }
+
+    // CLI warns about skipped external $ref paths.
+    fs.writeFileSync(
+      path.join(repoDir, 'ext.json'),
+      JSON.stringify({ openapi: '3.0.0', paths: { '/ext': { $ref: './other.yaml#/x' }, '/ok': { get: { summary: 'Ok' } } } }),
+      'utf8',
+    );
+    const warns: string[] = [];
+    const code = await runCli(['extract', 'api', '--from', 'ext.json', '--dir', pkgDir], {
+      io: { log: () => undefined, warn: (m) => warns.push(m), error: () => undefined },
+    });
+    expect(code).toBe(0);
+    expect(warns.join('\n')).toContain('/ext');
+  });
+
+  it('blames invalid notes/api.yaml on notes/api.yaml and handles malformed api files cleanly', async () => {
+    const { repoDir, commit } = initRepo();
+    const pkgDir = path.join(repoDir, 'docs', 'handover');
+    writePackage(pkgDir, commit, '# T\n\n## 1. API\n\n[[ENDPOINTS resumen]]\n');
+    await extractApi({ packageDir: pkgDir, repoDir, config: { openapi: 'openapi.json', basePath: '/api', rolesExtension: 'x-roles' } });
+    fs.mkdirSync(path.join(pkgDir, 'notes'), { recursive: true });
+    fs.writeFileSync(path.join(pkgDir, 'notes', 'api.yaml'), 'operations: [invalid]\n', 'utf8');
+
+    const res = await checkPackage({ pkg: loadPackage(pkgDir), final: false });
+    const invalid = res.issues.filter((i) => i.code === 'data-invalid' && i.area === 'api');
+    expect(invalid).toHaveLength(1);
+    expect(invalid[0].file).toBe('notes/api.yaml');
+    expect(invalid[0].message).toContain('handover extract api');
+
+    // Also malformed data/api.json must not crash check or status.
+    fs.writeFileSync(path.join(pkgDir, 'data', 'api.json'), '{ broken', 'utf8');
+    const resData = await checkPackage({ pkg: loadPackage(pkgDir), final: false });
+    expect(resData.issues.some((i) => i.code === 'data-invalid' && i.file === 'data/api.json')).toBe(true);
+    const statusErrors: string[] = [];
+    expect(
+      await runCli(['status', '--dir', pkgDir], {
+        io: { log: () => undefined, warn: () => undefined, error: (m) => statusErrors.push(m) },
+      }),
+    ).toBe(0);
+    expect(statusErrors.join('\n')).toContain('data/api.json');
+  });
+
+  it('ignores [[ENDPOINTS]] mentioned inside HTML comments or fenced code blocks', async () => {
+    const { repoDir, commit } = initRepo();
+    const pkgDir = path.join(repoDir, 'docs', 'handover');
+    writePackage(pkgDir, commit, '# T\n\n<!-- [[ENDPOINTS]] -->\n\n```\n[[ENDPOINTS resumen]]\n```\n');
+    const res = await checkPackage({ pkg: loadPackage(pkgDir), final: true });
+    expect(res.issues.find((i) => i.code === 'api-missing')).toBeUndefined();
   });
 });
