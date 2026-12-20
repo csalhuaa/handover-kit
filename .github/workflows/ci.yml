@@ -93,14 +93,6 @@ jobs:
           grep -q "PDF:libreoffice" build.log
           ls docs/handover/documents/manual-despliegue/dist/*.pdf
 
-      - name: Diagnose LibreOffice UNO conversion (Linux)
-        if: runner.os == 'Linux' && matrix.node == 22
-        run: |
-          which soffice python3 || true
-          python3 -c "import uno; print('uno ok', uno.__file__)" || true
-          DOCX="$(ls "$PDF_SMOKE_DIR"/docs/handover/documents/manual-despliegue/dist/*.docx | head -n 1)"
-          pnpm exec tsx -e "import { convertDocxToPdf } from './src/pdf/convert.ts'; const r = await convertDocxToPdf(process.argv[1], '/tmp/diag.pdf'); console.log(JSON.stringify(r));" "$DOCX"
-
       - name: Assert PDF table of contents has page numbers (Linux)
         if: runner.os == 'Linux' && matrix.node == 22
         run: |

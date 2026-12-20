@@ -1375,7 +1375,7 @@ export async function runBuild(args: string[], deps: CliDeps = {}): Promise<numb
       const pdfResult = await convertPdf(outPath, pdfPath);
       io.log(cli.pdfResult(pdfResult.method));
       // Explains why no PDF was made (for example docker without pdf.image); the generic line above cannot.
-      if (pdfResult.method === 'none' && pdfResult.message) io.warn(pdfResult.message);
+      if ((pdfResult.method === 'none' || (pdfResult.method === 'libreoffice' && !pdfResult.fieldsUpdated)) && pdfResult.message) io.warn(pdfResult.message);
     }
   }
 
