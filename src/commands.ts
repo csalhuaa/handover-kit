@@ -66,6 +66,7 @@ import {
   collectReferencedDiagrams,
   ensureDiagrams,
   listDiagramSourcesInDir,
+  writeGeneratedDiagrams,
   type DiagramOutcome,
   type DiagramRenderers,
 } from './diagrams/index.js';
@@ -1312,6 +1313,7 @@ export async function runBuild(args: string[], deps: CliDeps = {}): Promise<numb
       io.warn(cli.buildWarningsCount(lintResult.warnings.length));
     }
 
+    writeGeneratedDiagrams(doc.dir, prepared.generatedDiagrams);
     const diagramSources = collectReferencedDiagrams(doc.dir, parsed);
     if (diagramSources.length > 0) {
       const outcomes = await ensureDiagrams(diagramSources, {
@@ -1403,7 +1405,8 @@ export async function runDiagrams(args: string[], deps: CliDeps = {}): Promise<n
     const source = loadDocumentSource(doc.dir, doc.relDir);
     if (!source) continue;
     try {
-      const { parsed } = prepareDocument(pkg, doc, source, pkgData);
+      const { parsed, generatedDiagrams } = prepareDocument(pkg, doc, source, pkgData);
+      writeGeneratedDiagrams(doc.dir, generatedDiagrams);
       collectReferencedDiagrams(doc.dir, parsed).forEach((s) => sources.add(s));
     } catch (err) {
       io.error(err instanceof Error ? err.message : String(err));

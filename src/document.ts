@@ -37,8 +37,7 @@ import { summarizeFindings, type Finding } from './findings.js';
 import { getStrings } from './i18n.js';
 import { isDocumentType, type DeliveryConfig, type LoadedPackage, type ResolvedDocument } from './manifest.js';
 import type { Issue } from './manual/lint.js';
-import { ER_MAX_TABLES, planErDiagrams } from './diagrams/er.js';
-import { writeGeneratedDiagrams } from './diagrams/index.js';
+import { planErDiagrams } from './diagrams/er.js';
 import { parseInline, parseManual, type BlockNode, type ParsedManual, type TableCellNode } from './manual/parse.js';
 import { formatResultDate, type StoredTestResult } from './results.js';
 
@@ -1041,9 +1040,17 @@ export function resolveDataBlocks(
         const plan = planErDiagrams(data, notes);
         const note = (text: string) =>
           expanded.push({ type: 'paragraph', inlines: [{ type: 'italic', text }], line: block.line });
-        if (plan.tooLarge) {
-          note(dg.erTooLarge(plan.tooLarge.tables, ER_MAX_TABLES));
-        } else if (plan.diagrams.length === 0) {
+        if (plan.autoGrouped) {
+          ast.notices = [
+            ...(ast.notices ?? []),
+            {
+              code: 'er-auto-grouped',
+              line: block.line,
+              message: dg.erAutoGrouped(plan.autoGrouped.tables, plan.autoGrouped.groups),
+            },
+          ];
+        }
+        if (plan.diagrams.length === 0 && !plan.unrelated?.length) {
           note(dg.erEmpty);
         }
         for (const d of plan.diagrams) {
@@ -1055,9 +1062,12 @@ export function resolveDataBlocks(
             inlines: parseInline(caption),
             path: d.relPath,
             images: [{ path: d.relPath }],
+            generated: true,
             line: block.line,
           });
+          if (d.unrelated.length > 0) note(dg.erUnrelated(d.unrelated));
         }
+        if (plan.unrelated && plan.unrelated.length > 0) note(dg.erUnrelated(plan.unrelated));
       } else if (kind === 'resumen' || kind === 'summary') {
         const sum = summarizeSchema(data, notes);
         const r = sb.summaryRows;
@@ -1258,6 +1268,7 @@ export function resolveDataBlocks(
 
   ast.blocks = expanded;
   ast.counts.tables = expanded.filter((b) => b.type === 'table').length;
+  ast.counts.figures = expanded.filter((b) => b.type === 'figure').length;
   return errors;
 }
 
@@ -1335,6 +1346,8 @@ export interface PreparedDocument {
   parsed: ParsedManual;
   varIssues: Issue[];
   blockIssues: Issue[];
+  /** Diagram sources generated in memory (path relative to the document dir -> content); not written to disk. */
+  generatedDiagrams: Record<string, string>;
 }
 
 export function prepareDocument(
@@ -1375,7 +1388,6 @@ export function prepareDocument(
   const { markdown: resolvedMarkdown, errors: varErrors } = resolveVariables(source, context, locale);
   const parsed = parseManual(resolvedMarkdown);
   const blockErrors = resolveDataBlocks(parsed, source, context, varErrors);
-  if (context.generatedDiagrams) writeGeneratedDiagrams(doc.dir, context.generatedDiagrams);
   applyGeneratedCover(parsed, pkg, doc, context, varErrors);
   const varIssues: Issue[] = varErrors.map((err) => ({
     code: 'unresolved-variable',
@@ -1389,5 +1401,5 @@ export function prepareDocument(
     line: err.line,
     message: err.message,
   }));
-  return { resolvedMarkdown, parsed, varIssues, blockIssues };
+  return { resolvedMarkdown, parsed, varIssues, blockIssues, generatedDiagrams: context.generatedDiagrams ?? {} };
 }

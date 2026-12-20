@@ -232,6 +232,26 @@ function createTextRunsWithSymbolFont(base: IRunOptions & { text: string }): Tex
   return runs;
 }
 
+/**
+ * Long identifiers (`documentos_transiciones`, `public.audit_log`) have no break opportunity, so Word
+ * splits them mid-word in narrow table cells. A zero-width space after `_` and `.` lets the line wrap
+ * there. Only the docx runs carry it: the document text, lint and check never see it.
+ */
+const IDENT_MIN_LENGTH = 10;
+// Plain identifiers only (letters, digits, `_`, `.`): emails, URLs and paths keep their text untouched.
+const IDENT_RE = /^[A-Za-z][A-Za-z0-9_.]*[A-Za-z0-9]$/;
+export function allowIdentifierBreaks(text: string): string {
+  return text.replace(/\S+/g, (word) =>
+    word.length >= IDENT_MIN_LENGTH && IDENT_RE.test(word)
+      ? word.replace(/([_.])(?=[A-Za-z0-9])/g, '$1\u200B')
+      : word,
+  );
+}
+
+function breakableInlines(inlines: InlineNode[]): InlineNode[] {
+  return inlines.map((n) => (n.type === 'link' ? n : { ...n, text: allowIdentifierBreaks(n.text) }));
+}
+
 function renderInlines(
   inlines: InlineNode[],
   opts?: { sizePt?: number; color?: string; bold?: boolean; linkColor?: string },
@@ -977,7 +997,7 @@ function buildTableBlock(
             new Paragraph({
               keepNext: true,
               spacing: { after: ptToTwips(1) },
-              children: renderInlines(cell.inlines, {
+              children: renderInlines(breakableInlines(cell.inlines), {
                 sizePt: 9.5,
                 color: headerTextHex,
                 bold: true,
@@ -1019,7 +1039,7 @@ function buildTableBlock(
                       spacing: { after: lineIdx === arr.length - 1 ? ptToTwips(1) : 0 },
                       children: line
                         ? createTextRunsWithSymbolFont({
-                            text: line,
+                            text: allowIdentifierBreaks(line),
                             size: ptToHalfPt(lineIdx === 0 ? 9.5 : 8),
                             color: lineIdx === 0 ? undefined : '666666',
                           })
@@ -1031,7 +1051,7 @@ function buildTableBlock(
                     keepNext: keepNext || undefined,
                     spacing: { after: ptToTwips(1) },
                     children: cell
-                      ? renderInlines(cell.inlines, { sizePt: 9.5, linkColor: primaryHex })
+                      ? renderInlines(breakableInlines(cell.inlines), { sizePt: 9.5, linkColor: primaryHex })
                       : [],
                   }),
                 ],

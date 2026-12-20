@@ -236,7 +236,31 @@ handover diagrams --force    # los dibuja todos de nuevo
 
 `handover build` también dibuja los diagramas desactualizados. Si no puede (falta draw.io desktop o Chromium) y existe un PNG anterior, lo usa y avisa; si no existe, falla con el motivo. `handover check` reporta `diagram-stale` (error con `--final`) cuando un PNG no corresponde a su fuente.
 
-El diccionario de datos genera solo su diagrama entidad-relación con `[[ESQUEMA diagrama]]` (solo columnas clave; con más de 25 tablas, uno por grupo de `notes/schema.yaml`).
+El diccionario de datos genera solo su diagrama entidad-relación con `[[ESQUEMA diagrama]]` (solo columnas clave; con más de 25 tablas, uno por grupo de `docs/handover/notes/schema.yaml`; si no hay grupos, los arma solo por claves foráneas y `handover check` avisa con `er-auto-grouped`; las tablas sin relaciones se listan bajo la figura en lugar de dibujarse).
+
+Las notas del diccionario viven en `docs/handover/notes/schema.yaml` (junto a `data/schema.json`), **no** dentro de `documents/<tipo>/`. Ejemplo completo:
+
+```yaml
+# docs/handover/notes/schema.yaml
+groups:
+  - title: Personas y acceso
+    description: Usuarios, roles y sesiones.   # opcional
+    tables: [usuarios, roles, usuarios_roles, sesiones]
+  - title: Documentos
+    tables: [documentos, documentos_transiciones, adjuntos]
+tables:
+  usuarios:
+    description: Personas que ingresan al sistema.
+    columns:
+      estado: "activo, suspendido o baja; un usuario de baja no puede iniciar sesión."
+      ultimo_acceso: "Fecha y hora UTC del último inicio de sesión; null si nunca ingresó."
+functions:
+  fn_auditar: "Registra en auditoria cada cambio; la usan los disparadores de documentos."
+undocumented:
+  - usuarios.legacy_flag
+```
+
+`groups` fija el orden de las tablas y los diagramas por área; `tables.<tabla>.columns.<columna>` y `description` explican el significado; lo no listado queda como "Sin descripción" salvo que figure en `undocumented`.
 
 ## Skills
 
