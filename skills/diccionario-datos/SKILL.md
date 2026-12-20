@@ -23,12 +23,36 @@ If the migration fails, the error is the project's, not the kit's: report it to 
 
 ## 2. Explain
 
-In `notes/schema.yaml`:
+In `docs/handover/notes/schema.yaml` (next to `data/schema.json`; not inside `documents/<type>/`):
 
 - `groups`: the functional areas (people and access, clients, operations, documents, audit…), each with its tables in reading order. They set the order of the tables in the document.
 - `tables.<table>.description` and `tables.<table>.columns.<column>`: what it stores, in business terms. Take the meaning from the code that writes and reads it (validation schemas, services, the UI labels), not from the column name. State units, formats, allowed values and what a null means.
 - `functions.<function>`: what it does and which triggers use it.
 - `undocumented`: `table.column` entries that are deliberately left without a description. Use it sparingly; "Sin descripción" in the delivered document must be a conscious decision.
+
+Complete example:
+
+```yaml
+# docs/handover/notes/schema.yaml
+groups:
+  - title: Personas y acceso
+    description: Usuarios, roles y sesiones.   # opcional
+    tables: [usuarios, roles, usuarios_roles, sesiones]
+  - title: Documentos
+    tables: [documentos, documentos_transiciones, adjuntos]
+tables:
+  usuarios:
+    description: Personas que ingresan al sistema.
+    columns:
+      estado: "activo, suspendido o baja; un usuario de baja no puede iniciar sesión."
+      ultimo_acceso: "Fecha y hora UTC del último inicio de sesión; null si nunca ingresó."
+functions:
+  fn_auditar: "Registra en auditoria cada cambio; la usan los disparadores de documentos."
+undocumented:
+  - usuarios.legacy_flag
+```
+
+With more than 25 tables and no `groups`, the ER diagram is auto-grouped by foreign keys (tables without relations are listed under the figure) and `handover check` warns with `er-auto-grouped`: define `groups` for a grouping that makes business sense.
 
 Comments in the database (`COMMENT ON`) are used when there is no note; the note wins when both exist.
 

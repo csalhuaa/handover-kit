@@ -66,7 +66,13 @@ import {
   lintManual,
 } from './manual/lint.js';
 import { parseManual } from './manual/parse.js';
-import { collectReferencedDiagrams, diagramMetaPath, diagramState, isDiagramSource } from './diagrams/index.js';
+import {
+  collectReferencedDiagrams,
+  diagramMetaPath,
+  diagramState,
+  generatedDiagramState,
+  isDiagramSource,
+} from './diagrams/index.js';
 import { resolveFigureImagePath, resolveFigureSourcePath, type ParsedManual } from './manual/parse.js';
 import { sameCodeTree } from './git.js';
 import {
@@ -1495,8 +1501,15 @@ export async function checkPackage(options: CheckPackageOptions): Promise<CheckR
     const { resolvedMarkdown, parsed, varIssues, blockIssues } = prepared;
 
     // Rule 6a: rendered diagram images must match their sources (.mmd/.drawio)
-    for (const diagramSource of collectReferencedDiagrams(doc.dir, parsed)) {
-      const state = diagramState(diagramSource);
+    // Generated diagrams (ER) are compared in memory: check never writes their source.
+    const generatedAbs = new Map(
+      Object.entries(prepared.generatedDiagrams).map(([rel, content]) => [path.join(doc.dir, rel), { rel, content }]),
+    );
+    const referenced = collectReferencedDiagrams(doc.dir, parsed).filter((s) => !generatedAbs.has(s));
+    for (const [abs] of generatedAbs) referenced.push(abs);
+    for (const diagramSource of referenced) {
+      const gen = generatedAbs.get(diagramSource);
+      const state = gen ? generatedDiagramState(doc.dir, gen.rel, gen.content) : diagramState(diagramSource);
       if (state === 'fresh') continue;
       const rel = path.relative(pkg.dir, diagramSource).replace(/\\/g, '/');
       issues.push({

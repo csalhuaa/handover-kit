@@ -61,6 +61,8 @@ export type BlockNode =
       inlines: InlineNode[];
       path: string;
       images: FigureImageRef[];
+      /** Diagram generated in memory by a data block; its source file is written only by build/diagrams. */
+      generated?: boolean;
       line: number;
     }
   | {
@@ -94,6 +96,8 @@ export interface ParsedManual {
   blocks: BlockNode[];
   problems: ParseProblem[];
   counts: ManualCounts;
+  /** Advisory notices produced while expanding data blocks (reported by lint as warnings). */
+  notices?: Array<{ code: string; message: string; line: number }>;
 }
 
 const META_RE = /^\*\*(.+?):\*\*\s*(.+)$/;

@@ -15,7 +15,7 @@ Este diccionario describe la base de datos de **{{product.name}}** v{{product.ve
 
 ## 2. De dónde sale
 
-<!-- guía: Explique el método. La estructura (tablas, columnas, tipos, claves, índices, disparadores y funciones) se extrae con "handover extract schema" aplicando las migraciones del proyecto en una base temporal y leyendo su catálogo; el significado de cada dato se escribe en notes/schema.yaml. Indique el motor y su versión, y el comando de migraciones usado. -->
+<!-- guía: Explique el método. La estructura (tablas, columnas, tipos, claves, índices, disparadores y funciones) se extrae con "handover extract schema" aplicando las migraciones del proyecto en una base temporal y leyendo su catálogo; el significado de cada dato se escribe en docs/handover/notes/schema.yaml. Indique el motor y su versión, y el comando de migraciones usado. -->
 
 La estructura se obtuvo aplicando las migraciones del repositorio en una base de datos temporal y leyendo su catálogo, con `handover extract schema`. El significado de cada tabla y columna proviene de los comentarios de la base y de las notas del equipo de desarrollo. Cuando el significado de una columna no consta en ninguna de esas fuentes, el diccionario lo dice («Sin descripción») en lugar de suponerlo.
 
@@ -23,19 +23,19 @@ La estructura se obtuvo aplicando las migraciones del repositorio en una base de
 
 ## 3. Áreas funcionales
 
-<!-- guía: Agrupe las tablas por área funcional (por ejemplo, personal y acceso, clientes, operaciones, documentos, auditoría) y describa cada área en uno o dos párrafos. Los grupos se definen en notes/schema.yaml (groups) y determinan el orden de las tablas del capítulo 4. -->
+<!-- guía: Agrupe las tablas por área funcional (por ejemplo, personal y acceso, clientes, operaciones, documentos, auditoría) y describa cada área en uno o dos párrafos. Los grupos se definen en docs/handover/notes/schema.yaml (groups) y determinan el orden de las tablas del capítulo 4. -->
 
 <Describa cada área funcional y las tablas que la componen.>
 
 ## 4. Tablas
 
-<!-- guía: Las tablas se generan desde data/schema.json, en el orden de los grupos de notes/schema.yaml. Para presentar una tabla aislada con su propia explicación use [[ESQUEMA tabla=<nombre>]] en lugar del bloque completo. -->
+<!-- guía: Las tablas se generan desde data/schema.json, en el orden de los grupos de docs/handover/notes/schema.yaml. Para presentar una tabla aislada con su propia explicación use [[ESQUEMA tabla=<nombre>]] en lugar del bloque completo. -->
 
 [[ESQUEMA tablas]]
 
 ## 5. Relaciones entre tablas
 
-<!-- guía: El diagrama entidad-relación (solo claves primarias y foráneas, para que sea legible) y la tabla de claves foráneas se generan solos. Si hay más de 25 tablas se genera un diagrama por grupo de notes/schema.yaml; defina grupos para ello. El diagrama se dibuja con "handover diagrams" (o al compilar); confirme en git los PNG generados. -->
+<!-- guía: El diagrama entidad-relación (solo claves primarias y foráneas, para que sea legible) y la tabla de claves foráneas se generan solos. Si hay más de 25 tablas se genera un diagrama por grupo de docs/handover/notes/schema.yaml (si no hay grupos se arman solos por claves foráneas; defina grupos para una agrupación con sentido). El diagrama se dibuja con "handover diagrams" (o al compilar); confirme en git los PNG generados. -->
 
 [[ESQUEMA diagrama]]
 
@@ -43,7 +43,7 @@ La estructura se obtuvo aplicando las migraciones del repositorio en una base de
 
 ## 6. Funciones y reglas de la base
 
-<!-- guía: Describa en notes/schema.yaml (functions) qué hace cada función y qué disparadores la usan. Explique aquí las reglas que la base impone por sí misma: tablas de solo inserción, datos congelados, validaciones y restricciones relevantes para quien mantenga el sistema. -->
+<!-- guía: Describa en docs/handover/notes/schema.yaml (functions) qué hace cada función y qué disparadores la usan. Explique aquí las reglas que la base impone por sí misma: tablas de solo inserción, datos congelados, validaciones y restricciones relevantes para quien mantenga el sistema. -->
 
 [[ESQUEMA funciones]]
 

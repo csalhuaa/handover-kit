@@ -462,7 +462,8 @@ export interface DiagramsStrings {
   doctorOk: (bin: string) => string;
   doctorMissing: string;
   erCaption: (title: string | null) => string;
-  erTooLarge: (tables: number, max: number) => string;
+  erAutoGrouped: (tables: number, groups: number) => string;
+  erUnrelated: (tables: string[]) => string;
   erEmpty: string;
 }
 
@@ -844,21 +845,21 @@ const STRINGS: Record<Locale, I18nStrings> = {
         return `El archivo "${relFile}" fue extraído con cambios sin confirmar (dirty=true)${filesPart}. Confirme los cambios y vuelva a ejecutar "handover extract ${extractor}".`;
       },
       depsNotesInvalid: (details) =>
-        `Archivo notes/dependencies.yaml inválido: ${details}.`,
+        `Archivo docs/handover/notes/dependencies.yaml inválido: ${details}.`,
       depsMissingPurpose: (pkgName, version) =>
-        `La dependencia directa de producción "${pkgName}" (${version}) no tiene propósito en notes/dependencies.yaml.`,
+        `La dependencia directa de producción "${pkgName}" (${version}) no tiene propósito en docs/handover/notes/dependencies.yaml.`,
       depsAttentionLicense: (pkgName, version, license) =>
-        `La dependencia "${pkgName}" (${version}) tiene licencia de atención "${license}" sin justificación en notes/dependencies.yaml.`,
+        `La dependencia "${pkgName}" (${version}) tiene licencia de atención "${license}" sin justificación en docs/handover/notes/dependencies.yaml.`,
       depsNoAssertion: (pkgName, version) =>
         `La dependencia de producción "${pkgName}" (${version}) tiene licencia indeterminada (NOASSERTION).`,
       schemaUndescribed: (table, count, columns) =>
-        `La tabla "${table}" tiene ${count} columna(s) sin descripción: ${columns.slice(0, 5).join(', ')}${columns.length > 5 ? '…' : ''}. Descríbalas en notes/schema.yaml o márquelas en undocumented.`,
+        `La tabla "${table}" tiene ${count} columna(s) sin descripción: ${columns.slice(0, 5).join(', ')}${columns.length > 5 ? '…' : ''}. Descríbalas en docs/handover/notes/schema.yaml o márquelas en undocumented.`,
       apiMissing:
         'Un documento usa [[ENDPOINTS]] pero no existe data/api.json. Ejecute "handover extract api".',
       apiNoSummary: (count, keys) =>
-        `${count} operación(es) de la API sin descripción: ${keys.slice(0, 5).join(', ')}${keys.length > 5 ? '…' : ''}. Agregue summary en el OpenAPI o en notes/api.yaml.`,
+        `${count} operación(es) de la API sin descripción: ${keys.slice(0, 5).join(', ')}${keys.length > 5 ? '…' : ''}. Agregue summary en el OpenAPI o en docs/handover/notes/api.yaml.`,
       apiNoteStale: (key) =>
-        `notes/api.yaml describe la operación "${key}", que no existe en la API extraída: la nota quedó desactualizada.`,
+        `docs/handover/notes/api.yaml describe la operación "${key}", que no existe en la API extraída: la nota quedó desactualizada.`,
       schemaMissing:
         'Un documento usa [[ESQUEMA]] pero no existe data/schema.json. Ejecute "handover extract schema".',
       depsInstallHint:
@@ -875,11 +876,11 @@ const STRINGS: Record<Locale, I18nStrings> = {
         resultsImport: (name) => `handover results import ${name ?? '<nombre>'} <archivo>`,
       },
       schemaNoteUnknownTable: (table) =>
-        `notes/schema.yaml describe la tabla "${table}", que no existe en el esquema extraído: la nota quedó desactualizada.`,
+        `docs/handover/notes/schema.yaml describe la tabla "${table}", que no existe en el esquema extraído: la nota quedó desactualizada.`,
       schemaNoteAmbiguousTable: (table) =>
-        `notes/schema.yaml usa el nombre ambiguo "${table}" (existe en varios esquemas). Use <esquema>.${table}.`,
+        `docs/handover/notes/schema.yaml usa el nombre ambiguo "${table}" (existe en varios esquemas). Use <esquema>.${table}.`,
       schemaNoteUnknownColumn: (table, column) =>
-        `notes/schema.yaml describe la columna "${table}.${column}", que no existe en el esquema extraído: la nota quedó desactualizada.`,
+        `docs/handover/notes/schema.yaml describe la columna "${table}.${column}", que no existe en el esquema extraído: la nota quedó desactualizada.`,
       findingFixCommitMissing: (id) =>
         `El hallazgo ${id} tiene status "fixed" pero no define fix.commit. Agregue fix.commit (entre comillas) en findings.yaml.`,
       findingFixCommitUnknown: (id, commit, repoDir) =>
@@ -1022,8 +1023,10 @@ const STRINGS: Record<Locale, I18nStrings> = {
         'draw.io desktop no instalado (solo para diagramas .drawio; los Mermaid no lo necesitan). Instálelo o confirme en git los PNG ya generados',
       erCaption: (title) =>
         title ? `Diagrama entidad-relación: ${title}` : 'Diagrama entidad-relación de la base de datos',
-      erTooLarge: (tables, max) =>
-        `El esquema tiene ${tables} tablas (más de ${max}): un solo diagrama sería ilegible. Defina grupos en notes/schema.yaml para generar un diagrama por área.`,
+      erAutoGrouped: (tables, groups) =>
+        `El esquema tiene ${tables} tablas y no hay grupos definidos: se agruparon automáticamente por claves foráneas en ${groups} diagrama(s). Defina grupos en docs/handover/notes/schema.yaml para una agrupación con sentido de negocio.`,
+      erUnrelated: (tables) =>
+        `Tablas sin relaciones con otras (${tables.length}): ${tables.join(', ')}.`,
       erEmpty: 'No hay tablas extraídas para generar el diagrama entidad-relación.',
     },
     sync: {
@@ -1546,21 +1549,21 @@ Comandos:
         return `File "${relFile}" was extracted with uncommitted changes (dirty=true)${filesPart}. Commit changes and re-run "handover extract ${extractor}".`;
       },
       depsNotesInvalid: (details) =>
-        `Invalid notes/dependencies.yaml file: ${details}.`,
+        `Invalid docs/handover/notes/dependencies.yaml file: ${details}.`,
       depsMissingPurpose: (pkgName, version) =>
-        `Direct production dependency "${pkgName}" (${version}) is missing a purpose in notes/dependencies.yaml.`,
+        `Direct production dependency "${pkgName}" (${version}) is missing a purpose in docs/handover/notes/dependencies.yaml.`,
       depsAttentionLicense: (pkgName, version, license) =>
-        `Dependency "${pkgName}" (${version}) uses attention license "${license}" without justification in notes/dependencies.yaml.`,
+        `Dependency "${pkgName}" (${version}) uses attention license "${license}" without justification in docs/handover/notes/dependencies.yaml.`,
       depsNoAssertion: (pkgName, version) =>
         `Production dependency "${pkgName}" (${version}) has an undetermined license (NOASSERTION).`,
       schemaUndescribed: (table, count, columns) =>
-        `Table "${table}" has ${count} column(s) without a description: ${columns.slice(0, 5).join(', ')}${columns.length > 5 ? '…' : ''}. Describe them in notes/schema.yaml or list them in undocumented.`,
+        `Table "${table}" has ${count} column(s) without a description: ${columns.slice(0, 5).join(', ')}${columns.length > 5 ? '…' : ''}. Describe them in docs/handover/notes/schema.yaml or list them in undocumented.`,
       apiMissing:
         'A document uses [[ENDPOINTS]] but data/api.json does not exist. Run "handover extract api".',
       apiNoSummary: (count, keys) =>
-        `${count} API operation(s) without a description: ${keys.slice(0, 5).join(', ')}${keys.length > 5 ? '…' : ''}. Add a summary in the OpenAPI or in notes/api.yaml.`,
+        `${count} API operation(s) without a description: ${keys.slice(0, 5).join(', ')}${keys.length > 5 ? '…' : ''}. Add a summary in the OpenAPI or in docs/handover/notes/api.yaml.`,
       apiNoteStale: (key) =>
-        `notes/api.yaml describes operation "${key}", which does not exist in the extracted API: the note is stale.`,
+        `docs/handover/notes/api.yaml describes operation "${key}", which does not exist in the extracted API: the note is stale.`,
       schemaMissing:
         'A document uses [[SCHEMA]] but data/schema.json does not exist. Run "handover extract schema".',
       depsInstallHint:
@@ -1577,11 +1580,11 @@ Comandos:
         resultsImport: (name) => `handover results import ${name ?? '<name>'} <file>`,
       },
       schemaNoteUnknownTable: (table) =>
-        `notes/schema.yaml describes table "${table}", which does not exist in the extracted schema: the note is stale.`,
+        `docs/handover/notes/schema.yaml describes table "${table}", which does not exist in the extracted schema: the note is stale.`,
       schemaNoteAmbiguousTable: (table) =>
-        `notes/schema.yaml uses ambiguous table name "${table}" (exists in multiple schemas). Use <schema>.${table}.`,
+        `docs/handover/notes/schema.yaml uses ambiguous table name "${table}" (exists in multiple schemas). Use <schema>.${table}.`,
       schemaNoteUnknownColumn: (table, column) =>
-        `notes/schema.yaml describes column "${table}.${column}", which does not exist in the extracted schema: the note is stale.`,
+        `docs/handover/notes/schema.yaml describes column "${table}.${column}", which does not exist in the extracted schema: the note is stale.`,
       findingFixCommitMissing: (id) =>
         `Finding ${id} has status "fixed" but is missing fix.commit. Add fix.commit (quoted) in findings.yaml.`,
       findingFixCommitUnknown: (id, commit, repoDir) =>
@@ -1724,8 +1727,10 @@ Comandos:
         'draw.io desktop not installed (only needed for .drawio diagrams; Mermaid does not need it). Install it or commit the rendered PNGs',
       erCaption: (title) =>
         title ? `Entity-relationship diagram: ${title}` : 'Entity-relationship diagram of the database',
-      erTooLarge: (tables, max) =>
-        `The schema has ${tables} tables (more than ${max}): a single diagram would be unreadable. Define groups in notes/schema.yaml to generate one diagram per area.`,
+      erAutoGrouped: (tables, groups) =>
+        `The schema has ${tables} tables and no groups are defined: they were grouped automatically by foreign keys into ${groups} diagram(s). Define groups in docs/handover/notes/schema.yaml for a business-meaningful grouping.`,
+      erUnrelated: (tables) =>
+        `Tables with no relations to others (${tables.length}): ${tables.join(', ')}.`,
       erEmpty: 'No extracted tables to build the entity-relationship diagram from.',
     },
     sync: {

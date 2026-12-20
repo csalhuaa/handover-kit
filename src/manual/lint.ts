@@ -531,7 +531,7 @@ export async function lintManual(options: LintManualOptions): Promise<LintResult
       // A diagram source whose PNG is not rendered yet is not a lint error: `check` reports
       // diagram-stale and `build`/`handover diagrams` render it. Only a missing source is an error.
       const figSource = resolveFigureSourcePath(manualDir, img.path);
-      if (isDiagramSource(figSource) && fs.existsSync(figSource)) continue;
+      if (isDiagramSource(figSource) && (fig.generated || fs.existsSync(figSource))) continue;
       if (!fs.existsSync(resolved)) {
         errors.push({
           code: 'missing-image',
@@ -540,6 +540,10 @@ export async function lintManual(options: LintManualOptions): Promise<LintResult
         });
       }
     }
+  }
+
+  for (const n of ast.notices ?? []) {
+    warnings.push({ code: n.code, ...loc(n.line), message: n.message });
   }
 
   // 3. Tables without caption
@@ -616,6 +620,8 @@ export async function lintManual(options: LintManualOptions): Promise<LintResult
       for (const fig of figureBlocks) {
         for (const img of fig.images) {
           const normalizedPath = img.path.replace(/\\/g, '/').toLowerCase();
+          // Diagram sources (.mmd/.drawio) are rendered from text, not captured: they have no recipe.
+          if (isDiagramSource(normalizedPath)) continue;
           const base = path.posix.basename(normalizedPath);
           const stem = path.posix.basename(normalizedPath, path.posix.extname(normalizedPath));
           const hasRecipe = recipeShotNames.has(stem) || recipeShotNames.has(base);

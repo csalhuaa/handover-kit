@@ -36,9 +36,12 @@ export interface DiagramMeta {
 }
 
 /** SHA-256 of the source with line endings normalised, so Windows and Linux checkouts agree. */
+export function hashDiagramText(content: string): string {
+  return createHash('sha256').update(content.replace(/\r\n?/g, '\n'), 'utf8').digest('hex');
+}
+
 export function hashDiagramSource(sourcePath: string): string {
-  const text = fs.readFileSync(sourcePath, 'utf8').replace(/\r\n?/g, '\n');
-  return createHash('sha256').update(text, 'utf8').digest('hex');
+  return hashDiagramText(fs.readFileSync(sourcePath, 'utf8'));
 }
 
 export function readDiagramMeta(sourcePath: string): DiagramMeta | null {
