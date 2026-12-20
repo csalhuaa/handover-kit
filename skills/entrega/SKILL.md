@@ -11,7 +11,7 @@ The person asking decides and approves. You propose, write, verify and report.
 
 ## Setup
 
-Check `handover --version`. If the command is missing, install it with `npm i -g @csalhuaa/handover-kit` (or run `npx -y @csalhuaa/handover-kit <command>`). Generating PDFs requires Microsoft Word (Windows) or LibreOffice.
+Check `handover --version`. If the command is missing, install it with `npm i -g @csalhuaa/handover-kit` (or run `npx -y @csalhuaa/handover-kit <command>`). Generating PDFs requires Microsoft Word (Windows) or LibreOffice. Then run `handover doctor` first: it reports what is missing in the environment (PDF engine, Chromium, Docker, git) and how to fix it.
 
 ## 1. Set up the package
 

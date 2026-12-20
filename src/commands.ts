@@ -32,6 +32,8 @@ import {
 } from './findings.js';
 import { getStrings } from './i18n.js';
 import { runSync as runSyncExtractors, SYNC_EXTRACTORS, type SyncDeps } from './sync.js';
+import { defaultDoctorProbes, formatDoctorReport, runDoctorChecks, type DoctorProbes } from './doctor.js';
+import { buildInitManifest, detectRepoFacts, type GitProbe } from './init-detect.js';
 import {
   addDocumentToManifest,
   buildManifestYamlFromLegacy,
@@ -80,6 +82,8 @@ export interface CliDeps {
   recapture?: (options: RecaptureOptions) => Promise<RecaptureResult>;
   templatePath?: string;
   sync?: SyncDeps;
+  doctorProbes?: DoctorProbes;
+  gitProbe?: GitProbe;
 }
 
 const DEFAULT_IO: CliIo = {
@@ -727,7 +731,13 @@ export async function runInit(args: string[], deps: CliDeps = {}): Promise<numbe
   const templateContent = fs.readFileSync(templateManualPath, 'utf8');
 
   const filesToWrite: Array<{ target: string; content: string }> = [
-    { target: path.join(configDir, MANIFEST_FILENAME), content: DEFAULT_MANIFEST_YAML },
+    {
+      target: path.join(configDir, MANIFEST_FILENAME),
+      content: buildInitManifest(
+        DEFAULT_MANIFEST_YAML,
+        detectRepoFacts(path.resolve(configDir, '..', '..'), deps.gitProbe),
+      ),
+    },
     { target: path.join(configDir, '.gitignore'), content: HANDOVER_GITIGNORE },
     { target: path.join(manualDir, 'manual.md'), content: templateContent },
     { target: path.join(capturesDir, '_login.capture.mjs'), content: EXAMPLE_LOGIN_RECIPE },
@@ -751,7 +761,31 @@ export async function runInit(args: string[], deps: CliDeps = {}): Promise<numbe
   }
 
   io.log(cli.initDone(created, skipped));
+  if (created > 0) {
+    io.log('');
+    io.log(cli.initChecklistTitle);
+    for (const item of cli.initChecklist) io.log(`  - ${item}`);
+  }
   return 0;
+}
+
+export async function runDoctor(args: string[], deps: CliDeps = {}): Promise<number> {
+  const io = deps.io ?? DEFAULT_IO;
+  const json = args.includes('--json');
+  const { dir, help } = parseDirOnlyArgs('doctor', args.filter((a) => a !== '--json'), 'es');
+  if (help) {
+    io.log(getStrings('es').cli.usage);
+    return 0;
+  }
+  const configDir = path.resolve(dir);
+  const locale = detectLocaleFromDir(configDir);
+  const report = await runDoctorChecks(configDir, locale, deps.doctorProbes ?? defaultDoctorProbes);
+  if (json) {
+    io.log(JSON.stringify(report, null, 2));
+  } else {
+    for (const line of formatDoctorReport(report, locale)) io.log(line);
+  }
+  return report.ok ? 0 : 1;
 }
 
 export async function runNew(args: string[], deps: CliDeps = {}): Promise<number> {
@@ -1862,6 +1896,8 @@ export async function runCli(argv: string[], deps: CliDeps = {}): Promise<number
     switch (command) {
       case 'init':
         return await runInit(rest, deps);
+      case 'doctor':
+        return await runDoctor(rest, deps);
       case 'new':
         return await runNew(rest, deps);
       case 'migrate':
