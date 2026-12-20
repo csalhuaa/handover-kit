@@ -67,12 +67,9 @@ def main():
         raise RuntimeError("LibreOffice no pudo abrir %s" % docx)
     try:
         update_all(doc)
-        filter_data = uno.Any(
-            "[]com.sun.star.beans.PropertyValue", (prop("ExportBookmarks", True),)
-        )
         doc.storeToURL(
             uno.systemPathToFileUrl(os.path.abspath(pdf)),
-            (prop("FilterName", "writer_pdf_Export"), prop("FilterData", filter_data)),
+            (prop("FilterName", "writer_pdf_Export"),),
         )
     finally:
         try:

@@ -453,7 +453,12 @@ export async function convertDocxToPdf(
             message: 'PDF generated with LibreOffice (fields and indexes updated).',
           };
         } catch (err) {
-          unoWarning = ` The index-updating path failed (${err instanceof Error ? err.message.split('\n')[0] : String(err)}); plain conversion was used.`;
+          const stderrTail = String((err as { stderr?: unknown })?.stderr ?? '')
+            .trim()
+            .split(/\r?\n/)
+            .filter(Boolean)
+            .slice(-1)[0];
+          unoWarning = ` The index-updating path failed (${err instanceof Error ? err.message.split('\n')[0] : String(err)}${stderrTail ? `: ${stderrTail}` : ''}); plain conversion was used.`;
         }
       } else {
         unoWarning =
