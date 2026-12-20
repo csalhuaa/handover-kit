@@ -218,7 +218,11 @@ export const dependenciesConfigSchema = z.object({
 });
 
 export const schemaConfigSchema = z.object({
-  engine: z.literal('postgres').default('postgres'),
+  /**
+   * Database engine for the extraction: `pglite` (embedded Postgres, no Docker), `docker` (disposable container)
+   * or `url` (existing database, see urlEnv). `postgres` is the legacy value: pglite, or url when urlEnv is set.
+   */
+  engine: z.enum(['postgres', 'pglite', 'docker', 'url']).default('postgres'),
   /** Command run in the repository to create the schema (the project's own migration command). */
   migrate: z.string().min(1).optional(),
   /** Docker image for the disposable database. */

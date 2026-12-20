@@ -1,4 +1,4 @@
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -54,7 +54,7 @@ export const schemaDataSchema = dataContractBaseSchema.extend({
   extractor: z.literal('schema'),
   source: z.object({
     engine: z.literal('postgres'),
-    method: z.enum(['container', 'url']),
+    method: z.enum(['container', 'url', 'pglite']),
     migrate: z.string().nullable(),
     serverVersion: z.string(),
   }),
@@ -181,7 +181,7 @@ SELECT json_build_object(
             'columns', COALESCE((SELECT json_agg(a3.attname ORDER BY y.ord) FROM unnest(k.confkey) WITH ORDINALITY y(num, ord)
                         JOIN pg_attribute a3 ON a3.attrelid = k.confrelid AND a3.attnum = y.num), '[]'::json))
           ELSE NULL END) ORDER BY k.contype, k.conname)
-      FROM pg_constraint k WHERE k.conrelid = t.oid), '[]'::json),
+      FROM pg_constraint k WHERE k.conrelid = t.oid AND k.contype <> 'n'), '[]'::json),
     'indexes', COALESCE((SELECT json_agg(json_build_object('name', i.indexname, 'definition', i.indexdef) ORDER BY i.indexname)
       FROM pg_indexes i WHERE i.schemaname = t.schema AND i.tablename = t.name), '[]'::json),
     'triggers', COALESCE((SELECT json_agg(json_build_object('name', g.tgname, 'definition', pg_get_triggerdef(g.oid, true)) ORDER BY g.tgname)
@@ -206,9 +206,9 @@ interface DbTarget {
   user: string;
   password: string;
   database: string;
-  /** Runs psql with the given SQL and returns stdout. */
-  psql: (sql: string) => string;
-  cleanup: () => void;
+  /** Runs the given SQL (through psql or the embedded engine) and returns the single-column text result. */
+  psql: (sql: string) => Promise<string>;
+  cleanup: () => Promise<void> | void;
 }
 
 function run(
@@ -290,7 +290,7 @@ function startContainer(image: string, locale: Locale): DbTarget {
       user,
       password,
       database,
-      psql: (sql) => {
+      psql: async (sql) => {
         try {
           return run('docker', ['exec', '-i', name, 'psql', '-X', '-q', '-v', 'ON_ERROR_STOP=1', '-At', '-U', user, '-d', database, '-f', '-'], {
             input: sql,
@@ -330,7 +330,7 @@ function connectUrl(urlEnv: string, locale: Locale): DbTarget {
     user: conn.user,
     password: conn.password,
     database: conn.database,
-    psql: (sql) => {
+    psql: async (sql) => {
       try {
         return run('psql', ['-X', '-q', '-v', 'ON_ERROR_STOP=1', '-At', '-f', '-'], {
           input: sql,
@@ -354,7 +354,14 @@ function expandEnvTemplate(value: string, db: DbTarget): string {
     .replace(/\{url\}/g, db.url);
 }
 
-function runMigration(command: string, repoDir: string, db: DbTarget, extraEnv: Record<string, string>, locale: Locale): void {
+async function runMigration(
+  command: string,
+  repoDir: string,
+  db: DbTarget,
+  extraEnv: Record<string, string>,
+  locale: Locale,
+  hint?: string,
+): Promise<void> {
   const s = getStrings(locale).schema;
   const env: NodeJS.ProcessEnv = {
     ...process.env,
@@ -367,10 +374,101 @@ function runMigration(command: string, repoDir: string, db: DbTarget, extraEnv: 
   };
   for (const [k, v] of Object.entries(extraEnv)) env[k] = expandEnvTemplate(v, db);
   // The migration command comes from the project's own manifest: it is run through the shell on purpose.
-  const r = spawnSync(command, { cwd: repoDir, env, shell: true, encoding: 'utf8', timeout: 600_000, maxBuffer: 64 * 1024 * 1024 });
-  if (r.status !== 0) {
-    const tail = `${r.stdout ?? ''}\n${r.stderr ?? ''}`.trim().split(/\r?\n/).slice(-15).join('\n');
-    throw new SchemaError(s.migrateFailed(command, r.status ?? -1, redact(tail, db.password)));
+  // It is asynchronous so an embedded database in this same process keeps serving connections meanwhile.
+  const result = await new Promise<{ status: number | null; out: string }>((resolve) => {
+    const child = spawn(command, { cwd: repoDir, env, shell: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    let out = '';
+    const collect = (chunk: Buffer) => {
+      out = (out + chunk.toString('utf8')).slice(-64 * 1024);
+    };
+    child.stdout.on('data', collect);
+    child.stderr.on('data', collect);
+    const timer = setTimeout(() => child.kill(), 600_000);
+    child.on('error', (err) => {
+      clearTimeout(timer);
+      resolve({ status: -1, out: `${out}\n${err.message}` });
+    });
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      resolve({ status: code, out });
+    });
+  });
+  if (result.status !== 0) {
+    const tail = result.out.trim().split(/\r?\n/).slice(-15).join('\n');
+    throw new SchemaError(`${s.migrateFailed(command, result.status ?? -1, redact(tail, db.password))}${hint ? `\n${hint}` : ''}`);
+  }
+}
+
+export type SchemaEngine = 'pglite' | 'docker' | 'url';
+
+/** Resolves the effective engine: explicit value, or pglite (url when urlEnv is set) for the legacy `postgres`. */
+export function resolveSchemaEngine(cfg: Pick<SchemaConfig, 'engine' | 'urlEnv'>): SchemaEngine {
+  if (cfg.engine === 'pglite' || cfg.engine === 'docker' || cfg.engine === 'url') return cfg.engine;
+  return cfg.urlEnv ? 'url' : 'pglite';
+}
+
+/** Contrib extensions bundled with PGlite that projects commonly create in migrations. */
+const PGLITE_EXTENSIONS = [
+  'uuid_ossp', 'pgcrypto', 'citext', 'pg_trgm', 'hstore', 'btree_gin', 'btree_gist',
+  'unaccent', 'ltree', 'fuzzystrmatch', 'tablefunc', 'cube', 'earthdistance', 'intarray',
+] as const;
+
+/** Starts an in-memory PGlite exposed over TCP on a random loopback port. */
+async function startPglite(locale: Locale): Promise<DbTarget> {
+  const s = getStrings(locale).schema;
+  const password = randomBytes(12).toString('hex');
+  const user = 'postgres';
+  const database = 'postgres';
+  type PGliteDb = import('@electric-sql/pglite').PGlite;
+  let db: PGliteDb | undefined;
+  let server: import('@electric-sql/pglite-socket').PGLiteSocketServer | undefined;
+  const cleanup = async () => {
+    try {
+      await server?.stop();
+    } catch {
+      /* already stopped */
+    }
+    try {
+      await db?.close();
+    } catch {
+      /* already closed */
+    }
+  };
+  try {
+    const { PGlite } = await import('@electric-sql/pglite');
+    const { PGLiteSocketServer } = await import('@electric-sql/pglite-socket');
+    const extensions: Record<string, unknown> = {};
+    for (const name of PGLITE_EXTENSIONS) {
+      const mod = (await import(`@electric-sql/pglite/contrib/${name}`)) as Record<string, unknown>;
+      extensions[name] = mod[name];
+    }
+    db = await PGlite.create({ extensions: extensions as never });
+    server = new PGLiteSocketServer({ db, host: '127.0.0.1', port: 0, maxConnections: 20 });
+    await server.start();
+    const port = server.getServerConn().split(':').pop() ?? '';
+    if (!/^\d+$/.test(port)) throw new Error(`invalid port ${server.getServerConn()}`);
+    const live: PGliteDb = db;
+    return {
+      url: `postgresql://${user}:${password}@127.0.0.1:${port}/${database}?sslmode=disable`,
+      host: '127.0.0.1',
+      port,
+      user,
+      password,
+      database,
+      psql: async (sql) => {
+        try {
+          const res = await live.query<unknown[]>(sql, [], { rowMode: 'array' });
+          const first = res.rows[0]?.[0];
+          return first === undefined || first === null ? '' : String(first);
+        } catch (err) {
+          throw new SchemaError(errorText(err));
+        }
+      },
+      cleanup,
+    };
+  } catch (err) {
+    await cleanup();
+    throw new SchemaError(s.pgliteFailed(errorText(err)));
   }
 }
 
@@ -383,7 +481,7 @@ export interface ExtractSchemaOptions {
   log?: (message: string) => void;
 }
 
-export function extractSchema(options: ExtractSchemaOptions): { outPath: string; data: SchemaData } {
+export async function extractSchema(options: ExtractSchemaOptions): Promise<{ outPath: string; data: SchemaData }> {
   const locale = options.locale ?? 'es';
   const s = getStrings(locale).schema;
   const repoDir = path.resolve(options.repoDir);
@@ -391,16 +489,24 @@ export function extractSchema(options: ExtractSchemaOptions): { outPath: string;
   const cfg = options.config;
   if (!cfg.urlEnv && !cfg.migrate) throw new SchemaError(s.migrateRequired);
 
-  const db = cfg.urlEnv ? connectUrl(cfg.urlEnv, locale) : startContainer(cfg.image, locale);
+  const engine = resolveSchemaEngine(cfg);
+  if (engine === 'url' && !cfg.urlEnv) throw new SchemaError(s.engineUrlRequired);
+  if (engine !== 'url' && !cfg.migrate) throw new SchemaError(s.migrateRequired);
+  const db =
+    engine === 'url'
+      ? connectUrl(cfg.urlEnv as string, locale)
+      : engine === 'docker'
+        ? startContainer(cfg.image, locale)
+        : await startPglite(locale);
   let raw: string;
   try {
     if (cfg.migrate) {
       options.log?.(s.migrating(cfg.migrate));
-      runMigration(cfg.migrate, repoDir, db, cfg.env, locale);
+      await runMigration(cfg.migrate, repoDir, db, cfg.env, locale, engine === 'pglite' ? s.pgliteMigrateHint : undefined);
     }
-    raw = db.psql(introspectionSql(cfg.schemas)).trim();
+    raw = (await db.psql(introspectionSql(cfg.schemas))).trim();
   } finally {
-    db.cleanup();
+    await db.cleanup();
   }
 
   let catalog: { serverVersion: string; tables: SchemaTable[]; functions: SchemaData['functions'] };
@@ -414,7 +520,7 @@ export function extractSchema(options: ExtractSchemaOptions): { outPath: string;
     extractor: 'schema',
     source: {
       engine: 'postgres',
-      method: cfg.urlEnv ? 'url' : 'container',
+      method: engine === 'url' ? 'url' : engine === 'docker' ? 'container' : 'pglite',
       migrate: cfg.migrate ?? null,
       serverVersion: catalog.serverVersion,
     },

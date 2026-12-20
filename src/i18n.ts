@@ -124,6 +124,9 @@ export interface SchemaStrings {
   urlEnvMissing: (name: string) => string;
   urlInvalid: (name: string) => string;
   containerFailed: (name: string, details: string) => string;
+  engineUrlRequired: string;
+  pgliteFailed: (details: string) => string;
+  pgliteMigrateHint: string;
   migrateRequired: string;
   migrating: (command: string) => string;
   migrateFailed: (command: string, code: number, tail: string) => string;
@@ -638,6 +641,11 @@ const STRINGS: Record<Locale, I18nStrings> = {
       urlEnvMissing: (name) => `La variable de entorno ${name} (schema.urlEnv) no está definida.`,
       urlInvalid: (name) => `La variable de entorno ${name} no contiene una URL de conexión válida.`,
       containerFailed: (name, details) => `No se pudo iniciar la base temporal (${name}): ${details}`,
+      engineUrlRequired: 'schema.engine: url requiere schema.urlEnv (la variable de entorno con la URL de la base).',
+      pgliteFailed: (details) =>
+        `No se pudo iniciar la base temporal embebida (PGlite): ${details}\nPuede usar schema.engine: docker o schema.urlEnv en handover.yaml.`,
+      pgliteMigrateHint:
+        'Si el proyecto usa extensiones no soportadas por PGlite (p. ej. PostGIS) o funciones exclusivas de un Postgres completo, defina schema.engine: docker o schema.urlEnv en handover.yaml.',
       migrateRequired:
         'Defina schema.migrate en handover.yaml (el comando de migraciones del proyecto) o schema.urlEnv para leer una base existente.',
       migrating: (command) => `Aplicando migraciones en una base temporal: ${command}`,
@@ -1098,7 +1106,7 @@ const STRINGS: Record<Locale, I18nStrings> = {
           'Playwright Chromium no instalado (solo para capturas/recapture). Ejecute: npx playwright install chromium',
         dockerOk: (v) => `Docker disponible (${v})`,
         dockerMissing:
-          'Docker no disponible (solo se necesita para "extract schema"). Inicie Docker Desktop o el servicio docker si lo va a usar',
+          'Docker no disponible (solo se necesita con schema.engine: docker). Inicie Docker Desktop o el servicio docker si lo va a usar',
         gitNone: 'No es un repositorio git (se usa para el commit entregado). Ejecute: git init',
         gitOk: (sha, dirty) =>
           `git: commit ${sha}${dirty ? ', con cambios sin confirmar (confirme o descarte antes de entregar)' : ', árbol limpio'}`,
@@ -1286,6 +1294,11 @@ Comandos:
       urlEnvMissing: (name) => `The environment variable ${name} (schema.urlEnv) is not set.`,
       urlInvalid: (name) => `The environment variable ${name} does not hold a valid connection URL.`,
       containerFailed: (name, details) => `Could not start the temporary database (${name}): ${details}`,
+      engineUrlRequired: 'schema.engine: url requires schema.urlEnv (the environment variable holding the database URL).',
+      pgliteFailed: (details) =>
+        `Could not start the embedded temporary database (PGlite): ${details}\nYou can use schema.engine: docker or schema.urlEnv in handover.yaml.`,
+      pgliteMigrateHint:
+        'If the project uses extensions PGlite does not support (e.g. PostGIS) or features only a full Postgres has, set schema.engine: docker or schema.urlEnv in handover.yaml.',
       migrateRequired:
         'Set schema.migrate in handover.yaml (the project migration command) or schema.urlEnv to read an existing database.',
       migrating: (command) => `Applying migrations on a temporary database: ${command}`,
@@ -1746,7 +1759,7 @@ Comandos:
           'Playwright Chromium not installed (only for screenshots/recapture). Run: npx playwright install chromium',
         dockerOk: (v) => `Docker available (${v})`,
         dockerMissing:
-          'Docker not available (only needed for "extract schema"). Start Docker Desktop or the docker service if you will use it',
+          'Docker not available (only needed with schema.engine: docker). Start Docker Desktop or the docker service if you will use it',
         gitNone: 'Not a git repository (used for the delivered commit). Run: git init',
         gitOk: (sha, dirty) =>
           `git: commit ${sha}${dirty ? ', with uncommitted changes (commit or discard them before delivery)' : ', clean working tree'}`,
