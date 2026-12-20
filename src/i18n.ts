@@ -348,7 +348,33 @@ export interface CliStrings {
   optionRequiresArg: (opt: string) => string;
   unknownOption: (cmd: string, opt: string) => string;
   unknownCommand: (cmd: string) => string;
+  doctor: DoctorStrings;
+  initChecklist: string[];
+  initChecklistTitle: string;
   usage: string;
+}
+
+export interface DoctorStrings {
+  title: string;
+  okTag: string;
+  missingTag: string;
+  warnTag: string;
+  nodeOk: (v: string) => string;
+  nodeFail: (v: string) => string;
+  pdfWord: string;
+  pdfLibre: (p: string) => string;
+  pdfNone: string;
+  chromiumOk: string;
+  chromiumMissing: string;
+  dockerOk: (v: string) => string;
+  dockerMissing: string;
+  gitNone: string;
+  gitOk: (sha: string, dirty: boolean) => string;
+  packageNone: string;
+  packageOk: (docs: number) => string;
+  packageBroken: (msg: string) => string;
+  summaryOk: string;
+  summaryFail: string;
 }
 
 export interface RecaptureStrings {
@@ -935,6 +961,42 @@ const STRINGS: Record<Locale, I18nStrings> = {
       optionRequiresArg: (opt) => `La opción ${opt} requiere un valor.`,
       unknownOption: (cmd, opt) => `Opción desconocida para ${cmd}: ${opt}`,
       unknownCommand: (cmd) => `Comando desconocido: "${cmd}".`,
+      doctor: {
+        title: 'Diagnóstico del entorno de handover',
+        okTag: 'ok',
+        missingTag: 'falta',
+        warnTag: 'aviso',
+        nodeOk: (v) => `Node.js ${v}`,
+        nodeFail: (v) => `Node.js ${v}: se requiere la versión 22 o superior. Instale Node 22+ desde https://nodejs.org`,
+        pdfWord: 'Motor PDF: Microsoft Word',
+        pdfLibre: (p) => `Motor PDF: LibreOffice (${p})`,
+        pdfNone:
+          'PDF no disponible; "handover build --no-pdf" funciona. Instale Microsoft Word (Windows) o LibreOffice para generar PDF',
+        chromiumOk: 'Playwright Chromium instalado (capturas y recapture)',
+        chromiumMissing:
+          'Playwright Chromium no instalado (solo para capturas/recapture). Ejecute: npx playwright install chromium',
+        dockerOk: (v) => `Docker disponible (${v})`,
+        dockerMissing:
+          'Docker no disponible (solo se necesita para "extract schema"). Inicie Docker Desktop o el servicio docker si lo va a usar',
+        gitNone: 'No es un repositorio git (se usa para el commit entregado). Ejecute: git init',
+        gitOk: (sha, dirty) =>
+          `git: commit ${sha}${dirty ? ', con cambios sin confirmar (confirme o descarte antes de entregar)' : ', árbol limpio'}`,
+        packageNone: 'No hay paquete en esta ruta. Ejecute: handover init',
+        packageOk: (docs) => `Paquete de entrega válido: ${docs} documento(s)`,
+        packageBroken: (msg) => `handover.yaml no se puede leer: ${msg}`,
+        summaryOk: 'Entorno listo.',
+        summaryFail: 'Falta un requisito obligatorio.',
+      },
+      initChecklistTitle: 'Lo que aún debe aportar (o que el agente le preguntará):',
+      initChecklist: [
+        'Cliente: organización, representante legal con su cargo y quien aprueba los documentos',
+        'Equipo proveedor: nombre y miembros (aparecen en las firmas)',
+        'Contactos posteriores a la entrega: soporte, administrador, escalamiento',
+        'URLs de los entornos entregados',
+        'Fecha de entrega (y de firma)',
+        'Documentos requeridos por el cliente o el contrato',
+        'Siguiente paso: handover sync',
+      ],
       usage: `Uso: handover <comando> [opciones]
 
 Comandos:
@@ -951,7 +1013,8 @@ Comandos:
                                                             Extrae dependencias y licencias (npm/pnpm/yarn)
   check [--final] [--json] [--verbose] [--dir docs/handover]
                                                             Verifica consistencia del paquete de entrega
-  status [--dir docs/handover]                              Muestra el estado del paquete`,
+  status [--dir docs/handover]                              Muestra el estado del paquete
+  doctor [--dir docs/handover] [--json]                     Comprueba el entorno (Node, PDF, Chromium, Docker, git)`,
     },
   },
   en: {
@@ -1472,6 +1535,42 @@ Comandos:
       optionRequiresArg: (opt) => `Option ${opt} requires a value.`,
       unknownOption: (cmd, opt) => `Unknown option for ${cmd}: ${opt}`,
       unknownCommand: (cmd) => `Unknown command: "${cmd}".`,
+      doctor: {
+        title: 'handover environment diagnostics',
+        okTag: 'ok',
+        missingTag: 'missing',
+        warnTag: 'warning',
+        nodeOk: (v) => `Node.js ${v}`,
+        nodeFail: (v) => `Node.js ${v}: version 22 or later is required. Install Node 22+ from https://nodejs.org`,
+        pdfWord: 'PDF engine: Microsoft Word',
+        pdfLibre: (p) => `PDF engine: LibreOffice (${p})`,
+        pdfNone:
+          'PDF not available; "handover build --no-pdf" works. Install Microsoft Word (Windows) or LibreOffice to generate PDF',
+        chromiumOk: 'Playwright Chromium installed (screenshots and recapture)',
+        chromiumMissing:
+          'Playwright Chromium not installed (only for screenshots/recapture). Run: npx playwright install chromium',
+        dockerOk: (v) => `Docker available (${v})`,
+        dockerMissing:
+          'Docker not available (only needed for "extract schema"). Start Docker Desktop or the docker service if you will use it',
+        gitNone: 'Not a git repository (used for the delivered commit). Run: git init',
+        gitOk: (sha, dirty) =>
+          `git: commit ${sha}${dirty ? ', with uncommitted changes (commit or discard them before delivery)' : ', clean working tree'}`,
+        packageNone: 'No package at this path. Run: handover init',
+        packageOk: (docs) => `Valid delivery package: ${docs} document(s)`,
+        packageBroken: (msg) => `handover.yaml cannot be read: ${msg}`,
+        summaryOk: 'Environment ready.',
+        summaryFail: 'A mandatory requirement is missing.',
+      },
+      initChecklistTitle: 'What you still need to provide (or the agent will ask you):',
+      initChecklist: [
+        'Client: organization, legal representative with their role, and who approves the documents',
+        'Provider team: name and members (they appear in the signatures)',
+        'Post-delivery contacts: support, administrator, escalation',
+        'URLs of the delivered environments',
+        'Delivery date (and signature date)',
+        'Documents required by the client or the contract',
+        'Next step: handover sync',
+      ],
       usage: `Usage: handover <command> [options]
 
 Commands:
@@ -1488,7 +1587,8 @@ Commands:
                                                             Extract dependencies and licenses (npm/pnpm/yarn)
   check [--final] [--json] [--verbose] [--dir docs/handover]
                                                             Verify delivery package consistency
-  status [--dir docs/handover]                              Show delivery package status summary`,
+  status [--dir docs/handover]                              Show delivery package status summary
+  doctor [--dir docs/handover] [--json]                     Check the environment (Node, PDF, Chromium, Docker, git)`,
     },
   },
 };

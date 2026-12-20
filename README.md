@@ -25,6 +25,8 @@ El kit los resuelve así:
 - **Capturas:** Playwright Chromium (`npx playwright install chromium`).
 - **Esquema de base de datos (`extract schema`):** Docker en ejecución.
 
+Comprueba tu entorno con `handover doctor`: indica qué falta y cómo resolverlo. Después, `handover init` pre-rellena `handover.yaml` con lo que el repositorio ya sabe (nombre y versión del producto, remoto sin credenciales, commit sugerido y pistas del stack) y lista lo que aún debes aportar.
+
 ### Claude Code (plugin)
 
 ```text
