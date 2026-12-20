@@ -1332,6 +1332,9 @@ export async function renderDocx(options: RenderDocxOptions): Promise<Buffer> {
         }
         const paraOpts: IParagraphOptions = {
           heading: headingLevel,
+          // Explicit outline level: Word infers it from its built-in heading styles, LibreOffice
+          // does not, and without it LibreOffice rebuilds the table of contents empty.
+          outlineLevel: block.level - 2,
           keepNext: true,
           ...(reference ? {} : { pageBreakBefore: needsChapterBreak }),
           children,

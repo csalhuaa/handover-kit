@@ -841,6 +841,8 @@ Texto dos.
     });
     const withBreaksXml = await (await JSZip.loadAsync(withBreaksBuf)).file('word/document.xml')!.async('string');
     expect(withBreaksXml.match(/<w:br w:type="page"\/>/g) ?? []).toHaveLength(2);
+    // Headings carry an explicit outline level so LibreOffice can rebuild the table of contents.
+    expect(withBreaksXml).toMatch(/<w:outlineLvl w:val="0"\/>[\s\S]*?1\. Primero/);
     expect(withBreaksXml).toMatch(/<w:br w:type="page"\/>[\s\S]*?1\. Primero/);
     expect(withBreaksXml).toMatch(/1\. Primero[\s\S]*?<w:br w:type="page"\/>[\s\S]*?2\. Segundo/);
 

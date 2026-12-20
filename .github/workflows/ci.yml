@@ -93,6 +93,14 @@ jobs:
           grep -q "PDF:libreoffice" build.log
           ls docs/handover/documents/manual-despliegue/dist/*.pdf
 
+      - name: Upload generated PDFs
+        if: always() && runner.os == 'Linux' && matrix.node == 22
+        uses: actions/upload-artifact@v4
+        with:
+          name: generated-pdfs
+          path: ${{ env.PDF_SMOKE_DIR }}/docs/handover/documents/*/dist/*.pdf
+          if-no-files-found: error
+
       - name: Assert PDF table of contents has page numbers (Linux)
         if: runner.os == 'Linux' && matrix.node == 22
         run: |
@@ -105,10 +113,3 @@ jobs:
           head -n 60 toc.txt
           test "$N" -ge 5
 
-      - name: Upload generated PDFs
-        if: runner.os == 'Linux' && matrix.node == 22
-        uses: actions/upload-artifact@v4
-        with:
-          name: generated-pdfs
-          path: ${{ env.PDF_SMOKE_DIR }}/docs/handover/documents/*/dist/*.pdf
-          if-no-files-found: error
