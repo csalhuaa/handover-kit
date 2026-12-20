@@ -521,26 +521,36 @@ function parseReferencePageProps(documentXml: string): ParsedPageProps {
   return { size, margin, usableWidthCm };
 }
 
-function collectExistingStyleKeys(stylesXml: string): { ids: Set<string>; names: Set<string> } {
+function collectExistingStyleKeys(stylesXml: string): {
+  ids: Set<string>;
+  names: Set<string>;
+  idByName: Map<string, string>;
+} {
   const ids = new Set<string>();
   const names = new Set<string>();
+  const idByName = new Map<string, string>();
   const styleRe = /<w:style\b([^>]*)(?:\/>|>([\s\S]*?)<\/w:style>)/g;
   for (const match of stylesXml.matchAll(styleRe)) {
     const attrs = match[1] ?? '';
     const body = match[2] ?? '';
     const styleId = parseXmlAttr(attrs, 'w:styleId');
+    const styleType = parseXmlAttr(attrs, 'w:type')?.toLowerCase();
     if (styleId) {
       ids.add(styleId);
     }
     const nameMatch = body.match(/<w:name\b[^>]*\/?>/);
     if (nameMatch) {
       const styleName = parseXmlAttr(nameMatch[0], 'w:val');
-      if (styleName) {
-        names.add(styleName.trim().toLowerCase());
+      if (styleName && (!styleType || styleType === 'paragraph')) {
+        const key = styleName.trim().toLowerCase();
+        names.add(key);
+        if (styleId && !idByName.has(key)) {
+          idByName.set(key, styleId);
+        }
       }
     }
   }
-  return { ids, names };
+  return { ids, names, idByName };
 }
 
 interface LoadedReferenceDoc {
@@ -550,6 +560,21 @@ interface LoadedReferenceDoc {
   pageProps: ParsedPageProps;
   existingStyleIds: Set<string>;
   existingStyleNames: Set<string>;
+  styleIdByName: Map<string, string>;
+}
+
+function resolveReferenceStyleId(
+  reference: LoadedReferenceDoc,
+  preferredId: string,
+  styleName?: string,
+): string | undefined {
+  if (reference.existingStyleIds.has(preferredId)) {
+    return preferredId;
+  }
+  if (styleName) {
+    return reference.styleIdByName.get(styleName.trim().toLowerCase());
+  }
+  return undefined;
 }
 
 function loadReferenceDoc(
@@ -600,7 +625,7 @@ function loadReferenceDoc(
   const pageProps = documentBytes
     ? parseReferencePageProps(decodeXml(documentBytes))
     : defaultPageProps();
-  const { ids, names } = collectExistingStyleKeys(stylesXml);
+  const { ids, names, idByName } = collectExistingStyleKeys(stylesXml);
 
   return {
     resolvedPath,
@@ -609,6 +634,7 @@ function loadReferenceDoc(
     pageProps,
     existingStyleIds: ids,
     existingStyleNames: names,
+    styleIdByName: idByName,
   };
 }
 
@@ -655,6 +681,7 @@ function buildCoverChildren(
   config: HandoverConfig,
   configDir: string,
   primaryHex: string,
+  reference?: LoadedReferenceDoc,
 ): FileChild[] {
   const children: FileChild[] = [];
 
@@ -695,18 +722,33 @@ function buildCoverChildren(
     children.push(new Paragraph({}));
   }
 
+  const coverTitleStyleId = reference
+    ? resolveReferenceStyleId(reference, 'Title', 'Title')
+    : undefined;
   children.push(
-    new Paragraph({
-      alignment: AlignmentType.CENTER,
-      children: [
-        new TextRun({
-          text: manual.cover.title,
-          bold: true,
-          size: ptToHalfPt(26),
-          color: primaryHex,
+    reference
+      ? new Paragraph({
+          ...(coverTitleStyleId
+            ? { style: coverTitleStyleId }
+            : { alignment: AlignmentType.CENTER }),
+          children: [
+            new TextRun({
+              text: manual.cover.title,
+              ...(coverTitleStyleId ? {} : { bold: true, size: ptToHalfPt(26) }),
+            }),
+          ],
+        })
+      : new Paragraph({
+          alignment: AlignmentType.CENTER,
+          children: [
+            new TextRun({
+              text: manual.cover.title,
+              bold: true,
+              size: ptToHalfPt(26),
+              color: primaryHex,
+            }),
+          ],
         }),
-      ],
-    }),
   );
 
   if (manual.cover.subtitle) {
@@ -848,13 +890,14 @@ function buildTableBlock(
   primaryHex: string,
   tableLabel: string,
   usableWidthCm: number = USABLE_WIDTH_CM,
+  captionStyleId: string = CAPTION_STYLE_ID,
 ): FileChild[] {
   const out: FileChild[] = [];
 
   if (node.caption && node.captionInlines) {
     out.push(
       new Paragraph({
-        style: CAPTION_STYLE_ID,
+        style: captionStyleId,
         keepNext: true,
         children: [
           new TextRun({ text: `${tableLabel} ` }),
@@ -1120,25 +1163,44 @@ export async function renderDocx(options: RenderDocxOptions): Promise<Buffer> {
     margin: resolvedPage.margin,
   };
   const usableWidthCm = resolvedPage.usableWidthCm;
+  const captionStyleId = reference
+    ? (resolveReferenceStyleId(reference, CAPTION_STYLE_ID, strings.captionStyleName) ?? CAPTION_STYLE_ID)
+    : CAPTION_STYLE_ID;
+  const tocHeadingStyleId = reference
+    ? resolveReferenceStyleId(reference, 'TOCHeading', 'TOC Heading')
+    : undefined;
 
-  const coverChildren = buildCoverChildren(manual, config, configDir, primaryHex);
+  const coverChildren = buildCoverChildren(manual, config, configDir, primaryHex, reference);
   const bodyChildren: FileChild[] = [];
 
   for (const block of manual.blocks) {
     switch (block.type) {
       case 'toc': {
         bodyChildren.push(
-          new Paragraph({
-            spacing: { after: ptToTwips(5) },
-            children: [
-              new TextRun({
-                text: strings.tocTitle,
-                bold: true,
-                size: ptToHalfPt(16),
-                color: primaryHex,
+          reference
+            ? new Paragraph({
+                ...(tocHeadingStyleId
+                  ? { style: tocHeadingStyleId }
+                  : { spacing: { after: ptToTwips(5) } }),
+                keepNext: true,
+                children: [
+                  new TextRun({
+                    text: strings.tocTitle,
+                    ...(tocHeadingStyleId ? {} : { bold: true, size: ptToHalfPt(16) }),
+                  }),
+                ],
+              })
+            : new Paragraph({
+                spacing: { after: ptToTwips(5) },
+                children: [
+                  new TextRun({
+                    text: strings.tocTitle,
+                    bold: true,
+                    size: ptToHalfPt(16),
+                    color: primaryHex,
+                  }),
+                ],
               }),
-            ],
-          }),
         );
         bodyChildren.push(
           new TableOfContents(strings.tocTitle, {
@@ -1184,10 +1246,19 @@ export async function renderDocx(options: RenderDocxOptions): Promise<Buffer> {
         const children = block.anchor
           ? [new Bookmark({ id: toBookmarkName(block.anchor), children: headingRuns })]
           : headingRuns;
+        const needsChapterBreak = chapterPageBreak && block.level === 2 && bodyChildren.length > 0;
+        if (reference && needsChapterBreak) {
+          bodyChildren.push(
+            new Paragraph({
+              spacing: { before: 0, after: 0 },
+              children: [new PageBreak()],
+            }),
+          );
+        }
         const paraOpts: IParagraphOptions = {
           heading: headingLevel,
           keepNext: true,
-          pageBreakBefore: chapterPageBreak && block.level === 2 && bodyChildren.length > 0,
+          ...(reference ? {} : { pageBreakBefore: needsChapterBreak }),
           children,
         };
         bodyChildren.push(new Paragraph(paraOpts));
@@ -1269,7 +1340,7 @@ export async function renderDocx(options: RenderDocxOptions): Promise<Buffer> {
         );
         bodyChildren.push(
           new Paragraph({
-            style: CAPTION_STYLE_ID,
+            style: captionStyleId,
             children: [
               new TextRun({ text: `${strings.figureLabel} ` }),
               new SequentialIdentifier(strings.figureLabel),
@@ -1282,7 +1353,9 @@ export async function renderDocx(options: RenderDocxOptions): Promise<Buffer> {
       }
 
       case 'table': {
-        bodyChildren.push(...buildTableBlock(block, primaryHex, strings.tableLabel, usableWidthCm));
+        bodyChildren.push(
+          ...buildTableBlock(block, primaryHex, strings.tableLabel, usableWidthCm, captionStyleId),
+        );
         break;
       }
 

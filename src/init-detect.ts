@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import YAML from 'yaml';
 
 export interface RepoFacts {
   productName?: string;
@@ -26,16 +27,20 @@ export const defaultGitProbe: GitProbe = (args, cwd) => {
   }
 };
 
-/** Quita usuario y contraseña de una URL de remoto. */
+/** Quita usuario y contraseña de una URL de remoto (conserva el usuario en esquemas ssh). */
 export function stripUrlCredentials(url: string): string {
-  const m = /^([a-z][a-z0-9+.-]*:\/\/)([^/?#]*)@(.*)$/i.exec(url.trim());
-  if (!m) return url.trim();
+  const trimmed = url.trim();
+  const m = /^([a-z][a-z0-9+.-]*:\/\/)([^/?#]*)@(.*)$/i.exec(trimmed);
+  if (!m) return trimmed;
   const scheme = m[1].toLowerCase();
   const userinfo = m[2];
-  if (scheme === 'http://' || scheme === 'https://' || scheme === 'ftp://' || userinfo.includes(':')) {
-    return `${m[1]}${m[3]}`;
+  if (scheme === 'ssh://' || scheme === 'git+ssh://') {
+    if (userinfo.includes(':')) {
+      return `${m[1]}${userinfo.slice(0, userinfo.indexOf(':'))}@${m[3]}`;
+    }
+    return trimmed;
   }
-  return url.trim();
+  return `${m[1]}${m[3]}`;
 }
 
 export function humanizeProductName(raw: string): string {
@@ -141,6 +146,47 @@ function detectHints(repoDir: string): string[] {
   );
   if (migrations) hints.push(`${migrations}/ presente (extract schema)`);
 
+  const pnpmWsText = readText(path.join(repoDir, 'pnpm-workspace.yaml'));
+  if (pnpmWsText !== null) {
+    try {
+      const parsed: unknown = YAML.parse(pnpmWsText);
+      const pkgs =
+        parsed && typeof parsed === 'object' && Array.isArray((parsed as { packages?: unknown }).packages)
+          ? (parsed as { packages: unknown[] }).packages.filter((p): p is string => typeof p === 'string' && p.trim().length > 0)
+          : [];
+      if (pkgs.length > 0) {
+        hints.push(`pnpm-workspace.yaml presente (monorepo; workspaces: ${pkgs.join(', ')})`);
+      }
+    } catch {
+      // Ignore malformed pnpm-workspace.yaml
+    }
+  }
+
+  const pkg = readJson(path.join(repoDir, 'package.json'));
+  if (pkg) {
+    const rawWs = pkg.workspaces;
+    const wsGlobs = Array.isArray(rawWs)
+      ? rawWs.filter((p): p is string => typeof p === 'string' && p.trim().length > 0)
+      : rawWs && typeof rawWs === 'object' && Array.isArray((rawWs as { packages?: unknown }).packages)
+        ? (rawWs as { packages: unknown[] }).packages.filter((p): p is string => typeof p === 'string' && p.trim().length > 0)
+        : [];
+    if (wsGlobs.length > 0) {
+      hints.push(`package.json workspaces presente (monorepo; workspaces: ${wsGlobs.join(', ')})`);
+    }
+
+    if (pkg.scripts && typeof pkg.scripts === 'object' && !Array.isArray(pkg.scripts)) {
+      const migrateScripts = Object.keys(pkg.scripts).filter((name) => {
+        const lower = name.toLowerCase();
+        return lower.includes('migrat') || lower.includes('db:');
+      });
+      if (migrateScripts.length > 0) {
+        hints.push(
+          `scripts en package.json posibles para schema.migrate: ${migrateScripts.join(', ')}`,
+        );
+      }
+    }
+  }
+
   return hints;
 }
 
@@ -174,19 +220,24 @@ export function buildInitManifest(template: string, facts: RepoFacts): string {
 
   if (facts.productName) {
     const note = facts.productNameSource ? `   # detectado en ${oneLine(facts.productNameSource)}; confirme el nombre oficial` : '';
-    out = out.replace(/^(\s*)name: "<Nombre del sistema>"\s*$/m, `$1name: ${yamlQuote(facts.productName)}${note}`);
+    const quotedName = yamlQuote(facts.productName);
+    out = out.replace(
+      /^(\s*)name: "<Nombre del sistema>"\s*$/m,
+      (_m, indent: string) => `${indent}name: ${quotedName}${note}`,
+    );
   }
   if (facts.version) {
+    const quotedVersion = yamlQuote(facts.version);
     out = out.replace(
       /^(\s*)version: "<1\.0>"\s*$/m,
-      `$1version: ${yamlQuote(facts.version)}   # detectado en el repositorio; confirme la versión entregada`,
+      (_m, indent: string) => `${indent}version: ${quotedVersion}   # detectado en el repositorio; confirme la versión entregada`,
     );
   }
 
   const sourceLines: string[] = [];
   if (facts.remote) sourceLines.push(`    # remoto: ${oneLine(facts.remote)}`);
   out = out.replace(/^(\s*)commit: "<commit>"\s*$/m, (_m, indent: string) => {
-    const lines = [...sourceLines.map((l) => l.replace(/^ {4}/, indent))];
+    const lines = [...sourceLines.map((l) => l.replace(/^ {4}/, () => indent))];
     if (facts.commit) lines.push(`${indent}# sugerido: ${facts.commit}   (confirme el commit entregado al final)`);
     lines.push(`${indent}commit: "<commit>"`);
     return lines.join('\n');
@@ -200,6 +251,9 @@ export function buildInitManifest(template: string, facts: RepoFacts): string {
   header.push('# Siguiente paso: handover sync');
   const headerText = header.join('\n');
 
-  out = out.replace(/^(# Manifiesto de entrega de handover-kit)\n/, `$1\n${headerText}\n`);
+  out = out.replace(
+    /^(# Manifiesto de entrega de handover-kit)\n/,
+    (_m, line: string) => `${line}\n${headerText}\n`,
+  );
   return out;
 }

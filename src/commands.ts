@@ -48,6 +48,7 @@ import {
   LEGACY_CONFIG_FILENAME,
   loadPackage,
   MANIFEST_FILENAME,
+  resolveDocumentEntry,
   type LoadedPackage,
   type ResolvedDocument,
 } from './manifest.js';
@@ -266,17 +267,25 @@ function parseNewArgs(
       dir = arg.slice('--dir='.length);
     } else if (arg === '--help' || arg === '-h') {
       help = true;
-    } else if (arg in customFlags) {
-      const next = args[i + 1];
-      if (next === undefined || next.startsWith('--')) {
-        throw new Error(cli.optionRequiresArg(arg));
+    } else if (arg.startsWith('--')) {
+      const eqIdx = arg.indexOf('=');
+      const flag = eqIdx >= 0 ? arg.slice(0, eqIdx) : arg;
+      if (!(flag in customFlags)) {
+        throw new Error(cli.unknownOption('new', arg));
       }
-      if (customFlags[arg] === 'chapterPageBreak') {
-        custom.chapterPageBreak = next !== 'false';
+      const value = eqIdx >= 0 ? arg.slice(eqIdx + 1) : args[i + 1];
+      if (eqIdx < 0) {
+        if (value === undefined || value.startsWith('--')) {
+          throw new Error(cli.optionRequiresArg(flag));
+        }
+        i++;
+      }
+      const field = customFlags[flag];
+      if (field === 'chapterPageBreak') {
+        custom.chapterPageBreak = value !== 'false';
       } else {
-        custom[customFlags[arg] as 'id' | 'title' | 'code'] = next;
+        custom[field] = value;
       }
-      i++;
     } else if (arg.startsWith('-')) {
       throw new Error(cli.unknownOption('new', arg));
     } else if (!type) {
@@ -834,7 +843,7 @@ export async function runNew(args: string[], deps: CliDeps = {}): Promise<number
       return 1;
     }
     const clash = pkg.manifest?.documents.find(
-      (d) => d.type === CUSTOM_DOCUMENT_TYPE && d.code === customFields.code,
+      (d) => resolveDocumentEntry(d, pkg.config.locale).sigla === customFields.code,
     );
     if (clash) {
       io.error(pkgCli.newCustomProblems([getStrings(pkg.config.locale).manifest.customCodeDuplicate(customFields.code!)]));

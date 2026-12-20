@@ -54,6 +54,7 @@ export interface ManifestStrings {
   commitRequired: string;
   commitMustBeQuoted: string;
   codePrefixRequired: string;
+  providerMembersFormat: string;
   credentialsInConfig: (key: string) => string;
   duplicateDocType: (type: string) => string;
   referenceDocNotFound: (refPath: string, resolvedPath: string) => string;
@@ -531,6 +532,8 @@ const STRINGS: Record<Locale, I18nStrings> = {
       commitMustBeQuoted:
         'Debe ser una cadena entre comillas (ej. commit: "3117940"). YAML interpreta los SHAs numéricos o en notación científica sin comillas como números.',
       codePrefixRequired: 'delivery.codePrefix es obligatorio.',
+      providerMembersFormat:
+        'Debe ser una lista de textos con el formato "Nombre (Rol)" (p. ej. "Ana Pérez (Líder técnico)"), no objetos.',
       credentialsInConfig: (key) =>
         `No almacene credenciales en la configuración ("${key}"); use userEnv y passwordEnv en su lugar.`,
       duplicateDocType: (type) => `Tipo de documento duplicado "${type}" en el manifiesto.`,
@@ -1160,6 +1163,8 @@ Comandos:
       commitMustBeQuoted:
         'Must be a quoted string (e.g. commit: "3117940"). YAML parses unquoted numeric or scientific-notation SHAs as numbers.',
       codePrefixRequired: 'delivery.codePrefix is required.',
+      providerMembersFormat:
+        'Must be a list of strings formatted as "Name (Role)" (e.g. "Jane Doe (Tech lead)"), not objects.',
       credentialsInConfig: (key) =>
         `Credentials must not be stored in config ("${key}"); use userEnv and passwordEnv instead.`,
       duplicateDocType: (type) => `Duplicate document type "${type}" in manifest.`,

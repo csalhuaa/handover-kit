@@ -742,4 +742,182 @@ documents:
     expect(inputsAfter['assets/ref.docx']).toBeDefined();
     expect(inputsAfter['assets/ref.docx']).not.toBe(inputsBefore['assets/ref.docx']);
   });
+
+  it('uses reference caption styleId when matched by name instead of nonexistent HandoverCaption', async () => {
+    const tmpDir = makeTempDir();
+    const refPath = path.join(tmpDir, 'ref-caption.docx');
+    fs.writeFileSync(
+      refPath,
+      await buildReferenceDocBuffer({
+        stylesXml: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>
+  <w:style w:type="paragraph" w:styleId="PieRef">
+    <w:name w:val="Pie de figura"/>
+    <w:basedOn w:val="Normal"/>
+  </w:style>
+</w:styles>`,
+      }),
+    );
+
+    const baseConfig = loadConfig(path.join(FIXTURE_DIR, 'handover.config.yaml'));
+    const config = {
+      ...baseConfig,
+      brand: { ...baseConfig.brand, logo: undefined, referenceDoc: 'ref-caption.docx' },
+    };
+    const manual = parseManual(`# Manual
+
+## 1. Prueba
+
+![Pantalla](assets/pantalla-inicio.png)
+
+Tabla: Datos
+| A | B |
+|---|---|
+| 1 | 2 |
+`);
+
+    const buffer = await renderDocx({
+      manual,
+      config,
+      manualDir: MANUAL_DIR,
+      configDir: tmpDir,
+    });
+    const zip = await JSZip.loadAsync(buffer);
+    const stylesXml = await zip.file('word/styles.xml')!.async('string');
+    const docXml = await zip.file('word/document.xml')!.async('string');
+
+    expect(stylesXml).toContain('w:styleId="PieRef"');
+    expect(stylesXml).not.toContain('w:styleId="HandoverCaption"');
+    expect(docXml).not.toContain('w:val="HandoverCaption"');
+    expect(docXml.match(/<w:pStyle w:val="PieRef"\/>/g) ?? []).toHaveLength(2);
+  });
+
+  it('inserts explicit page breaks before chapters with referenceDoc regardless of Heading1 style', async () => {
+    const tmpDir = makeTempDir();
+    const refPath = path.join(tmpDir, 'ref-breaks.docx');
+    fs.writeFileSync(
+      refPath,
+      await buildReferenceDocBuffer({
+        stylesXml: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>
+  <w:style w:type="paragraph" w:styleId="Heading1">
+    <w:name w:val="heading 1"/>
+    <w:pPr><w:pageBreakBefore w:val="0"/></w:pPr>
+  </w:style>
+</w:styles>`,
+      }),
+    );
+
+    const baseConfig = loadConfig(path.join(FIXTURE_DIR, 'handover.config.yaml'));
+    const config = {
+      ...baseConfig,
+      brand: { ...baseConfig.brand, logo: undefined, referenceDoc: 'ref-breaks.docx' },
+    };
+    const manual = parseManual(`# Manual
+
+[[TOC]]
+
+[[FIGURAS]]
+
+[[TABLAS]]
+
+## 1. Primero
+
+Texto uno.
+
+## 2. Segundo
+
+Texto dos.
+`);
+
+    const withBreaksBuf = await renderDocx({
+      manual,
+      config,
+      manualDir: MANUAL_DIR,
+      configDir: tmpDir,
+      chapterPageBreak: true,
+    });
+    const withBreaksXml = await (await JSZip.loadAsync(withBreaksBuf)).file('word/document.xml')!.async('string');
+    expect(withBreaksXml.match(/<w:br w:type="page"\/>/g) ?? []).toHaveLength(2);
+    expect(withBreaksXml).toMatch(/<w:br w:type="page"\/>[\s\S]*?1\. Primero/);
+    expect(withBreaksXml).toMatch(/1\. Primero[\s\S]*?<w:br w:type="page"\/>[\s\S]*?2\. Segundo/);
+
+    const withoutBreaksBuf = await renderDocx({
+      manual,
+      config,
+      manualDir: MANUAL_DIR,
+      configDir: tmpDir,
+      chapterPageBreak: false,
+    });
+    const withoutBreaksXml = await (await JSZip.loadAsync(withoutBreaksBuf)).file('word/document.xml')!.async('string');
+    expect(withoutBreaksXml).not.toContain('<w:br w:type="page"/>');
+    expect(withoutBreaksXml).not.toContain('<w:pageBreakBefore/>');
+  });
+
+  it('uses reference Title and TOCHeading styles without direct color or font overrides', async () => {
+    const tmpDir = makeTempDir();
+    const refPath = path.join(tmpDir, 'ref-headings.docx');
+    fs.writeFileSync(
+      refPath,
+      await buildReferenceDocBuffer({
+        stylesXml: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>
+  <w:style w:type="paragraph" w:styleId="TituloCliente">
+    <w:name w:val="Title"/>
+    <w:rPr><w:color w:val="112233"/></w:rPr>
+  </w:style>
+  <w:style w:type="paragraph" w:styleId="TituloIndice">
+    <w:name w:val="TOC Heading"/>
+    <w:rPr><w:color w:val="445566"/></w:rPr>
+  </w:style>
+</w:styles>`,
+      }),
+    );
+
+    const baseConfig = loadConfig(path.join(FIXTURE_DIR, 'handover.config.yaml'));
+    const config = {
+      ...baseConfig,
+      brand: {
+        ...baseConfig.brand,
+        logo: undefined,
+        primaryColor: '#AA00BB',
+        referenceDoc: 'ref-headings.docx',
+      },
+    };
+    const manual = parseManual(`# Portada con plantilla
+
+[[TOC]]
+
+## 1. Capítulo
+
+Texto.
+`);
+
+    const buffer = await renderDocx({
+      manual,
+      config,
+      manualDir: MANUAL_DIR,
+      configDir: tmpDir,
+    });
+    const docXml = await (await JSZip.loadAsync(buffer)).file('word/document.xml')!.async('string');
+
+    const titlePara = docXml.match(/<w:p>(?:(?!<w:p>)[\s\S])*?Portada con plantilla[\s\S]*?<\/w:p>/);
+    expect(titlePara).not.toBeNull();
+    expect(titlePara![0]).toContain('<w:pStyle w:val="TituloCliente"/>');
+    expect(titlePara![0]).not.toContain('AA00BB');
+    expect(titlePara![0]).not.toContain('<w:rFonts');
+    expect(titlePara![0]).not.toContain('<w:sz ');
+    expect(titlePara![0]).not.toContain('<w:b/>');
+
+    const tocHeadingPara = docXml.match(/<w:p>(?:(?!<w:p>)[\s\S])*?<w:pStyle w:val="TituloIndice"\/>[\s\S]*?<\/w:p>/);
+    expect(tocHeadingPara).not.toBeNull();
+    expect(tocHeadingPara![0]).toContain('Contenido');
+    expect(tocHeadingPara![0]).not.toContain('AA00BB');
+    expect(tocHeadingPara![0]).not.toContain('<w:rFonts');
+    expect(tocHeadingPara![0]).not.toContain('<w:sz ');
+    expect(tocHeadingPara![0]).not.toContain('<w:b/>');
+  });
 });

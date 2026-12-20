@@ -99,4 +99,16 @@ describe('handover doctor', () => {
     expect(pkg?.status).toBe('ok');
     expect(pkg?.message).toContain('1 documento(s)');
   });
+
+  it('fails with exit 1 and parse error when handover.yaml is broken', async () => {
+    const dir = tmp();
+    fs.writeFileSync(path.join(dir, 'handover.yaml'), 'locale: [unclosed\n', 'utf8');
+    const { io, logs } = capture();
+    const code = await runCli(['doctor', '--dir', dir], { io, doctorProbes: allPresent });
+    const out = logs.join('\n');
+    expect(code).toBe(1);
+    expect(out).toContain('[falta] handover.yaml no se puede leer:');
+    expect(out).toMatch(/YAML|sintaxis|parse/i);
+    expect(out).not.toContain('Entorno listo.');
+  });
 });

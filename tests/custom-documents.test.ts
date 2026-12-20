@@ -175,6 +175,47 @@ describe('custom documents', () => {
     expect(dupCode.code).toBe(1);
     expect(dupCode.errors.join('\n')).toContain('"PC"');
     expect(fs.existsSync(path.join(pkgDir, 'documents', 'otro'))).toBe(false);
+
+    // Colliding with a built-in document sigla (manual-usuario -> MU) must be rejected before writing handover.yaml
+    const beforeYaml = fs.readFileSync(path.join(pkgDir, 'handover.yaml'), 'utf8');
+    const dupBuiltin = await newCustom(pkgDir, ['--id', 'mi-manual', '--title', 'Mi manual', '--code', 'MU']);
+    expect(dupBuiltin.code).toBe(1);
+    expect(dupBuiltin.errors.join('\n')).toContain('La sigla "MU" ya la usa otro documento');
+    expect(fs.readFileSync(path.join(pkgDir, 'handover.yaml'), 'utf8')).toBe(beforeYaml);
+    expect(fs.existsSync(path.join(pkgDir, 'documents', 'mi-manual'))).toBe(false);
+  });
+
+  it('detects duplicate siglas regardless of document order in handover.yaml', () => {
+    const dir = makeTempDir('handover-custom-order-');
+    const manifestPath = path.join(dir, 'handover.yaml');
+    const yaml = DOCS_BASE.replace(
+      '  - { type: manual-usuario, version: "1.0", status: draft }',
+      [
+        '  - { type: personalizado, id: primero, title: "Primero", code: MU }',
+        '  - { type: manual-usuario, version: "1.0", status: draft }',
+      ].join('\n'),
+    );
+    fs.writeFileSync(manifestPath, yaml, 'utf8');
+    expect(() => loadManifest(manifestPath)).toThrowError(/La sigla "MU" ya la usa otro documento/);
+  });
+
+  it('"new personalizado" accepts --flag=value syntax including --chapter-page-break=false', async () => {
+    const pkgDir = await setupPackage();
+    const res = await newCustom(pkgDir, [
+      '--id=plan-eq',
+      '--title=Plan A=B',
+      '--code=PE',
+      '--chapter-page-break=false',
+    ]);
+    expect(res.code, res.errors.join('\n')).toBe(0);
+    const pkg = loadPackage(pkgDir);
+    const doc = pkg.documents.find((d) => d.type === 'plan-eq');
+    expect(doc).toMatchObject({
+      type: 'plan-eq',
+      title: 'Plan A=B',
+      code: 'TEST-PE-001',
+      chapterPageBreak: false,
+    });
   });
 
   it('builds "<code> <title> v<version>.docx", resolves {{docs.<id>.code}} and lists it in [[DOCUMENTOS]]', async () => {

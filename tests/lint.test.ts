@@ -831,4 +831,21 @@ Ejemplo escapado: \`\\{{product.name}}\`.
     expect(varInCode[0].message).toContain('{{product.name}}');
     expect(varInCode[1].message).toContain('{{results.unit.passed}}');
   });
+
+  it('preserves inline code spans inside template-placeholder warnings while still ignoring code-only placeholders', async () => {
+    const dir = makeTempDir();
+    const config = makeConfig();
+    const md = `${COMPLETE_MINIMAL_ES_MANUAL}
+| <Nombre exacto; contrastar con \`.env.example\` y validación> | <Comando (p. ej., \`docker compose up -d\`).> |
+Ignorar código en línea: \`<solo-en-codigo>\`.
+`;
+    const ast = parseManual(md);
+    const result = await lintManual({ dir, config, ast, markdownText: md });
+
+    const placeholders = result.warnings.filter((w) => w.code === 'template-placeholder');
+    expect(placeholders).toHaveLength(2);
+    expect(placeholders[0].message).toContain('contrastar con `.env.example` y validación');
+    expect(placeholders[1].message).toContain('(p. ej., `docker compose up -d`)');
+    expect(placeholders.map((w) => w.message).join('\n')).not.toContain('<solo-en-codigo>');
+  });
 });

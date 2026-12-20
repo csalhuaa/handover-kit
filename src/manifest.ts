@@ -308,7 +308,11 @@ function createDeliverySchema(locale: Locale) {
     approver: personRefSchema.optional(),
     provider: z.object({
       name: z.string().min(1),
-      members: z.array(z.string().min(1)).default([]),
+      members: z
+        .array(z.string({ invalid_type_error: m.providerMembersFormat }).min(1), {
+          invalid_type_error: m.providerMembersFormat,
+        })
+        .default([]),
     }),
     contacts: z.array(contactSchema).default([]),
     environments: z.array(environmentSchema).default([]),
@@ -362,33 +366,31 @@ export function createManifestSchema(locale: Locale) {
           for (const message of customDocumentProblems(manifest.locale, doc)) {
             ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['documents', idx], message });
           }
-          if (doc.code && siglas.has(doc.code)) {
-            ctx.addIssue({
-              code: z.ZodIssueCode.custom,
-              path: ['documents', idx, 'code'],
-              message: m.customCodeDuplicate(doc.code),
-            });
-          }
-          if (doc.code) siglas.add(doc.code);
-        } else {
-          if (doc.id !== undefined || doc.code !== undefined) {
-            ctx.addIssue({
-              code: z.ZodIssueCode.custom,
-              path: ['documents', idx],
-              message: m.customFieldsOnlyCustom(doc.type),
-            });
-          }
-          siglas.add(DOCUMENT_CATALOG[doc.type].sigla);
+        } else if (doc.id !== undefined || doc.code !== undefined) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ['documents', idx],
+            message: m.customFieldsOnlyCustom(doc.type),
+          });
         }
-        const key = doc.type === CUSTOM_DOCUMENT_TYPE ? (doc.id ?? '') : doc.type;
-        if (key && seen.has(key)) {
+        const resolved = resolveDocumentEntry(doc, manifest.locale);
+        const isDuplicateKey = Boolean(resolved.key && seen.has(resolved.key));
+        if (isDuplicateKey) {
           ctx.addIssue({
             code: z.ZodIssueCode.custom,
             path: ['documents', idx, doc.type === CUSTOM_DOCUMENT_TYPE ? 'id' : 'type'],
-            message: m.duplicateDocType(key),
+            message: m.duplicateDocType(resolved.key),
           });
         }
-        seen.add(key);
+        if (resolved.sigla && siglas.has(resolved.sigla) && !isDuplicateKey) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ['documents', idx, doc.type === CUSTOM_DOCUMENT_TYPE ? 'code' : 'type'],
+            message: m.customCodeDuplicate(resolved.sigla),
+          });
+        }
+        if (resolved.key) seen.add(resolved.key);
+        if (resolved.sigla) siglas.add(resolved.sigla);
       });
     });
 }
@@ -551,7 +553,7 @@ export function addDocumentToManifest(
 ): boolean {
   const resolved = path.resolve(manifestPath);
   const content = fs.readFileSync(resolved, 'utf8');
-  const doc = YAML.parseDocument(content);
+  const doc = YAML.parseDocument(content, { keepSourceTokens: true });
 
   if (doc.errors.length > 0) {
     const rawLocale = doc.get('locale');
@@ -584,6 +586,25 @@ export function addDocumentToManifest(
     status: entry.status ?? 'draft',
   }) as YAMLMap;
   itemMap.flow = true;
+
+  // Splice directly into an existing block sequence so inline comments, spacing, and EOLs are preserved verbatim.
+  if (isSeq(existing) && !existing.flow && existing.items.length > 0 && existing.range) {
+    const firstItem = existing.items[0] as { range?: [number, number, number] } | null;
+    const lastItem = existing.items[existing.items.length - 1] as { range?: [number, number, number] } | null;
+    if (firstItem?.range && lastItem?.range) {
+      const eol = content.includes('\r\n') ? '\r\n' : '\n';
+      const firstLineStart = content.lastIndexOf('\n', firstItem.range[0]) + 1;
+      const indentMatch = /^([ \t]*)/.exec(content.slice(firstLineStart));
+      const indent = indentMatch ? indentMatch[1] : '  ';
+      const insertPos = lastItem.range[2];
+      const needsLeadingEol = insertPos > 0 && content[insertPos - 1] !== '\n';
+      const itemText = new YAML.Document(itemMap).toString({ lineWidth: 0 }).trim();
+      const insertion = `${needsLeadingEol ? eol : ''}${indent}- ${itemText}${eol}`;
+      const updated = content.slice(0, insertPos) + insertion + content.slice(insertPos);
+      fs.writeFileSync(resolved, updated, 'utf8');
+      return true;
+    }
+  }
 
   if (isSeq(existing)) {
     existing.add(itemMap);
@@ -634,7 +655,7 @@ delivery:
     role: "<Cargo>"
   provider:
     name: "<Equipo de entrega>"
-    members: []
+    members: []               # lista de textos, p. ej.: ["Nombre Apellido (Rol)"]
   contacts: []
   environments: []
   dates:
@@ -652,6 +673,9 @@ export function buildManifestYamlFromLegacy(config: HandoverConfig): string {
   };
   if (config.brand.logo) {
     brandObj.logo = config.brand.logo;
+  }
+  if (config.brand.referenceDoc) {
+    brandObj.referenceDoc = config.brand.referenceDoc;
   }
   brandObj.font = config.brand.font;
 

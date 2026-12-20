@@ -12,6 +12,8 @@ import {
   resolveVariables,
 } from '../src/document.js';
 import {
+  addDocumentToManifest,
+  buildManifestYamlFromLegacy,
   DOCUMENT_CATALOG,
   DOCUMENT_TYPES,
   documentCode,
@@ -230,6 +232,63 @@ describe('manifest & catalog', () => {
     );
     expect(() => loadManifest(manifestPath)).toThrowError(/quoted string/i);
   });
+
+  it('explains expected "Nombre (Rol)" / "Name (Role)" format when delivery.provider.members receives objects', () => {
+    const dir = makeTempDir();
+    const manifestPath = path.join(dir, 'handover.yaml');
+
+    fs.writeFileSync(
+      manifestPath,
+      VALID_MANIFEST_YAML.replace(
+        'members: ["Dev A", "Dev B"]',
+        'members:\n      - name: "Dev A"\n        role: "Lead"',
+      ),
+      'utf8',
+    );
+    expect(() => loadManifest(manifestPath)).toThrowError(/Nombre \(Rol\)/);
+
+    fs.writeFileSync(
+      manifestPath,
+      VALID_MANIFEST_YAML.replace('locale: es', 'locale: en').replace(
+        'members: ["Dev A", "Dev B"]',
+        'members:\n      - name: "Dev A"\n        role: "Lead"',
+      ),
+      'utf8',
+    );
+    expect(() => loadManifest(manifestPath)).toThrowError(/Name \(Role\)/);
+  });
+
+  it('preserves inline comments, alignment, and following sections when addDocumentToManifest adds a document', () => {
+    const dir = makeTempDir();
+    const manifestPath = path.join(dir, 'handover.yaml');
+    const content = [
+      '# Top comment',
+      'locale: es                    # es | en',
+      'brand:',
+      '  primaryColor: "#1F4E79"     # color principal',
+      '  # logo: assets/logo.png     # opcional',
+      'documents:                    # orden del acta',
+      '  - { type: manual-usuario, version: "1.0", status: draft } # comentario del doc',
+      '  # comentario final dentro de documents',
+      'schema:                       # config de esquema',
+      '  engine: postgres',
+      '',
+    ].join('\n');
+    fs.writeFileSync(manifestPath, content, 'utf8');
+
+    expect(addDocumentToManifest(manifestPath, { type: 'acta-entrega', version: '1.0', status: 'draft' })).toBe(true);
+    const updated = fs.readFileSync(manifestPath, 'utf8');
+
+    expect(updated).toContain('locale: es                    # es | en');
+    expect(updated).toContain('  primaryColor: "#1F4E79"     # color principal');
+    expect(updated).toContain('  # logo: assets/logo.png     # opcional');
+    expect(updated).toContain('documents:                    # orden del acta');
+    expect(updated).toContain('  - { type: manual-usuario, version: "1.0", status: draft } # comentario del doc');
+    expect(updated).toContain('  - { type: acta-entrega, version: "1.0", status: draft }');
+    expect(updated).toContain('  # comentario final dentro de documents');
+    expect(updated).toContain('schema:                       # config de esquema');
+    expect(updated.indexOf('acta-entrega')).toBeLessThan(updated.indexOf('schema:'));
+  });
 });
 
 describe('legacy compatibility & migrate', () => {
@@ -319,6 +378,26 @@ brand:
     const manifest = fs.readFileSync(path.join(dir, 'handover.yaml'), 'utf8');
     expect(manifest).toContain('logo: documents/manual-usuario/assets/logo.png');
     expect(fs.existsSync(path.join(dir, 'documents', 'manual-usuario', 'assets', 'logo.png'))).toBe(true);
+  });
+
+  it('preserves brand.referenceDoc in buildManifestYamlFromLegacy', () => {
+    const yaml = buildManifestYamlFromLegacy({
+      locale: 'es',
+      organization: 'Acme',
+      author: 'Equipo',
+      brand: {
+        primaryColor: '#1F3A5F',
+        logo: 'assets/logo.png',
+        referenceDoc: 'assets/plantilla-cliente.docx',
+        font: 'Calibri',
+      },
+      app: {
+        viewport: { width: 1366, height: 800 },
+        roles: [],
+      },
+    });
+    expect(yaml).toContain('referenceDoc: assets/plantilla-cliente.docx');
+    expect(yaml).toContain('logo: assets/logo.png');
   });
 });
 

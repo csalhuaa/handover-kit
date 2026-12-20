@@ -274,8 +274,60 @@ export function findUnresolvedMarkersOnLine(line: string): string[] {
 const TEMPLATE_PLACEHOLDER_RE = /<([^\s<>](?:[^<>\r\n]*[^\s<>])?)>/g;
 const AUTOLINK_RE = /^(?:https?:\/\/|mailto:|[^\s@]+@[^\s@]+\.[^\s@]+$)/i;
 
-function stripInlineCode(line: string): string {
-  return line.replace(/(`+)([\s\S]*?)\1/g, '');
+function collectInlineCodeRanges(line: string): Array<[number, number]> {
+  const ranges: Array<[number, number]> = [];
+  let i = 0;
+
+  while (i < line.length) {
+    if (line[i] !== '`') {
+      i++;
+      continue;
+    }
+
+    let tickEnd = i;
+    while (tickEnd < line.length && line[tickEnd] === '`') {
+      tickEnd++;
+    }
+    const tickCount = tickEnd - i;
+
+    let searchFrom = tickEnd;
+    let closeIdx = -1;
+    while (searchFrom < line.length) {
+      const nextTick = line.indexOf('`', searchFrom);
+      if (nextTick === -1) break;
+      let runEnd = nextTick;
+      while (runEnd < line.length && line[runEnd] === '`') {
+        runEnd++;
+      }
+      if (runEnd - nextTick === tickCount) {
+        closeIdx = nextTick;
+        break;
+      }
+      searchFrom = runEnd;
+    }
+
+    if (closeIdx === -1) {
+      i = tickEnd;
+      continue;
+    }
+
+    ranges.push([i, closeIdx + tickCount]);
+    i = closeIdx + tickCount;
+  }
+
+  return ranges;
+}
+
+function maskInlineCode(line: string): string {
+  const ranges = collectInlineCodeRanges(line);
+  if (ranges.length === 0) return line;
+  let out = '';
+  let pos = 0;
+  for (const [start, end] of ranges) {
+    out += line.slice(pos, start) + 'x'.repeat(end - start);
+    pos = end;
+  }
+  return out + line.slice(pos);
 }
 
 function stripHtmlComments(line: string, state: { inComment: boolean }): string {
@@ -367,16 +419,17 @@ export function findVariablesInInlineCodeOnLine(lineWithoutComments: string): st
   return found;
 }
 
-export function findTemplatePlaceholdersOnLine(lineWithoutCommentsOrCode: string): string[] {
+export function findTemplatePlaceholdersOnLine(lineWithoutComments: string): string[] {
+  const masked = maskInlineCode(lineWithoutComments);
   const matches: string[] = [];
   TEMPLATE_PLACEHOLDER_RE.lastIndex = 0;
   let m: RegExpExecArray | null;
-  while ((m = TEMPLATE_PLACEHOLDER_RE.exec(lineWithoutCommentsOrCode)) !== null) {
+  while ((m = TEMPLATE_PLACEHOLDER_RE.exec(masked)) !== null) {
     const inner = m[1];
     if (AUTOLINK_RE.test(inner)) {
       continue;
     }
-    matches.push(m[0]);
+    matches.push(lineWithoutComments.slice(m.index, m.index + m[0].length));
   }
   return matches;
 }
@@ -741,8 +794,7 @@ export async function lintManual(options: LintManualOptions): Promise<LintResult
     }
 
     // Template placeholders check (outside code blocks/spans and HTML comments)
-    const withoutCode = stripInlineCode(withoutComments);
-    for (const placeholder of findTemplatePlaceholdersOnLine(withoutCode)) {
+    for (const placeholder of findTemplatePlaceholdersOnLine(withoutComments)) {
       warnings.push({
         code: 'template-placeholder',
         ...loc(lineNum),

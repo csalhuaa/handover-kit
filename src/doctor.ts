@@ -127,7 +127,9 @@ export async function runDoctorChecks(
     }
   }
 
-  const hardFail = checks.some((c) => c.id === 'node' && c.status === 'missing');
+  const hardFail = checks.some(
+    (c) => (c.id === 'node' || c.id === 'package') && c.status === 'missing',
+  );
   return { checks, ok: !hardFail };
 }
 
