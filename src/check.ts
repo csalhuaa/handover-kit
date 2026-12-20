@@ -990,6 +990,16 @@ export async function checkPackage(options: CheckPackageOptions): Promise<CheckR
         });
       }
 
+      if (final && (r.runner === undefined || r.runner === 'import')) {
+        issues.push({
+          code: 'result-unverified-provenance',
+          level: 'warning',
+          area: 'results',
+          file: relFile,
+          message: cStrings.resultUnverifiedProvenance(r.name),
+        });
+      }
+
       if (deliveredFullSha && deliveredShortSha) {
         const resolvedResultSha = isGitRepo
           ? (await resolveCommitSha(repoDir, r.commit)) ?? r.commit.toLowerCase()

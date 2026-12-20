@@ -94,6 +94,14 @@ Copia la carpeta `skills/` dentro del directorio de skills de tu agente. Cada sk
    handover results import backend junit.xml --commit <sha>
    ```
 
+   **Recomendado: deja que `handover test` ejecute las pruebas.** Así la procedencia es real y no depende de un archivo importado a mano: el comando exige que el árbol de trabajo esté limpio fuera de `docs/handover/` (o `--allow-dirty`, que marca el resultado como dirty), ejecuta tu comando mostrando su salida, y al terminar importa el informe que escribió, atado al commit actual (`HEAD`):
+
+   ```bash
+   handover test backend --report reports/junit.xml -- pnpm test -- --reporter=junit --outputFile=reports/junit.xml
+   ```
+
+   El comando de pruebas va después de `--` y debe escribir el informe en la ruta de `--report` (relativa a `--cwd`, por defecto la raíz del repositorio); un informe antiguo no se acepta. El informe se escribe dentro del repositorio, así que agrega su carpeta (por ejemplo `reports/`) a `.gitignore`: de lo contrario la siguiente ejecución verá el árbol como sucio. Un código de salida distinto de cero no impide registrar el resultado (las pruebas fallidas también son resultados), pero `handover test` termina con error. `results/<nombre>.json` guarda `runner: "handover test"`, `command`, `exitCode`, `startedAt` y `runDurationMs`; lo importado a mano queda con `runner: "import"` y `handover check --final` avisa (`result-unverified-provenance`) de que su procedencia no está verificada.
+
    Después puedes hacer commit de la documentación (`docs/handover/`) por separado: los commits que solo tocan esa carpeta no invalidan los datos ni los resultados. Cualquier cambio fuera de ella sí los invalida.
 
 5. **Compila todos los documentos** a Word (`.docx`) y PDF (usa `--no-pdf` si solo necesitas `.docx`):
@@ -123,6 +131,8 @@ brand:
   logo: assets/logo.png         # relativa a docs/handover/
   font: Calibri
   referenceDoc: assets/plantilla.docx   # relativa a docs/handover/
+  referenceHeaders: true        # copia encabezados y pies de la plantilla (por defecto true con referenceDoc)
+  tableHeaderColor: "#1F3A5F"   # relleno del encabezado de tabla (opcional)
 delivery:
   codePrefix: PROY              # códigos automáticos PROY-MU-001
   product: { name: "…", version: "1.0" }
@@ -206,8 +216,9 @@ brand:
 ```
 
 - Se reutilizan los estilos (`Normal`, `Heading1`–`Heading3`, `Title`, `TOC`, tablas, pies, etc.), el tema (si existe) y el tamaño de página y márgenes (`w:pgSz`, `w:pgMar`) de la plantilla de referencia.
-- Sin `referenceDoc`, `brand.primaryColor` y `brand.font` siguen siendo los valores por defecto. Si se configuran ambos, `referenceDoc` prevalece para los estilos; `brand.primaryColor` se conserva para rellenos directos como el encabezado de tabla, los enlaces y el título de portada.
-- **Limitación:** los encabezados y pies de página de la plantilla de referencia no se copian.
+- Sin `referenceDoc`, `brand.primaryColor` y `brand.font` siguen siendo los valores por defecto. Si se configuran ambos, `referenceDoc` prevalece para los estilos; `brand.primaryColor` se conserva para los enlaces y el título de portada.
+- **Encabezados y pies:** se copian los de la plantilla (por defecto, primera página y pares si existen), con sus imágenes (logotipos) y campos como `PAGE`. Se aplican al cuerpo del documento; la portada solo los lleva si la plantilla usa «primera página distinta» (`titlePg`), en cuyo caso recibe el encabezado y pie de primera página. Si la plantilla no define encabezado o pie, se usan los propios (título del documento y «Página N»). `referenceHeaders: false` desactiva la copia.
+- **Color del encabezado de tabla:** `brand.tableHeaderColor`; si no se indica, con plantilla se usa el color del estilo `Heading1` de la plantilla (si define uno) y si no `brand.primaryColor`; sin plantilla, `brand.primaryColor`. El texto del encabezado pasa a oscuro si el relleno es claro.
 
 ## Skills
 

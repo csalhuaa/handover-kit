@@ -46,6 +46,7 @@ import {
 } from 'docx';
 import { imageSize } from 'image-size';
 import { ConfigError, type HandoverConfig, type Locale } from '../config.js';
+import { applyReferenceHeaders, extractReferenceHeaders } from './reference-headers.js';
 import { getStrings, type CalloutKind } from '../i18n.js';
 import {
   resolveFigureImagePath,
@@ -555,6 +556,7 @@ function collectExistingStyleKeys(stylesXml: string): {
 
 interface LoadedReferenceDoc {
   resolvedPath: string;
+  buffer: Buffer;
   stylesXml: string;
   theme?: IThemeOptions;
   pageProps: ParsedPageProps;
@@ -629,6 +631,7 @@ function loadReferenceDoc(
 
   return {
     resolvedPath,
+    buffer,
     stylesXml,
     theme,
     pageProps,
@@ -636,6 +639,40 @@ function loadReferenceDoc(
     existingStyleNames: names,
     styleIdByName: idByName,
   };
+}
+
+/** Color (hex without #) of the reference's Heading1 style, when it defines a literal one. */
+export function readReferenceHeading1Color(
+  stylesXml: string,
+  styleId: string | undefined,
+): string | undefined {
+  if (!styleId) return undefined;
+  for (const match of stylesXml.matchAll(/<w:style\b([^>]*)>([\s\S]*?)<\/w:style>/g)) {
+    if (parseXmlAttr(match[1] ?? '', 'w:styleId') !== styleId) continue;
+    const colorTag = (match[2] ?? '').match(/<w:color\b[^>]*\/?>/);
+    const val = colorTag ? parseXmlAttr(colorTag[0], 'w:val') : undefined;
+    return val && /^[0-9a-fA-F]{6}$/.test(val) ? val.toUpperCase() : undefined;
+  }
+  return undefined;
+}
+
+/** Resolves the table header fill: explicit setting, else reference Heading1 color, else primary color. */
+export function resolveTableHeaderHex(
+  config: HandoverConfig,
+  reference: { stylesXml: string; heading1Color?: string } | undefined,
+): string {
+  if (config.brand.tableHeaderColor) return normalizeHex(config.brand.tableHeaderColor);
+  if (reference?.heading1Color) return reference.heading1Color;
+  return normalizeHex(config.brand.primaryColor);
+}
+
+/** White text on dark fills, dark text on light ones. */
+function contrastTextHex(fillHex: string): string {
+  const r = parseInt(fillHex.slice(0, 2), 16);
+  const g = parseInt(fillHex.slice(2, 4), 16);
+  const b = parseInt(fillHex.slice(4, 6), 16);
+  const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  return luminance > 0.6 ? DARK_HEX : WHITE_HEX;
 }
 
 function computeFigureSizeCm(
@@ -891,8 +928,10 @@ function buildTableBlock(
   tableLabel: string,
   usableWidthCm: number = USABLE_WIDTH_CM,
   captionStyleId: string = CAPTION_STYLE_ID,
+  headerFillHex: string = primaryHex,
 ): FileChild[] {
   const out: FileChild[] = [];
+  const headerTextHex = contrastTextHex(headerFillHex);
 
   if (node.caption && node.captionInlines) {
     out.push(
@@ -926,7 +965,7 @@ function buildTableBlock(
           shading: {
             type: ShadingType.CLEAR,
             color: 'auto',
-            fill: primaryHex,
+            fill: headerFillHex,
           },
           margins: {
             top: 60,
@@ -940,9 +979,9 @@ function buildTableBlock(
               spacing: { after: ptToTwips(1) },
               children: renderInlines(cell.inlines, {
                 sizePt: 9.5,
-                color: WHITE_HEX,
+                color: headerTextHex,
                 bold: true,
-                linkColor: WHITE_HEX,
+                linkColor: headerTextHex,
               }),
             }),
           ],
@@ -1170,6 +1209,14 @@ export async function renderDocx(options: RenderDocxOptions): Promise<Buffer> {
     ? resolveReferenceStyleId(reference, 'TOCHeading', 'TOC Heading')
     : undefined;
 
+  const heading1Id = reference ? resolveReferenceStyleId(reference, 'Heading1', 'heading 1') : undefined;
+  const tableHeaderHex = resolveTableHeaderHex(
+    config,
+    reference
+      ? { stylesXml: reference.stylesXml, heading1Color: readReferenceHeading1Color(reference.stylesXml, heading1Id) }
+      : undefined,
+  );
+
   const coverChildren = buildCoverChildren(manual, config, configDir, primaryHex, reference);
   const bodyChildren: FileChild[] = [];
 
@@ -1362,7 +1409,14 @@ export async function renderDocx(options: RenderDocxOptions): Promise<Buffer> {
 
       case 'table': {
         bodyChildren.push(
-          ...buildTableBlock(block, primaryHex, strings.tableLabel, usableWidthCm, captionStyleId),
+          ...buildTableBlock(
+            block,
+            primaryHex,
+            strings.tableLabel,
+            usableWidthCm,
+            captionStyleId,
+            tableHeaderHex,
+          ),
         );
         break;
       }
@@ -1584,5 +1638,19 @@ export async function renderDocx(options: RenderDocxOptions): Promise<Buffer> {
     throw err;
   }
 
-  return Packer.toBuffer(doc);
+  const buffer = await Packer.toBuffer(doc);
+  if (reference && config.brand.referenceHeaders !== false) {
+    let parts;
+    try {
+      parts = await extractReferenceHeaders(reference.buffer);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      throw new ConfigError(
+        reference.resolvedPath,
+        strings.manifest.referenceDocInvalid(config.brand.referenceDoc ?? '', msg),
+      );
+    }
+    if (parts) return applyReferenceHeaders(buffer, parts);
+  }
+  return buffer;
 }
