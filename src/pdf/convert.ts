@@ -313,7 +313,7 @@ export async function runLibreOfficeUnoConversion(
     '--norestore',
     '--nologo',
     '--nodefault',
-    `--accept=pipe,name=${pipeName}`,
+    `--accept=pipe,name=${pipeName};urp;StarOffice.ComponentContext`,
     `-env:UserInstallation=${pathToFileURL(path.join(workDir, 'profile')).href}`,
   ]);
   try {
