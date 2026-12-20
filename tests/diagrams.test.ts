@@ -254,7 +254,7 @@ describe('ER diagram generation', () => {
     expect(plan.unrelated).toContain('t29');
   });
 
-  it('splits a connected component larger than 25 tables and keeps every figure small', () => {
+  it('splits a connected component larger than 12 tables and keeps every figure small', () => {
     const { data, notes } = schemaFixture(3);
     const base = data.tables[0];
     // A chain of 40 tables, each pointing to the previous one.
@@ -274,12 +274,12 @@ describe('ER diagram generation', () => {
     }));
     const plan = planErDiagrams({ ...data, tables: chain }, notes);
     expect(plan.autoGrouped?.tables).toBe(40);
-    expect(plan.diagrams).toHaveLength(2);
+    expect(plan.diagrams).toHaveLength(4);
     for (const d of plan.diagrams) {
       const entities = d.source.split('\n').filter((l) => /^ {2}\w+ \{$/.test(l));
-      expect(entities.length).toBeLessThanOrEqual(25);
+      expect(entities.length).toBeLessThanOrEqual(12);
     }
-    expect(new Set(plan.diagrams.map((d) => d.relPath)).size).toBe(2);
+    expect(new Set(plan.diagrams.map((d) => d.relPath)).size).toBe(4);
   });
 
   it('maps Postgres types to compact Mermaid names without spaces', () => {

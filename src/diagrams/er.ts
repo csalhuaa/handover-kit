@@ -13,6 +13,8 @@ export const ER_MAX_TABLES = 25;
 
 /** Small foreign-key components are packed together into one diagram of at most this many tables. */
 const ER_PACK_TABLES = 12;
+/** Auto-grouping splits a foreign-key component above this size: bigger diagrams get unreadable at page width. */
+const ER_SPLIT_TABLES = 12;
 
 export interface ErDiagram {
   /** Path relative to the document directory, e.g. `diagramas/er-completo.mmd`. */
@@ -257,11 +259,11 @@ function autoGroups(all: SchemaTable[]): { groups: Array<{ title: string; tables
   const pieces: Array<{ title: string; tables: SchemaTable[] }> = [];
   for (const c of components) {
     const hub = displayName(c.hub, all);
-    if (c.tables.length <= ER_MAX_TABLES) {
+    if (c.tables.length <= ER_SPLIT_TABLES) {
       pieces.push({ title: hub, tables: c.tables });
       continue;
     }
-    const parts = Math.ceil(c.tables.length / ER_MAX_TABLES);
+    const parts = Math.ceil(c.tables.length / ER_SPLIT_TABLES);
     const size = Math.ceil(c.tables.length / parts);
     for (let i = 0; i < parts; i++) {
       pieces.push({ title: `${hub} (${i + 1})`, tables: c.tables.slice(i * size, (i + 1) * size) });
