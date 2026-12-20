@@ -243,7 +243,7 @@ El CLI es TypeScript puro (Node ≥ 22) y se prueba en CI en Linux, Windows y ma
 | Playwright Chromium | `handover recapture` (capturas) y renderizado de diagramas | Solo para capturas/diagramas: `npx playwright install chromium` |
 | draw.io | Diagramas `.drawio` | Opcional |
 
-Sin ningún motor de PDF, `handover build` genera igualmente el `.docx`, termina con éxito e imprime cómo obtener el PDF. `handover check --final` exige el PDF de cada documento (`pdf-missing`) salvo con `pdf.engine: none`. La imagen de Docker por defecto es `linuxserver/libreoffice` (configurable con `pdf.image`); no es una imagen oficial de LibreOffice, así que elige la que tu organización confíe. `handover doctor` muestra qué hay disponible.
+Sin ningún motor de PDF, `handover build` genera igualmente el `.docx`, termina con éxito e imprime cómo obtener el PDF. `handover check --final` exige el PDF de cada documento (`pdf-missing`) salvo con `pdf.engine: none`. `pdf.engine: docker` exige `pdf.image`: no hay imagen oficial de LibreOffice, así que indica una en la que tu organización confíe y que tenga `soffice` en el PATH. `handover doctor` muestra qué hay disponible.
 
 ## Desarrollo
 

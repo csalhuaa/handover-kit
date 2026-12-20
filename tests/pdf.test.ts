@@ -193,6 +193,14 @@ describe('PDF engine selection (pdf.engine)', () => {
     expect(findSoffice).not.toHaveBeenCalled();
   });
 
+  it('docker engine without pdf.image does not run docker and explains why', async () => {
+    const runDocker = vi.fn();
+    const r = await convertDocxToPdf(...paths, { ...base, engine: 'docker', detectDocker: async () => true, runDocker });
+    expect(r.method).toBe('none');
+    expect(r.message).toContain('pdf.image');
+    expect(runDocker).not.toHaveBeenCalled();
+  });
+
   it('docker engine without docker degrades to none', async () => {
     const r = await convertDocxToPdf(...paths, {
       ...base,

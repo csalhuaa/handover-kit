@@ -14,8 +14,6 @@ export type PdfConversionMethod = 'word' | 'libreoffice' | 'docker' | 'none';
 
 export type PdfEngine = 'auto' | 'word' | 'libreoffice' | 'docker' | 'none';
 
-/** Imagen por defecto para pdf.engine: docker (se puede cambiar con pdf.image). */
-export const DEFAULT_PDF_DOCKER_IMAGE = 'linuxserver/libreoffice:latest';
 
 export interface PdfConvertResult {
   method: PdfConversionMethod;
@@ -268,7 +266,7 @@ export async function convertDocxToPdf(
   const engine = deps.engine ?? 'auto';
   const detectDocker = deps.detectDocker ?? detectDockerAvailable;
   const runDocker = deps.runDocker ?? runDockerConversion;
-  const dockerImage = deps.dockerImage ?? DEFAULT_PDF_DOCKER_IMAGE;
+  const dockerImage = deps.dockerImage;
 
   const resolvedDocx = path.resolve(docxPath);
   const resolvedPdf = path.resolve(pdfPath);
@@ -308,7 +306,15 @@ export async function convertDocxToPdf(
   }
 
   // Docker solo cuando se pide de forma explícita; nunca con auto.
-  if (engine === 'docker' && (await detectDocker())) {
+  if (engine === 'docker' && !dockerImage) {
+    return {
+      method: 'none',
+      fieldsUpdated: false,
+      message:
+        'pdf.engine: docker requires pdf.image in handover.yaml (a LibreOffice image your organization trusts, with soffice on PATH). Only the .docx was generated.',
+    };
+  }
+  if (engine === 'docker' && dockerImage && (await detectDocker())) {
     await runDocker(dockerImage, resolvedDocx, resolvedPdf, timeoutMs);
     return {
       method: 'docker',
