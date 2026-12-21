@@ -1,0 +1,454 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { loadApiData, loadApiNotes } from '../../api.js';
+import { checkPackage } from '../../check.js';
+import { loadDependenciesData, loadDependenciesNotes } from '../../dependencies.js';
+import { loadDocumentSource, prepareDocument } from '../../document.js';
+import { FINDINGS_FILENAME, loadFindings } from '../../findings.js';
+import { getStrings } from '../../i18n.js';
+import { getDocumentOutputFilename, type LoadedPackage, type ResolvedDocument } from '../../manifest.js';
+import { lintManual } from '../../manual/lint.js';
+import {
+  resolveFigureImagePath,
+  type BlockNode,
+  type InlineNode,
+} from '../../manual/parse.js';
+import { loadAllResults } from '../../results.js';
+import { loadSchemaData, loadSchemaNotes } from '../../schema.js';
+import type {
+  ApiError,
+  DocumentLintIssue,
+  DocumentView,
+  Freshness,
+  OutlineEntry,
+} from '../contract.js';
+
+export interface DocumentHttpResult {
+  status: number;
+  body: unknown;
+}
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function safeHref(rawUrl: string): string | null {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith('#')) return trimmed;
+  const schemeMatch = /^([a-zA-Z][a-zA-Z0-9+.-]*):/.exec(trimmed);
+  if (schemeMatch) {
+    const scheme = schemeMatch[1].toLowerCase();
+    if (scheme === 'http' || scheme === 'https' || scheme === 'mailto') {
+      return trimmed;
+    }
+    return null;
+  }
+  if (trimmed.startsWith('//')) return null;
+  return trimmed;
+}
+
+function renderInlines(inlines: InlineNode[]): string {
+  return inlines
+    .map((node) => {
+      switch (node.type) {
+        case 'text':
+          return escapeHtml(node.text);
+        case 'bold':
+          return `<strong>${escapeHtml(node.text)}</strong>`;
+        case 'italic':
+          return `<em>${escapeHtml(node.text)}</em>`;
+        case 'code': {
+          let html = `<code>${escapeHtml(node.text)}</code>`;
+          if (node.italic) html = `<em>${html}</em>`;
+          if (node.bold) html = `<strong>${html}</strong>`;
+          return html;
+        }
+        case 'link': {
+          const href = safeHref(node.url);
+          if (!href) return escapeHtml(node.text);
+          const isExternal = /^https?:\/\//i.test(href);
+          const rel = isExternal ? ' rel="noopener noreferrer"' : '';
+          return `<a href="${escapeHtml(href)}"${rel}>${escapeHtml(node.text)}</a>`;
+        }
+      }
+    })
+    .join('');
+}
+
+function slugifyAnchor(text: string): string {
+  const slug = text
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  return slug || 'section';
+}
+
+function isInsidePkg(pkgDir: string, absPath: string): boolean {
+  const normPkg = process.platform === 'win32' ? path.resolve(pkgDir).toLowerCase() : path.resolve(pkgDir);
+  const normAbs = process.platform === 'win32' ? path.resolve(absPath).toLowerCase() : path.resolve(absPath);
+  const prefix = normPkg.endsWith(path.sep) ? normPkg : `${normPkg}${path.sep}`;
+  return normAbs === normPkg || normAbs.startsWith(prefix);
+}
+
+function figureAssetUrl(pkg: LoadedPackage, doc: ResolvedDocument, imgPath: string): string | null {
+  const abs = resolveFigureImagePath(doc.dir, imgPath);
+  if (!isInsidePkg(pkg.dir, abs)) return null;
+  const rel = path.relative(pkg.dir, abs).replace(/\\/g, '/');
+  if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return null;
+  return `/api/asset?path=${encodeURIComponent(rel)}`;
+}
+
+function renderFigureInner(
+  pkg: LoadedPackage,
+  doc: ResolvedDocument,
+  block: Extract<BlockNode, { type: 'figure' }>,
+): string {
+  const imgs = block.images
+    .map((img) => {
+      const url = figureAssetUrl(pkg, doc, img.path);
+      if (!url) return '';
+      return `<img src="${escapeHtml(url)}" alt="${escapeHtml(block.caption)}" loading="lazy" />`;
+    })
+    .filter(Boolean)
+    .join('');
+  const captionHtml =
+    block.inlines.length > 0 ? `<figcaption>${renderInlines(block.inlines)}</figcaption>` : '';
+  return `<figure>${imgs}${captionHtml}</figure>`;
+}
+
+function renderBlocksToHtml(
+  blocks: BlockNode[],
+  pkg: LoadedPackage,
+  doc: ResolvedDocument,
+): { html: string; outline: OutlineEntry[] } {
+  const outline: OutlineEntry[] = [];
+  const usedAnchors = new Set<string>();
+  const parts: string[] = [];
+
+  const uniqueAnchor = (preferred: string): string => {
+    const base = preferred || 'section';
+    if (!usedAnchors.has(base)) {
+      usedAnchors.add(base);
+      return base;
+    }
+    let n = 2;
+    while (usedAnchors.has(`${base}-${n}`)) n++;
+    const next = `${base}-${n}`;
+    usedAnchors.add(next);
+    return next;
+  };
+
+  let i = 0;
+  while (i < blocks.length) {
+    const block = blocks[i];
+
+    if (block.type === 'heading') {
+      const anchor = uniqueAnchor(block.anchor || slugifyAnchor(block.text));
+      outline.push({ level: block.level, text: block.text, anchor });
+      parts.push(`<h${block.level} id="${escapeHtml(anchor)}">${escapeHtml(block.text)}</h${block.level}>`);
+      i++;
+      continue;
+    }
+
+    if (block.type === 'paragraph') {
+      parts.push(`<p>${renderInlines(block.inlines)}</p>`);
+      i++;
+      continue;
+    }
+
+    if (block.type === 'list_item') {
+      const listBlocks: Array<Extract<BlockNode, { type: 'list_item' }>> = [];
+      while (i < blocks.length && blocks[i].type === 'list_item') {
+        listBlocks.push(blocks[i] as Extract<BlockNode, { type: 'list_item' }>);
+        i++;
+      }
+      let out = '';
+      let rootTag: 'ul' | 'ol' | null = null;
+      let subTag: 'ul' | 'ol' | null = null;
+      let hasOpenRootLi = false;
+
+      const closeSub = () => {
+        if (subTag) {
+          out += `</${subTag}>`;
+          subTag = null;
+        }
+      };
+      const closeRootLi = () => {
+        closeSub();
+        if (hasOpenRootLi) {
+          out += '</li>';
+          hasOpenRootLi = false;
+        }
+      };
+      const closeRoot = () => {
+        closeRootLi();
+        if (rootTag) {
+          out += `</${rootTag}>`;
+          rootTag = null;
+        }
+      };
+
+      for (const item of listBlocks) {
+        const tag: 'ul' | 'ol' = item.ordered ? 'ol' : 'ul';
+        if (item.level === 0) {
+          if (rootTag !== tag) {
+            closeRoot();
+            rootTag = tag;
+            out += `<${rootTag}>`;
+          } else {
+            closeRootLi();
+          }
+          out += `<li>${renderInlines(item.inlines)}`;
+          hasOpenRootLi = true;
+        } else {
+          if (!rootTag) {
+            rootTag = tag;
+            out += `<${rootTag}><li>`;
+            hasOpenRootLi = true;
+          }
+          if (subTag !== tag) {
+            closeSub();
+            subTag = tag;
+            out += `<${subTag}>`;
+          }
+          out += `<li>${renderInlines(item.inlines)}</li>`;
+        }
+      }
+      closeRoot();
+      parts.push(out);
+      continue;
+    }
+
+    if (block.type === 'code_block') {
+      const safeLang = block.language?.replace(/[^A-Za-z0-9_+-]/g, '') ?? '';
+      const langAttr = safeLang ? ` class="language-${escapeHtml(safeLang)}"` : '';
+      parts.push(`<pre><code${langAttr}>${escapeHtml(block.lines.join('\n'))}</code></pre>`);
+      i++;
+      continue;
+    }
+
+    if (block.type === 'table') {
+      const captionHtml =
+        block.captionInlines && block.captionInlines.length > 0
+          ? `<figcaption>${renderInlines(block.captionInlines)}</figcaption>`
+          : block.caption
+            ? `<figcaption>${escapeHtml(block.caption)}</figcaption>`
+            : '';
+      const headHtml = block.headers
+        .map((cell) => `<th>${renderInlines(cell.inlines)}</th>`)
+        .join('');
+      const bodyHtml = block.rows
+        .map(
+          (row) =>
+            `<tr>${row.map((cell) => `<td>${renderInlines(cell.inlines)}</td>`).join('')}</tr>`,
+        )
+        .join('');
+      parts.push(
+        `<figure class="table-block">${captionHtml}<table><thead><tr>${headHtml}</tr></thead><tbody>${bodyHtml}</tbody></table></figure>`,
+      );
+      i++;
+      continue;
+    }
+
+    if (block.type === 'callout') {
+      parts.push(
+        `<aside class="callout callout-${escapeHtml(block.kind)}">${renderInlines(block.inlines)}</aside>`,
+      );
+      i++;
+      continue;
+    }
+
+    if (block.type === 'figure') {
+      if (block.rowId !== undefined) {
+        const rowFigures: Array<Extract<BlockNode, { type: 'figure' }>> = [];
+        const rowId = block.rowId;
+        while (
+          i < blocks.length &&
+          blocks[i].type === 'figure' &&
+          (blocks[i] as Extract<BlockNode, { type: 'figure' }>).rowId === rowId
+        ) {
+          rowFigures.push(blocks[i] as Extract<BlockNode, { type: 'figure' }>);
+          i++;
+        }
+        parts.push(
+          `<div class="figure-row">${rowFigures.map((f) => renderFigureInner(pkg, doc, f)).join('')}</div>`,
+        );
+        continue;
+      }
+      parts.push(renderFigureInner(pkg, doc, block));
+      i++;
+      continue;
+    }
+
+    if (block.type === 'page_break') {
+      parts.push('<hr class="page-break" />');
+      i++;
+      continue;
+    }
+
+    // toc, list_of_figures, list_of_tables, data_block (already expanded)
+    i++;
+  }
+
+  return { html: parts.join('\n'), outline };
+}
+
+function safeLoad<T>(fn: () => T, fallback: T): T {
+  try {
+    return fn();
+  } catch {
+    return fallback;
+  }
+}
+
+export async function getDocumentResponse(
+  pkg: LoadedPackage,
+  docType: string,
+): Promise<DocumentHttpResult> {
+  const locale = pkg.config.locale;
+  const ui = getStrings(locale).ui;
+  const doc = pkg.documents.find((d) => d.type === docType);
+  if (!doc) {
+    return { status: 404, body: { error: ui.documentNotFound(docType) } satisfies ApiError };
+  }
+
+  const outFileName = getDocumentOutputFilename(doc, pkg.mode);
+  const outPath = path.join(doc.dir, 'dist', outFileName);
+  const pdfName = /\.pdf$/i.test(outFileName)
+    ? outFileName
+    : outFileName.replace(/\.docx$/i, '.pdf');
+  const pdfAbs = path.join(doc.dir, 'dist', pdfName);
+  const pdfUrl = fs.existsSync(pdfAbs)
+    ? `/api/asset?path=${encodeURIComponent(`${doc.relDir}/dist/${pdfName}`)}`
+    : null;
+
+  const source = loadDocumentSource(doc.dir, doc.relDir);
+  if (!source) {
+    const view: DocumentView = {
+      type: doc.type,
+      code: doc.code || null,
+      title: doc.title,
+      version: doc.version,
+      status: doc.status,
+      outline: [],
+      html: '',
+      lint: [],
+      build: fs.existsSync(outPath) ? 'stale' : 'missing',
+      pdfUrl,
+    };
+    return { status: 200, body: view };
+  }
+
+  const findings =
+    pkg.mode === 'manifest'
+      ? safeLoad(() => loadFindings(path.join(pkg.dir, FINDINGS_FILENAME), locale), [])
+      : [];
+  const results =
+    pkg.mode === 'manifest' ? safeLoad(() => loadAllResults(pkg.dir, locale), []) : [];
+  const dependencies =
+    pkg.mode === 'manifest' ? safeLoad(() => loadDependenciesData(pkg.dir, locale), null) : null;
+  const dependencyNotes =
+    pkg.mode === 'manifest'
+      ? safeLoad(() => loadDependenciesNotes(pkg.dir, locale), undefined)
+      : undefined;
+  const schema =
+    pkg.mode === 'manifest' ? safeLoad(() => loadSchemaData(pkg.dir, locale), null) : null;
+  const schemaNotes =
+    pkg.mode === 'manifest' ? safeLoad(() => loadSchemaNotes(pkg.dir, locale), undefined) : undefined;
+  const api = pkg.mode === 'manifest' ? safeLoad(() => loadApiData(pkg.dir, locale), null) : null;
+  const apiNotes =
+    pkg.mode === 'manifest' ? safeLoad(() => loadApiNotes(pkg.dir, locale), undefined) : undefined;
+
+  const prepared = prepareDocument(pkg, doc, source, {
+    findings,
+    results,
+    dependencies,
+    dependencyNotes,
+    schema,
+    schemaNotes,
+    api,
+    apiNotes,
+  });
+
+  const lintResult = await lintManual({
+    dir: pkg.dir,
+    config: pkg.config,
+    ast: prepared.parsed,
+    markdownText: prepared.resolvedMarkdown,
+    docRelDir: doc.relDir,
+    sourceMap: source.sourceMap,
+    configRelFile: pkg.configFile,
+    docType: doc.type,
+  });
+
+  const lint: DocumentLintIssue[] = [
+    ...prepared.varIssues.map((i) => ({
+      line: i.line ?? null,
+      file: i.file ?? null,
+      rule: i.code,
+      severity: 'error' as const,
+      message: i.message,
+    })),
+    ...prepared.blockIssues.map((i) => ({
+      line: i.line ?? null,
+      file: i.file ?? null,
+      rule: i.code,
+      severity: 'error' as const,
+      message: i.message,
+    })),
+    ...lintResult.errors.map((i) => ({
+      line: i.line ?? null,
+      file: i.file ?? null,
+      rule: i.code,
+      severity: 'error' as const,
+      message: i.message,
+    })),
+    ...lintResult.warnings.map((i) => ({
+      line: i.line ?? null,
+      file: i.file ?? null,
+      rule: i.code,
+      severity: 'warning' as const,
+      message: i.message,
+    })),
+  ];
+
+  let build: Freshness = 'missing';
+  if (fs.existsSync(outPath)) {
+    const normalCheck = await checkPackage({
+      pkg,
+      final: false,
+      pkgData: {
+        findings,
+        results,
+        dependencies,
+        ...(dependencyNotes ? { dependencyNotes } : {}),
+      },
+    });
+    build = normalCheck.issues.some((i) => i.area === doc.type && i.code === 'doc-stale')
+      ? 'stale'
+      : 'fresh';
+  }
+
+  const { html, outline } = renderBlocksToHtml(prepared.parsed.blocks, pkg, doc);
+  const view: DocumentView = {
+    type: doc.type,
+    code: doc.code || null,
+    title: doc.title,
+    version: doc.version,
+    status: doc.status,
+    outline,
+    html,
+    lint,
+    build,
+    pdfUrl,
+  };
+  return { status: 200, body: view };
+}

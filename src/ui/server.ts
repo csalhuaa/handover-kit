@@ -11,6 +11,8 @@ import { kitRoot } from '../sbom-hints.js';
 import type { ApiError, ReviewItem } from './contract.js';
 import { ActionApiError, createActionRunner } from './api/actions.js';
 import { resolvePackageAsset, SVG_CSP_VALUE } from './api/asset.js';
+import { getDataResponse, patchNotesResponse } from './api/data.js';
+import { getDocumentResponse } from './api/document.js';
 import { createEventHub } from './api/events.js';
 import { buildEvidenceResponse } from './api/evidence.js';
 import { FileApiError, parseFileQuery, readRepoFileSnippet } from './api/file.js';
@@ -640,6 +642,80 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServerH
           const pkg = loadFreshPackage(packageDir);
           const evidence = await buildEvidenceResponse(pkg);
           sendJson(res, 200, evidence);
+          return;
+        }
+
+        const dataMatch = /^\/api\/data\/([^/]+)$/.exec(pathname);
+        if (dataMatch && method === 'GET') {
+          const pkg = loadFreshPackage(packageDir);
+          let kind: string;
+          try {
+            kind = decodeURIComponent(dataMatch[1]);
+          } catch {
+            sendError(res, 400, getStrings(pkg.config.locale).ui.invalidQuery('kind'));
+            return;
+          }
+          const result = getDataResponse(pkg, kind, searchParams);
+          sendJson(
+            res,
+            result.status,
+            result.body,
+            result.etag ? { ETag: `"${result.etag}"` } : undefined,
+          );
+          return;
+        }
+
+        const notesPatchMatch = /^\/api\/notes\/([^/]+)$/.exec(pathname);
+        if (notesPatchMatch && method === 'PATCH') {
+          const pkg = loadFreshPackage(packageDir);
+          let kind: string;
+          try {
+            kind = decodeURIComponent(notesPatchMatch[1]);
+          } catch {
+            sendError(res, 400, getStrings(pkg.config.locale).ui.invalidQuery('kind'));
+            return;
+          }
+          let payload: unknown;
+          try {
+            payload = await readJsonBody(req, pkg.config.locale);
+          } catch (err) {
+            if (err instanceof BodyError) {
+              sendError(res, err.status, err.message);
+              return;
+            }
+            throw err;
+          }
+          const ifMatch = req.headers['if-match'];
+          const result = patchNotesResponse({
+            pkg,
+            kindRaw: kind,
+            payload,
+            ifMatchHeader: Array.isArray(ifMatch) ? ifMatch[0] : ifMatch,
+          });
+          if (result.status === 200) {
+            eventsHub.emitChanged(['data', 'state', 'inbox']);
+          }
+          sendJson(
+            res,
+            result.status,
+            result.body,
+            result.etag ? { ETag: `"${result.etag}"` } : undefined,
+          );
+          return;
+        }
+
+        const docMatch = /^\/api\/documents\/([^/]+)$/.exec(pathname);
+        if (docMatch && method === 'GET') {
+          const pkg = loadFreshPackage(packageDir);
+          let docType: string;
+          try {
+            docType = decodeURIComponent(docMatch[1]);
+          } catch {
+            sendError(res, 400, getStrings(pkg.config.locale).ui.invalidQuery('type'));
+            return;
+          }
+          const result = await getDocumentResponse(pkg, docType);
+          sendJson(res, result.status, result.body);
           return;
         }
 

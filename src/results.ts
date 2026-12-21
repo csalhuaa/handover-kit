@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import type { Locale } from './config.js';
+import { redactCommand } from './facts-util.js';
 import { GitRepoError, readGitInfo as readRepoGitInfo } from './git.js';
 import { getStrings } from './i18n.js';
 import { trackProcess } from './proc.js';
@@ -10,8 +11,18 @@ import { trackProcess } from './proc.js';
 export const RESULTS_DIRNAME = 'results';
 export const RESULT_FORMATS = ['junit', 'vitest', 'jest', 'playwright'] as const;
 export type ResultFormat = (typeof RESULT_FORMATS)[number];
+export const MAX_STORED_FAILURES = 50;
+const MAX_FAILURE_MESSAGE_CHARS = 500;
 
 const RESULT_SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
+export const testFailureSchema = z.object({
+  suite: z.string(),
+  name: z.string(),
+  message: z.string(),
+});
+
+export type StoredTestFailure = z.infer<typeof testFailureSchema>;
 
 export const storedTestResultSchema = z.object({
   name: z.string().regex(RESULT_SLUG_RE),
@@ -36,6 +47,8 @@ export const storedTestResultSchema = z.object({
   startedAt: z.string().optional(),
   /** Wall-clock duration of the whole test command (not just the test time in the report). */
   runDurationMs: z.number().int().nonnegative().optional(),
+  /** Up to 50 failure details (message trimmed to 500 chars and redacted). */
+  failures: z.array(testFailureSchema).optional(),
 });
 
 export type StoredTestResult = z.infer<typeof storedTestResultSchema>;
@@ -49,6 +62,27 @@ export interface ParsedTestCounts {
   files?: number;
   durationMs?: number;
   suiteErrors?: number;
+  failures?: StoredTestFailure[];
+}
+
+function decodeXmlEntities(text: string): string {
+  return text
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex: string) => String.fromCodePoint(Number.parseInt(hex, 16)))
+    .replace(/&#(\d+);/g, (_, dec: string) => String.fromCodePoint(Number.parseInt(dec, 10)))
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&amp;/g, '&');
+}
+
+function normalizeFailureMessage(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  const redacted = redactCommand(trimmed);
+  return redacted.length > MAX_FAILURE_MESSAGE_CHARS
+    ? redacted.slice(0, MAX_FAILURE_MESSAGE_CHARS)
+    : redacted;
 }
 
 export class ResultsError extends Error {
@@ -117,10 +151,17 @@ interface JunitSuiteFrame {
 }
 
 function parseJunitXml(content: string, sourceFile: string, locale: Locale): ParsedTestCounts {
+  const cdataBlocks: string[] = [];
   const stripped = content
     .replace(/<!--[\s\S]*?-->/g, '')
-    .replace(/<!\[CDATA\[[\s\S]*?\]\]>/g, '')
+    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, (_, body: string) => {
+      const idx = cdataBlocks.length;
+      cdataBlocks.push(body);
+      return `\u0000CDATA_${idx}\u0000`;
+    })
     .replace(/<\?[\s\S]*?\?>/g, '');
+  const restoreCdata = (text: string): string =>
+    text.replace(/\u0000CDATA_(\d+)\u0000/g, (_, idx: string) => cdataBlocks[Number(idx)] ?? '');
 
   const tagRe = /<(\/?)(testsuites|testsuite|testcase|failure|error|skipped)\b((?:"[^"]*"|'[^']*'|[^>"'])*)>/gi;
   const stack: JunitSuiteFrame[] = [];
@@ -134,6 +175,8 @@ function parseJunitXml(content: string, sourceFile: string, locale: Locale): Par
   let leafSuites = 0;
   let totalTimeSec = 0;
   let hasTime = false;
+  const failureDetails: StoredTestFailure[] = [];
+  let currentTestCase: { suite: string; name: string } | null = null;
 
   const accumulateLeaf = (frame: JunitSuiteFrame) => {
     leafSuites++;
@@ -216,17 +259,38 @@ function parseJunitXml(content: string, sourceFile: string, locale: Locale): Par
     }
 
     const current = stack[stack.length - 1];
-    if (!current || isClosing) {
+    if (!current) {
       continue;
     }
 
     if (tagName === 'testcase') {
-      current.caseCount++;
-    } else if (tagName === 'failure') {
-      current.failureCount++;
-    } else if (tagName === 'error') {
-      current.errorCount++;
-    } else if (tagName === 'skipped') {
+      if (isClosing) {
+        currentTestCase = null;
+      } else {
+        current.caseCount++;
+        const suiteName = attrs.classname ?? current.attrs.name ?? '';
+        currentTestCase = isSelfClosing
+          ? null
+          : { suite: decodeXmlEntities(suiteName), name: decodeXmlEntities(attrs.name ?? '') };
+      }
+    } else if (!isClosing && (tagName === 'failure' || tagName === 'error')) {
+      if (tagName === 'failure') current.failureCount++;
+      else current.errorCount++;
+      if (failureDetails.length < MAX_STORED_FAILURES) {
+        let msg = attrs.message ? decodeXmlEntities(attrs.message) : '';
+        if (!msg && !isSelfClosing) {
+          const closeIdx = stripped.indexOf(`</`, match.index + match[0].length);
+          if (closeIdx !== -1) {
+            msg = decodeXmlEntities(restoreCdata(stripped.slice(match.index + match[0].length, closeIdx)));
+          }
+        }
+        failureDetails.push({
+          suite: currentTestCase?.suite ?? decodeXmlEntities(current.attrs.name ?? ''),
+          name: currentTestCase?.name ?? '',
+          message: normalizeFailureMessage(msg || tagName),
+        });
+      }
+    } else if (!isClosing && tagName === 'skipped') {
       current.skippedCount++;
     }
   }
@@ -267,6 +331,7 @@ function parseJunitXml(content: string, sourceFile: string, locale: Locale): Par
     skipped,
     ...(seenAnySuite ? { files: leafSuites } : {}),
     ...(hasTime ? { durationMs: Math.round(totalTimeSec * 1000) } : {}),
+    ...(failureDetails.length > 0 ? { failures: failureDetails } : {}),
   };
 }
 
@@ -374,6 +439,61 @@ function parseJsonResults(content: string, sourceFile: string, locale: Locale): 
         ? countPlaywrightFiles(raw.suites)
         : undefined;
 
+    const failureDetails: StoredTestFailure[] = [];
+    const visitPwSuite = (node: unknown, parentTitles: string[]) => {
+      if (failureDetails.length >= MAX_STORED_FAILURES || !isRecord(node)) return;
+      const ownTitle =
+        typeof node.title === 'string' && node.title.trim()
+          ? node.title.trim()
+          : typeof node.file === 'string' && node.file.trim()
+            ? node.file.trim()
+            : '';
+      const nextTitles = ownTitle ? [...parentTitles, ownTitle] : parentTitles;
+      if (Array.isArray(node.specs)) {
+        for (const spec of node.specs) {
+          if (failureDetails.length >= MAX_STORED_FAILURES || !isRecord(spec)) break;
+          const tests = Array.isArray(spec.tests) ? spec.tests : [];
+          for (const test of tests) {
+            if (failureDetails.length >= MAX_STORED_FAILURES || !isRecord(test)) break;
+            const results = Array.isArray(test.results) ? test.results : [];
+            const failedResult = results.find(
+              (r) =>
+                isRecord(r) &&
+                (r.status === 'failed' || r.status === 'timedOut' || r.status === 'interrupted'),
+            );
+            const isUnexpected = test.status === 'unexpected' || (!test.status && Boolean(failedResult));
+            if (!isUnexpected) continue;
+            let rawMsg = '';
+            if (isRecord(failedResult)) {
+              if (isRecord(failedResult.error) && typeof failedResult.error.message === 'string') {
+                rawMsg = failedResult.error.message;
+              } else if (Array.isArray(failedResult.errors)) {
+                const firstErr = failedResult.errors.find((e) => isRecord(e) && typeof e.message === 'string');
+                if (isRecord(firstErr) && typeof firstErr.message === 'string') rawMsg = firstErr.message;
+              } else if (isRecord(failedResult.error) && typeof failedResult.error.stack === 'string') {
+                rawMsg = failedResult.error.stack;
+              }
+            }
+            const suiteLabel =
+              nextTitles.join(' > ') || (typeof spec.file === 'string' ? spec.file : '');
+            failureDetails.push({
+              suite: suiteLabel,
+              name: typeof spec.title === 'string' ? spec.title : '',
+              message: normalizeFailureMessage(rawMsg || 'unexpected'),
+            });
+          }
+        }
+      }
+      if (Array.isArray(node.suites)) {
+        for (const child of node.suites) {
+          visitPwSuite(child, nextTitles);
+        }
+      }
+    };
+    if (Array.isArray(raw.suites)) {
+      for (const s of raw.suites) visitPwSuite(s, []);
+    }
+
     return {
       format: 'playwright',
       total,
@@ -382,6 +502,7 @@ function parseJsonResults(content: string, sourceFile: string, locale: Locale): 
       skipped,
       ...(files !== undefined ? { files } : {}),
       ...(durationMs !== undefined ? { durationMs } : {}),
+      ...(failureDetails.length > 0 ? { failures: failureDetails } : {}),
     };
   }
 
@@ -416,6 +537,57 @@ function parseJsonResults(content: string, sourceFile: string, locale: Locale): 
         : undefined;
     const durationMs = computeSuiteDurationMs(raw);
 
+    const failureDetails: StoredTestFailure[] = [];
+    if (Array.isArray(raw.testResults)) {
+      for (const item of raw.testResults) {
+        if (failureDetails.length >= MAX_STORED_FAILURES || !isRecord(item)) break;
+        const suiteName = typeof item.name === 'string' ? item.name : '';
+        const assertions = Array.isArray(item.assertionResults) ? item.assertionResults : [];
+        let foundAssertionFailure = false;
+        for (const a of assertions) {
+          if (failureDetails.length >= MAX_STORED_FAILURES || !isRecord(a)) break;
+          if (a.status !== 'failed') continue;
+          foundAssertionFailure = true;
+          const testName =
+            typeof a.fullName === 'string' && a.fullName.trim()
+              ? a.fullName.trim()
+              : typeof a.title === 'string'
+                ? a.title
+                : '';
+          const msg = Array.isArray(a.failureMessages)
+            ? a.failureMessages.filter((m): m is string => typeof m === 'string').join('\n')
+            : typeof a.failureMessage === 'string'
+              ? a.failureMessage
+              : '';
+          failureDetails.push({
+            suite: suiteName,
+            name: testName,
+            message: normalizeFailureMessage(msg || 'failed'),
+          });
+        }
+        if (
+          !foundAssertionFailure &&
+          assertions.length === 0 &&
+          failureDetails.length < MAX_STORED_FAILURES
+        ) {
+          const hasExecError = isRecord(item.testExecError) || item.testExecError === true;
+          const msg =
+            typeof item.message === 'string' && item.message.trim()
+              ? item.message
+              : typeof item.failureMessage === 'string' && item.failureMessage.trim()
+                ? item.failureMessage
+                : '';
+          if (hasExecError || (msg && item.status !== 'passed')) {
+            failureDetails.push({
+              suite: suiteName,
+              name: suiteName,
+              message: normalizeFailureMessage(msg || 'Suite failed to load'),
+            });
+          }
+        }
+      }
+    }
+
     return {
       format,
       total,
@@ -425,6 +597,7 @@ function parseJsonResults(content: string, sourceFile: string, locale: Locale): 
       ...(files !== undefined ? { files } : {}),
       ...(durationMs !== undefined ? { durationMs } : {}),
       ...(suiteErrors > 0 ? { suiteErrors } : {}),
+      ...(failureDetails.length > 0 ? { failures: failureDetails } : {}),
     };
   }
 
@@ -545,6 +718,14 @@ export function parseTestResultFiles(files: string[], label: string, locale: Loc
     parts.reduce((n, c) => n + (pick(c) ?? 0), 0);
   const hasTime = parts.some((c) => c.durationMs !== undefined);
   const suiteErrors = sum((c) => c.suiteErrors);
+  const failures: StoredTestFailure[] = [];
+  for (const part of parts) {
+    if (!part.failures) continue;
+    for (const f of part.failures) {
+      if (failures.length >= MAX_STORED_FAILURES) break;
+      failures.push(f);
+    }
+  }
   return {
     format: 'junit',
     total: sum((c) => c.total),
@@ -554,6 +735,7 @@ export function parseTestResultFiles(files: string[], label: string, locale: Loc
     files: sum((c) => c.files),
     ...(hasTime ? { durationMs: sum((c) => c.durationMs) } : {}),
     ...(suiteErrors > 0 ? { suiteErrors } : {}),
+    ...(failures.length > 0 ? { failures } : {}),
   };
 }
 
@@ -645,6 +827,9 @@ export function importTestResults(
           startedAt: options.run.startedAt,
           runDurationMs: Math.max(0, Math.round(options.run.durationMs)),
         }
+      : {}),
+    ...(counts.failures && counts.failures.length > 0
+      ? { failures: counts.failures.slice(0, MAX_STORED_FAILURES) }
       : {}),
   };
 

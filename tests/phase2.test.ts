@@ -305,6 +305,10 @@ describe('results parsing & import', () => {
       skipped: 2,
       files: 2,
       durationMs: 4321,
+      failures: [
+        { suite: 'auth', name: 'rejects bad password', message: 'expected 401' },
+        { suite: 'orders', name: 'handles timeout', message: 'ECONNRESET' },
+      ],
     });
 
     const vitest = parseTestResults(
@@ -391,6 +395,7 @@ describe('results parsing & import', () => {
       failed: 1,
       skipped: 0,
       files: 1,
+      failures: [{ suite: 'root', name: 'direct', message: 'boom' }],
     });
   });
 
