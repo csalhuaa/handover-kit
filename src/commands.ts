@@ -115,7 +115,11 @@ const EXAMPLE_LOGIN_RECIPE = `// Receta especial de inicio de sesión para hando
 // Las credenciales llegan desde las variables de entorno definidas en handover.yaml.
 // Si la aplicación no requiere inicio de sesión (recetas sin "role", o rol sin userEnv/passwordEnv),
 // este archivo no es necesario.
+//
+// EJEMPLO A ADAPTAR: la ruta, las etiquetas y el botón son inventados. Cámbielos por los de la
+// pantalla de acceso real y borre la línea "throw" de abajo.
 export async function login(page, { user, password }) {
+  throw new Error('Adapte _login.capture.mjs a la pantalla de acceso real');
   await page.goto('/login');
   await page.getByLabel('Usuario').fill(user);
   await page.getByLabel('Contraseña').fill(password);
