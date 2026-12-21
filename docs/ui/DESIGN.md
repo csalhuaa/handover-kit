@@ -78,3 +78,40 @@ Es el único elemento atrevido. Todo lo demás es sobrio.
 - **Kit de tarjetas SaaS:** descartado. Filas con margen de estado; el radio de 6px solo en los controles.
 - **Sobretítulos, puntos medios y flechas en botones:** fuera. Los botones dicen la acción («Recompilar el documento»).
 - **Monoespaciada para etiquetas:** solo en datos que son código.
+
+## Pantallas de la v1 (segunda parte)
+
+Las cuatro reutilizan el lomo, la hoja y el margen. Ninguna introduce un componente nuevo si una fila con margen de estado sirve.
+
+### Hallazgos y pruebas
+
+- **Hoja, primera sección «Hallazgos»:** un registro, una fila por hallazgo, ordenado por gravedad y luego por estado (los abiertos primero).
+  - **Margen de estado por gravedad:** lacre sólido = bloqueante, lacre a medio tono = alta, ocre = media, grafito = baja.
+  - **Contenido de la fila:** identificador (`H-003`), título y estado en texto llano. Si hay corrección, va el commit y si está incluido en la entrega: «Corregido en `4f2a1c9`, incluido en la entrega» en verde visto bueno, o «Corregido en `4f2a1c9`, no está en la entrega» en lacre.
+- **Margen:** descripción, nota y verificación (fecha y método) del hallazgo. Debajo, un editor corto con estado, commit de la corrección y nota, y el botón «Guardar cambios». Si el archivo cambió mientras lo editabas, se avisa sin perder lo escrito.
+- **Hoja, segunda sección «Pruebas»:** una fila por suite.
+  - **Recuento:** «1128 de 1128 pasaron», con una barra fina proporcional dentro de la fila (verde visto bueno, lacre para las fallidas). Es el único gráfico de la pantalla.
+  - **Procedencia como sello pequeño en línea:** «Ejecutada por el kit» en violeta, «Importada a mano» con borde grafito. Ocre si es de otro commit que la entrega o si el árbol estaba sucio.
+  - **Margen:** el comando, el commit y las primeras fallas, con su mensaje en monoespaciada.
+
+### Evidencia visual
+
+- **Hoja de contactos** de fotografía: miniaturas en una cuadrícula agrupada por documento, sin tarjetas. Cada imagen con su nombre de archivo debajo y una marca en la esquina (vigente, desactualizada, falta).
+- **Filtro por defecto «Requieren atención»:** desactualizadas, sin receta, huérfanas. Si no hay ninguna, un estado vacío que lo dice y ofrece ver todas.
+- **Margen:** la vista grande, el origen (receta o archivo del diagrama) y la acción.
+  - Diagramas: «Regenerar diagramas», como acción del kit.
+  - Capturas: el comando `handover recapture --only <nombre>` para copiar. Necesita las credenciales de prueba del entorno, así que no se ejecuta desde la interfaz.
+
+### Datos y licencias
+
+- **Tres secciones en la misma hoja** (Dependencias, Esquema, API), con un índice corto arriba. No son pestañas que oculten contenido.
+- **Filtro inicial «Necesitan atención»:** sin licencia, sin propósito, tablas o endpoints sin describir. Hay buscador de texto.
+- **Tabla densa:** filas de 36px, monoespaciada solo en nombres de paquetes, versiones y rutas. El margen de estado marca las filas que necesitan atención.
+- **Margen:** el detalle de la fila y su campo editable (propósito, descripción o resumen), que escribe en `notes/*.yaml` con «Guardar». Las licencias `NOASSERTION` explican cómo registrarlas en `licenses`.
+
+### Expediente (lector de un documento)
+
+- Se entra desde un folio del lomo.
+- **Hoja:** el documento resuelto, con variables, bloques y referencias ya expandidos, en una columna de unos 70 caracteres. Texto del documento en Schibsted Grotesk a 16px con interlineado de 1.6; las tablas se ven como en Word, con su pie.
+- **Margen:** el índice del documento (enlaces a los anclajes) y debajo los avisos del lint con su línea. Al elegir un aviso, la hoja se desplaza al pasaje.
+- **Encabezado de la hoja:** código, versión, estado, vigencia del build y «Abrir el PDF» si existe.
