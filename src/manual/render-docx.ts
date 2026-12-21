@@ -262,7 +262,8 @@ function renderInlines(
         new TextRun({
           text: node.text,
           color: opts?.color,
-          bold: opts?.bold,
+          bold: node.bold || opts?.bold,
+          italics: node.italic || undefined,
           font: 'Consolas',
           size: ptToHalfPt(9.5),
         }),
@@ -929,7 +930,7 @@ export function computeTableColumnWidthsTwips(
       const proposed = mini.map((m, idx) => (isNarrow[idx] ? m : (remaining * largo[idx]) / wideLen));
       if (
         wideIdx.length > 0 &&
-        remaining > wideIdx.length * WIDE_FLOOR_CM &&
+        remaining >= wideIdx.length * WIDE_FLOOR_CM &&
         wideIdx.every((idx) => proposed[idx] >= WIDE_FLOOR_CM)
       ) {
         widthsCm = proposed;
@@ -1051,7 +1052,7 @@ function buildTableBlock(
                     keepNext: keepNext || undefined,
                     spacing: { after: ptToTwips(1) },
                     children: cell
-                      ? renderInlines(breakableInlines(cell.inlines), { sizePt: 9.5, linkColor: primaryHex })
+                      ? renderInlines(cell.noBreak ? cell.inlines : breakableInlines(cell.inlines), { sizePt: 9.5, linkColor: primaryHex })
                       : [],
                   }),
                 ],

@@ -170,3 +170,25 @@ export function writeGeneratedDiagrams(manualDir: string, generated: Record<stri
     fs.writeFileSync(abs, normalized, 'utf8');
   }
 }
+
+/**
+ * `er-*.mmd` files left in `<doc>/diagramas/` by an earlier ER generation that the current regeneration no
+ * longer produces and that no figure references. Only considered when the document generates ER diagrams.
+ */
+export function findOrphanedGeneratedDiagrams(
+  manualDir: string,
+  generated: Record<string, string>,
+  referenced: string[],
+): string[] {
+  const generatedAbs = Object.keys(generated);
+  if (generatedAbs.length === 0) return [];
+  const keep = new Set([...generatedAbs.map((rel) => path.join(manualDir, rel)), ...referenced].map((p) => path.resolve(p)));
+  return listDiagramSourcesInDir(manualDir).filter(
+    (abs) => /^er-.*\.mmd$/i.test(path.basename(abs)) && !keep.has(path.resolve(abs)),
+  );
+}
+
+/** Deletes an orphaned generated diagram with its PNG and sidecar. */
+export function removeDiagramFiles(source: string): void {
+  for (const file of [source, diagramPngPath(source), diagramMetaPath(source)]) fs.rmSync(file, { force: true });
+}

@@ -225,3 +225,48 @@ describe('check fix hints', () => {
     expect(a.err.join('\n')).toContain('→ handover sync');
   });
 });
+
+describe('sync and check equivalences', () => {
+  it('does not warn about a stale result when commits differ only inside the package dir', async () => {
+    const { repoDir, pkgDir } = setup();
+    const first = git(repoDir, 'rev-parse', 'HEAD');
+    fs.mkdirSync(path.join(pkgDir, 'results'), { recursive: true });
+    fs.writeFileSync(path.join(pkgDir, 'notes.txt'), 'doc only', 'utf8');
+    git(repoDir, 'add', '-f', 'docs/handover');
+    git(repoDir, 'commit', '-m', 'docs only');
+    const second = git(repoDir, 'rev-parse', 'HEAD');
+    const yamlPath = path.join(pkgDir, 'handover.yaml');
+    fs.writeFileSync(yamlPath, fs.readFileSync(yamlPath, 'utf8').replace(/commit: "[0-9a-f]+"/, `commit: "${second}"`), 'utf8');
+    fs.writeFileSync(
+      path.join(pkgDir, 'results', 'unit.json'),
+      JSON.stringify({
+        name: 'unit', sourceFile: 'r.xml', format: 'junit', total: 1, passed: 1, failed: 0, skipped: 0,
+        commit: first, dirty: false, importedAt: '2026-12-20T00:00:00.000Z',
+      }),
+      'utf8',
+    );
+    const a = capture();
+    await runCli(['sync', '--only', 'dependencies', '--dir', pkgDir], { io: a.io });
+    expect(a.out.join('\n')).not.toContain('Stale result');
+  });
+
+  it('groups NOASSERTION dependencies into one warning per workspace and honours name@version purposes', async () => {
+    const { pkgDir } = setup();
+    await runCli(['sync', '--dir', pkgDir], { io: capture().io });
+    const file = depsFile(pkgDir);
+    const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+    for (let i = 0; i < 8; i++) {
+      data.packages.push({
+        name: `mystery-${i}`, version: '1.0.0', direct: false, dev: false, workspaces: ['.'],
+        license: 'NOASSERTION', licenseSource: 'none',
+      });
+    }
+    fs.writeFileSync(file, JSON.stringify(data), 'utf8');
+    const result = await checkPackage({ pkg: loadPackage(pkgDir), final: false });
+    const issues = result.issues.filter((i) => i.code === 'deps-noassertion');
+    expect(issues).toHaveLength(1);
+    expect(issues[0].message).toContain('mystery-0@1.0.0');
+    expect(issues[0].message).toContain('8');
+    expect(issues[0].message).not.toContain('mystery-7');
+  });
+});

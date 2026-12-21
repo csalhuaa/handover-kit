@@ -69,6 +69,8 @@ import {
   ensureDiagrams,
   listDiagramSourcesInDir,
   writeGeneratedDiagrams,
+  findOrphanedGeneratedDiagrams,
+  removeDiagramFiles,
   type DiagramOutcome,
   type DiagramRenderers,
 } from './diagrams/index.js';
@@ -1386,10 +1388,13 @@ export async function runDiagrams(args: string[], deps: CliDeps = {}): Promise<n
   const io = deps.io ?? DEFAULT_IO;
   let dir = DEFAULT_DIR;
   let force = false;
+  let prune = false;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     const cliEs = getStrings('es').cli;
-    if (arg === '--dir') {
+    if (arg === '--prune') {
+      prune = true;
+    } else if (arg === '--dir') {
       const next = args[i + 1];
       if (!next || next.startsWith('--')) throw new Error(cliEs.optionRequiresArg('--dir'));
       dir = next;
@@ -1414,17 +1419,29 @@ export async function runDiagrams(args: string[], deps: CliDeps = {}): Promise<n
   const display = (abs: string) => path.relative(pkg.dir, abs).replace(/\\/g, '/');
 
   const sources = new Set<string>();
+  const orphans: string[] = [];
   for (const doc of pkg.documents) {
     const source = loadDocumentSource(doc.dir, doc.relDir);
     if (!source) continue;
     try {
       const { parsed, generatedDiagrams } = prepareDocument(pkg, doc, source, pkgData);
       writeGeneratedDiagrams(doc.dir, generatedDiagrams);
-      collectReferencedDiagrams(doc.dir, parsed).forEach((s) => sources.add(s));
+      const referenced = collectReferencedDiagrams(doc.dir, parsed);
+      referenced.forEach((s) => sources.add(s));
+      orphans.push(...findOrphanedGeneratedDiagrams(doc.dir, generatedDiagrams, referenced));
     } catch (err) {
       io.error(err instanceof Error ? err.message : String(err));
     }
     listDiagramSourcesInDir(doc.dir).forEach((s) => sources.add(s));
+  }
+  if (orphans.length > 0) {
+    orphans.forEach((o) => sources.delete(o));
+    if (prune) {
+      orphans.forEach(removeDiagramFiles);
+      io.log(d.pruned(orphans.length));
+    } else {
+      io.warn(d.orphaned(orphans.map(display)));
+    }
   }
   if (sources.size === 0) {
     io.log(d.noDiagrams);
@@ -1824,6 +1841,9 @@ export async function runResults(args: string[], deps: CliDeps = {}): Promise<nu
       result.dirty,
     ),
   );
+  if (result.suiteErrors) {
+    io.warn(getStrings(pkg.config.locale).results.suiteErrorsWarning(result.suiteErrors));
+  }
   if (commit) {
     io.warn(getStrings(pkg.config.locale).results.explicitCommitNotice(result.commit.slice(0, 7)));
   }
@@ -1953,6 +1973,7 @@ export async function runTest(args: string[], deps: CliDeps = {}): Promise<numbe
       result.dirty,
     ),
   );
+  if (result.suiteErrors) io.warn(strings.suiteErrorsWarning(result.suiteErrors));
   if (exitCode !== 0) {
     io.warn(strings.testNonZeroExit(exitCode ?? -1));
     return 1;

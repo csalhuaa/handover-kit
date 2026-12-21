@@ -15,6 +15,7 @@ import {
   dependenciesNotesSchema,
   isAttentionLicense,
   isSkippedOptional,
+  lookupPackagePurpose,
   mostlyUnlicensed,
   NOTES_DIRNAME,
   type DependenciesData,
@@ -1081,9 +1082,10 @@ export async function checkPackage(options: CheckPackageOptions): Promise<CheckR
       }
 
       const attentionList = pkg.manifest.dependencies?.attention ?? DEFAULT_ATTENTION_LICENSES;
+      const noAssertionByWorkspace = new Map<string, string[]>();
       for (const dep of d.packages) {
         if (dep.dev || isSkippedOptional(dep)) continue;
-        if (dep.direct && !depsState.notes.purposes[dep.name]?.trim()) {
+        if (dep.direct && !lookupPackagePurpose(depsState.notes.purposes, dep.name, dep.version)) {
           issues.push({
             code: 'deps-missing-purpose',
             level: 'warning',
@@ -1105,14 +1107,20 @@ export async function checkPackage(options: CheckPackageOptions): Promise<CheckR
           });
         }
         if (dep.license === 'NOASSERTION') {
-          issues.push({
-            code: 'deps-noassertion',
-            level: 'warning',
-            area: 'dependencies',
-            file: DEPENDENCIES_REL_PATH,
-            message: cStrings.depsNoAssertion(dep.name, dep.version),
-          });
+          const ws = dep.workspaces[0] ?? '.';
+          const list = noAssertionByWorkspace.get(ws) ?? [];
+          list.push(`${dep.name}@${dep.version}`);
+          noAssertionByWorkspace.set(ws, list);
         }
+      }
+      for (const [ws, names] of noAssertionByWorkspace) {
+        issues.push({
+          code: 'deps-noassertion',
+          level: 'warning',
+          area: 'dependencies',
+          file: DEPENDENCIES_REL_PATH,
+          message: cStrings.depsNoAssertion(ws, names.length, names.slice(0, 5)),
+        });
       }
     }
 

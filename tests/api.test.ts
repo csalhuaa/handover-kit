@@ -233,6 +233,7 @@ operations:
       ['GET', '/clientes', 'ADMIN, OPERADOR', 'Lista clientes.'],
       ['DELETE', '/clientes/{id}', 'ADMIN', 'Elimina un cliente. (obsoleta)'],
     ]);
+    expect(tables[2].rows[1][2].noBreak).toBe(true);
     expect(tables[1].rows[0][2].raw).toBe('Pública');
     expect(tables[3].rows[0][2].raw).toBe('Pública');
 

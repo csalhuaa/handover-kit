@@ -4,6 +4,7 @@ import type { Locale } from './config.js';
 import {
   isSkippedOptional,
   licenseMatchesAny,
+  lookupPackagePurpose,
   type DependenciesData,
   type DependenciesNotes,
 } from './dependencies.js';
@@ -322,6 +323,11 @@ function missingDocTypeForVariable(varPath: string, context: VariableContext): s
   return docType;
 }
 
+/** A fence info string such as `text vars` opts the block in to variable resolution. */
+export function fenceInfoHasVars(info: string): boolean {
+  return info.trim().split(/\s+/).slice(1).includes('vars');
+}
+
 function replaceVariablesOnLine(
   line: string,
   getLoc: () => { file: string; line?: number },
@@ -330,6 +336,8 @@ function replaceVariablesOnLine(
   errors: VariableIssue[],
   commentState?: { inComment: boolean },
   rejectMultiline = false,
+  /** Inside a fenced block marked `vars`: backticks and `<!--` are plain characters. */
+  inVarsFence = false,
 ): string {
   const lintStrings = getStrings(locale).lint;
   let out = '';
@@ -350,8 +358,8 @@ function replaceVariablesOnLine(
 
     const ch = line[i];
 
-    // Inline code span: preserve verbatim
-    if (ch === '`') {
+    // Inline code span: preserve verbatim (the markdown parser later turns \{{ into {{)
+    if (ch === '`' && !inVarsFence) {
       let tickEnd = i;
       while (tickEnd < line.length && line[tickEnd] === '`') tickEnd++;
       const tickCount = tickEnd - i;
@@ -383,7 +391,7 @@ function replaceVariablesOnLine(
     }
 
     // HTML comment: preserve verbatim and skip variables inside
-    if (commentState && ch === '<' && line.startsWith('<!--', i)) {
+    if (commentState && !inVarsFence && ch === '<' && line.startsWith('<!--', i)) {
       out += '<!--';
       commentState.inComment = true;
       i += 4;
@@ -468,6 +476,7 @@ export function resolveVariables(
 
   let codeFenceChar: string | null = null;
   let codeFenceLen = 0;
+  let fenceVars = false;
   const commentState = { inComment: false };
 
   for (let i = 0; i < lines.length; i++) {
@@ -481,6 +490,7 @@ export function resolveVariables(
         if (!codeFenceChar) {
           codeFenceChar = marker[0];
           codeFenceLen = marker.length;
+          fenceVars = fenceInfoHasVars(trimmed.slice(marker.length));
         } else if (
           marker[0] === codeFenceChar &&
           marker.length >= codeFenceLen &&
@@ -488,13 +498,14 @@ export function resolveVariables(
         ) {
           codeFenceChar = null;
           codeFenceLen = 0;
+          fenceVars = false;
         }
         outLines.push(line);
         continue;
       }
     }
 
-    if (codeFenceChar) {
+    if (codeFenceChar && !fenceVars) {
       outLines.push(line);
       continue;
     }
@@ -510,8 +521,9 @@ export function resolveVariables(
         context,
         locale,
         errors,
-        commentState,
+        codeFenceChar ? { inComment: false } : commentState,
         true,
+        Boolean(codeFenceChar),
       ),
     );
   }
@@ -909,10 +921,17 @@ export function resolveDataBlocks(
       }
       const rows: string[][] = [];
       const delivery = context.delivery;
+      // Tax data goes under the party name (extra lines render smaller and grey in the table).
+      const partyCell = (name: string, taxId?: string, address?: string) =>
+        [name, taxId ? `${bStrings.taxIdLabel}: ${taxId}` : '', address ?? ''].filter(Boolean).join('\n');
       if (delivery?.client.representative) {
         const rep = delivery.client.representative;
         rows.push([
-          rManifest(delivery.client.organization, 'delivery.client.organization'),
+          partyCell(
+            rManifest(delivery.client.organization, 'delivery.client.organization'),
+            delivery.client.taxId ? rManifest(delivery.client.taxId, 'delivery.client.taxId') : undefined,
+            delivery.client.address ? rManifest(delivery.client.address, 'delivery.client.address') : undefined,
+          ),
           rep.role
             ? rManifest(rep.role, 'delivery.client.representative.role')
             : bStrings.defaultClientRole,
@@ -923,11 +942,16 @@ export function resolveDataBlocks(
       }
       if (delivery?.provider) {
         const providerName = rManifest(delivery.provider.name, 'delivery.provider.name');
+        const providerParty = partyCell(
+          providerName,
+          delivery.provider.taxId ? rManifest(delivery.provider.taxId, 'delivery.provider.taxId') : undefined,
+          delivery.provider.address ? rManifest(delivery.provider.address, 'delivery.provider.address') : undefined,
+        );
         if (delivery.provider.members.length > 0) {
           for (let i = 0; i < delivery.provider.members.length; i++) {
             const member = delivery.provider.members[i];
             rows.push([
-              providerName,
+              i === 0 ? providerParty : providerName,
               bStrings.defaultProviderRole,
               rManifest(member, `delivery.provider.members[${i}]`),
               '',
@@ -935,7 +959,7 @@ export function resolveDataBlocks(
             ]);
           }
         } else {
-          rows.push([providerName, bStrings.defaultProviderRole, providerName, '', '']);
+          rows.push([providerParty, bStrings.defaultProviderRole, providerName, '', '']);
         }
       }
       expanded.push(
@@ -974,6 +998,7 @@ export function resolveDataBlocks(
           }),
         );
         parseColumnInlines(node, 3);
+        for (const row of node.rows) if (row[2]) row[2].noBreak = true;
         return node;
       };
       const data = context.api;
@@ -1016,6 +1041,15 @@ export function resolveDataBlocks(
         tables: [],
         functions: [],
       };
+      if (
+        context.schema?.source.method === 'pglite' &&
+        !(ast.notices ?? []).some((n) => n.code === 'schema-pglite')
+      ) {
+        ast.notices = [
+          ...(ast.notices ?? []),
+          { code: 'schema-pglite', line: block.line, message: sb.pgliteNote(data.source.serverVersion) },
+        ];
+      }
       const notes = context.schemaNotes ?? schemaNotesSchema.parse({});
       const multiSchema = hasMultipleSchemas(data);
       const kind = m[1].split('=')[0];
@@ -1221,7 +1255,7 @@ export function resolveDataBlocks(
           p.version,
           p.license,
           p.workspaces.length > 0 ? p.workspaces.join(', ') : '—',
-          purposes[p.name]?.trim() || '—',
+          lookupPackagePurpose(purposes, p.name, p.version) || '—',
         ]);
         expanded.push(
           table(

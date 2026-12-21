@@ -4,6 +4,16 @@ import { describe, expect, it } from 'vitest';
 import { parseInline, parseManual } from '../src/manual/parse.js';
 
 describe('parseInline', () => {
+  it('keeps code spans inside bold and italic as code', () => {
+    expect(parseInline('**Ver `x` ahora**')).toEqual([
+      { type: 'bold', text: 'Ver ' },
+      { type: 'code', text: 'x', bold: true },
+      { type: 'bold', text: ' ahora' },
+    ]);
+    expect(parseInline('`docker ps --format \\{{.Names}}`')).toEqual([{ type: 'code', text: 'docker ps --format {{.Names}}' }]);
+    expect(parseInline('*`y`*')).toEqual([{ type: 'code', text: 'y', italic: true }]);
+  });
+
   it('parses bold, italic, code, and guillemets', () => {
     const nodes = parseInline(
       'Presione «Guardar» con **negrita**, *cursiva* y `handover build`.',

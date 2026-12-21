@@ -454,6 +454,46 @@ describe('diagrams in build, check and the diagrams command', () => {
     expect(calls).toHaveLength(4);
   });
 
+  it('reports orphaned er-*.mmd after regeneration and deletes them only with --prune', async () => {
+    const { pkgDir, docDir } = makePackage('# Diccionario\n\n## 1. Modelo\n\n[[ESQUEMA diagrama]]\n');
+    const { data } = schemaFixture(3);
+    fs.mkdirSync(path.join(pkgDir, 'data'), { recursive: true });
+    fs.writeFileSync(path.join(pkgDir, 'data', 'schema.json'), JSON.stringify(data), 'utf8');
+    const old = path.join(docDir, 'diagramas', 'er-viejo.mmd');
+    fs.writeFileSync(old, 'erDiagram\n', 'utf8');
+    fs.writeFileSync(`${old}.png`, 'x', 'utf8');
+    fs.writeFileSync(`${old}.png.json`, '{}', 'utf8');
+
+    const io = captureIo();
+    expect(await runCli(['diagrams', '--dir', pkgDir], { io: io.io, diagrams: fakeRenderers([]) })).toBe(0);
+    expect(io.warns.join('\n')).toContain('er-viejo.mmd');
+    expect(io.logs.join('\n')).not.toContain('er-viejo');
+    expect(fs.existsSync(old)).toBe(true);
+
+    const io2 = captureIo();
+    await runCli(['diagrams', '--prune', '--dir', pkgDir], { io: io2.io, diagrams: fakeRenderers([]) });
+    expect(fs.existsSync(old)).toBe(false);
+    expect(fs.existsSync(`${old}.png`)).toBe(false);
+    expect(fs.existsSync(`${old}.png.json`)).toBe(false);
+    expect(fs.existsSync(path.join(docDir, 'diagramas', 'er-completo.mmd'))).toBe(true);
+  });
+
+  it('[[ESQUEMA]] adds a one-off notice when the schema came from PGlite', () => {
+    const { pkgDir } = makePackage('# Diccionario\n\n## 1. A\n\n[[ESQUEMA resumen]]\n\n## 2. B\n\n[[ESQUEMA tablas]]\n');
+    const { data } = schemaFixture(3);
+    data.source.method = 'pglite';
+    data.source.serverVersion = '17.5';
+    fs.mkdirSync(path.join(pkgDir, 'data'), { recursive: true });
+    fs.writeFileSync(path.join(pkgDir, 'data', 'schema.json'), JSON.stringify(data), 'utf8');
+    const pkg = loadPackage(pkgDir);
+    const doc = pkg.documents[0];
+    const source = loadDocumentSource(doc.dir, doc.relDir)!;
+    const prepared = prepareDocument(pkg, doc, source, { findings: [], results: [] });
+    const notices = (prepared.parsed.notices ?? []).filter((n) => n.code === 'schema-pglite');
+    expect(notices).toHaveLength(1);
+    expect(notices[0].message).toContain('PGlite');
+  });
+
   it('[[ESQUEMA diagrama]] expands to a figure and writes the generated .mmd', async () => {
     const { pkgDir, docDir } = makePackage('# Diccionario\n\n## 1. Modelo\n\n[[ESQUEMA diagrama]]\n');
     const { data } = schemaFixture(3);
