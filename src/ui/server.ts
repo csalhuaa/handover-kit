@@ -42,6 +42,8 @@ export interface UiServerOptions {
   repoDir: string;
   port?: number;
   locale?: Locale;
+  /** Built web app directory (default: <kit>/dist/ui). */
+  uiDir?: string;
 }
 
 export interface UiServerHandle {
@@ -252,7 +254,7 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServerH
   const packageDir = path.resolve(options.packageDir);
   const repoDir = path.resolve(options.repoDir);
   const requestedPort = options.port ?? 0;
-  const distUiDir = path.join(kitRoot(), 'dist', 'ui');
+  const distUiDir = options.uiDir ?? path.join(kitRoot(), 'dist', 'ui');
 
   let defaultLocale: Locale = options.locale ?? 'es';
   if (!options.locale) {

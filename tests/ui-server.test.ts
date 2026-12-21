@@ -167,8 +167,13 @@ Para más detalles véase la sección 99.1.
   return { repoDir, packageDir, commit };
 }
 
-async function bootServer(packageDir: string, repoDir: string, locale: 'es' | 'en' = 'es'): Promise<UiServerHandle> {
-  const handle = await startUiServer({ packageDir, repoDir, port: 0, locale });
+async function bootServer(
+  packageDir: string,
+  repoDir: string,
+  locale: 'es' | 'en' = 'es',
+  uiDir?: string,
+): Promise<UiServerHandle> {
+  const handle = await startUiServer({ packageDir, repoDir, port: 0, locale, ...(uiDir ? { uiDir } : {}) });
   openServers.push(handle);
   return handle;
 }
@@ -383,7 +388,8 @@ describe('handover ui local server', () => {
 
   it('serves a localized HTML notice when dist/ui is not built', async () => {
     const { repoDir, packageDir } = createFixtureRepo();
-    const srv = await bootServer(packageDir, repoDir, 'es');
+    // A directory that does not exist, whatever the state of this checkout's dist/ui.
+    const srv = await bootServer(packageDir, repoDir, 'es', path.join(repoDir, 'no-ui-build'));
 
     const res = await rawRequest(srv.port, { path: '/any/client/route' });
     expect(res.status).toBe(200);
