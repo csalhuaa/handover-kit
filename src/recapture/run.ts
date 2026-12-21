@@ -6,16 +6,31 @@ import { chromium, type BrowserContext, type Page } from 'playwright';
 import { z } from 'zod';
 import type { Locale } from '../config.js';
 import { getStrings } from '../i18n.js';
+import {
+  createAndroidSession,
+  DEFAULT_ANDROID_TIMEOUT_MS,
+  getAdbOrThrow,
+  parseBounds,
+  processAndroidScreenshot,
+  sanitizeSecrets,
+} from './android.js';
 import type {
+  AndroidCaptureRecipe,
+  AndroidCaptureShot,
+  AndroidDevice,
+  AndroidLoginFn,
+  AnyCaptureRecipe,
   CaptureRecipe,
   CaptureShot,
   LoginFn,
   RecaptureOptions,
   RecaptureResult,
   RecaptureRoleConfig,
+  UiNode,
 } from './types.js';
 
 const LOGIN_RECIPE_FILE = '_login.capture.mjs';
+const ANDROID_LOGIN_RECIPE_FILE = '_login.android.mjs';
 const RECIPE_SUFFIX = '.capture.mjs';
 const GOTO_TIMEOUT_MS = 30_000;
 const NETWORK_IDLE_TIMEOUT_MS = 5_000;
@@ -23,7 +38,17 @@ const LOCATOR_TIMEOUT_MS = 10_000;
 const DEFAULT_WAIT_MS = 300;
 const DEFAULT_MASK_COLOR = '#9ca3af';
 const EXPECTED_RECIPE_SHAPE =
-  '{ role?: string, timeout?: number, maskColor?: string, shots: Array<{ name: string, path: string, before?: (page) => Promise<void>, clip?: { locator: string, padding?: number }, mask?: string[], fullPage?: boolean, waitMs?: number }> }';
+  '{ platform?: "web", role?: string, timeout?: number, maskColor?: string, shots: Array<{ name: string, path: string, before?: (page) => Promise<void>, clip?: { locator: string, padding?: number }, mask?: string[], fullPage?: boolean, waitMs?: number }> }';
+const EXPECTED_ANDROID_RECIPE_SHAPE =
+  '{ platform: "android", role?: string, timeout?: number, maskColor?: string, shots: Array<{ name: string, steps?: (device) => Promise<void>, waitMs?: number, crop?: { x, y, width, height } | { text, padding? }, mask?: Array<string | { x, y, width, height }>, timeout?: number }> }';
+
+const shotNameSchema = z
+  .string()
+  .min(1, 'must be a non-empty filename without path separators')
+  .refine(
+    (name) => !name.includes('/') && !name.includes('\\') && !name.includes('..'),
+    'must be a simple filename without path separators ("/", "\\", "..")',
+  );
 
 const shotClipSchema = z
   .object({
@@ -34,13 +59,7 @@ const shotClipSchema = z
 
 const captureShotSchema = z
   .object({
-    name: z
-      .string()
-      .min(1, 'must be a non-empty filename without path separators')
-      .refine(
-        (name) => !name.includes('/') && !name.includes('\\') && !name.includes('..'),
-        'must be a simple filename without path separators ("/", "\\", "..")',
-      ),
+    name: shotNameSchema,
     path: z.string().min(1, 'must be a non-empty route/URL path string'),
     before: z
       .custom<(page: Page) => Promise<void> | void>((val) => typeof val === 'function', {
@@ -56,6 +75,7 @@ const captureShotSchema = z
 
 const captureRecipeSchema = z
   .object({
+    platform: z.literal('web').optional(),
     role: z.string().min(1).optional(),
     timeout: z.number().finite().positive().optional(),
     maskColor: z.string().min(1).optional(),
@@ -63,7 +83,49 @@ const captureRecipeSchema = z
   })
   .strict();
 
+const androidCropRectSchema = z
+  .object({
+    x: z.number().finite(),
+    y: z.number().finite(),
+    width: z.number().finite().positive(),
+    height: z.number().finite().positive(),
+  })
+  .strict();
+
+const androidCropTextSchema = z
+  .object({
+    text: z.string().min(1),
+    padding: z.number().finite().nonnegative().optional(),
+  })
+  .strict();
+
+const androidShotSchema = z
+  .object({
+    name: shotNameSchema,
+    steps: z
+      .custom<(device: AndroidDevice) => Promise<void> | void>((val) => typeof val === 'function', {
+        message: 'must be a function: async steps(device) { ... }',
+      })
+      .optional(),
+    waitMs: z.number().finite().nonnegative().optional(),
+    crop: z.union([androidCropRectSchema, androidCropTextSchema]).optional(),
+    mask: z.array(z.union([z.string().min(1), androidCropRectSchema])).optional(),
+    timeout: z.number().finite().positive().optional(),
+  })
+  .strict();
+
+const androidCaptureRecipeSchema = z
+  .object({
+    platform: z.literal('android'),
+    role: z.string().min(1).optional(),
+    timeout: z.number().finite().positive().optional(),
+    maskColor: z.string().min(1).optional(),
+    shots: z.array(androidShotSchema),
+  })
+  .strict();
+
 type RunnableShot = CaptureShot & { timeout?: number; maskColor?: string };
+type RunnableAndroidShot = AndroidCaptureShot & { timeout?: number; maskColor?: string };
 
 type SessionEntries = Array<[string, string]>;
 
@@ -74,7 +136,11 @@ interface RoleSession {
 
 interface LoadedRecipe {
   filePath: string;
-  recipe: CaptureRecipe;
+  recipe: AnyCaptureRecipe;
+}
+
+function defaultSleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 function globToRegExp(glob: string): RegExp {
@@ -124,7 +190,12 @@ async function readRecipeFiles(capturesDir: string): Promise<string[]> {
   }
 
   return entries
-    .filter((entry) => entry.endsWith(RECIPE_SUFFIX) && entry !== LOGIN_RECIPE_FILE)
+    .filter(
+      (entry) =>
+        entry.endsWith(RECIPE_SUFFIX) &&
+        entry !== LOGIN_RECIPE_FILE &&
+        entry !== ANDROID_LOGIN_RECIPE_FILE,
+    )
     .sort()
     .map((entry) => path.join(capturesDir, entry));
 }
@@ -134,6 +205,7 @@ function formatRecipeValidationError(
   raw: unknown,
   error: z.ZodError,
   locale: Locale,
+  isAndroid: boolean,
 ): string {
   const recStrings = getStrings(locale).recapture;
   const rawShots =
@@ -156,7 +228,7 @@ function formatRecipeValidationError(
           : undefined;
       const shotLabel = shotName ? `shot "${shotName}"` : `shots[${idx}]`;
       const fieldPath = pathParts.slice(2).join('.');
-      const isClipIssue = pathParts[2] === 'clip';
+      const isClipIssue = !isAndroid && pathParts[2] === 'clip';
       const clipHint = isClipIssue ? ` — ${recStrings.invalidRecipeClipHint}` : '';
       const fieldSuffix = fieldPath ? ` (${fieldPath})` : '';
       return `  - ${shotLabel}${fieldSuffix}: ${issue.message}${clipHint}`;
@@ -166,7 +238,13 @@ function formatRecipeValidationError(
     return `  - ${field}: ${issue.message}`;
   });
 
-  return recStrings.invalidRecipe(filePath, lines.join('\n'), EXPECTED_RECIPE_SHAPE);
+  return isAndroid
+    ? recStrings.invalidAndroidRecipe(filePath, lines.join('\n'), EXPECTED_ANDROID_RECIPE_SHAPE)
+    : recStrings.invalidRecipe(filePath, lines.join('\n'), EXPECTED_RECIPE_SHAPE);
+}
+
+function isAndroidRecipe(recipe: AnyCaptureRecipe): recipe is AndroidCaptureRecipe {
+  return recipe.platform === 'android';
 }
 
 async function loadRecipes(manualDir: string, locale: Locale = 'en'): Promise<LoadedRecipe[]> {
@@ -176,11 +254,18 @@ async function loadRecipes(manualDir: string, locale: Locale = 'en'): Promise<Lo
 
   for (const filePath of files) {
     const mod = (await import(pathToFileURL(await fs.realpath(filePath)).href)) as { default?: unknown };
-    const parsed = captureRecipeSchema.safeParse(mod.default);
+    const isAndroid = Boolean(
+      mod.default &&
+        typeof mod.default === 'object' &&
+        'platform' in mod.default &&
+        (mod.default as { platform?: unknown }).platform === 'android',
+    );
+    const schema = isAndroid ? androidCaptureRecipeSchema : captureRecipeSchema;
+    const parsed = schema.safeParse(mod.default);
     if (!parsed.success) {
-      throw new Error(formatRecipeValidationError(filePath, mod.default, parsed.error, locale));
+      throw new Error(formatRecipeValidationError(filePath, mod.default, parsed.error, locale, isAndroid));
     }
-    loaded.push({ filePath, recipe: parsed.data });
+    loaded.push({ filePath, recipe: parsed.data as AnyCaptureRecipe });
   }
 
   return loaded;
@@ -200,6 +285,28 @@ async function loadLoginFn(manualDir: string): Promise<LoginFn> {
   if (typeof mod.login !== 'function') {
     throw new Error(
       `Invalid login recipe "${loginPath}": must export a "login(page, { user, password })" function.`,
+    );
+  }
+
+  return mod.login;
+}
+
+async function loadAndroidLoginFn(manualDir: string): Promise<AndroidLoginFn> {
+  const loginPath = path.join(manualDir, 'captures', ANDROID_LOGIN_RECIPE_FILE);
+  try {
+    await fs.access(loginPath);
+  } catch {
+    throw new Error(
+      `Android login recipe not found at "${loginPath}". Create captures/${ANDROID_LOGIN_RECIPE_FILE} exporting login(device, { user, password }).`,
+    );
+  }
+
+  const mod = (await import(pathToFileURL(await fs.realpath(loginPath)).href)) as {
+    login?: AndroidLoginFn;
+  };
+  if (typeof mod.login !== 'function') {
+    throw new Error(
+      `Invalid Android login recipe "${loginPath}": must export a "login(device, { user, password })" function.`,
     );
   }
 
@@ -335,6 +442,28 @@ async function captureSingleShot(
   }
 }
 
+function shotNeedsUiDump(shot: RunnableAndroidShot): boolean {
+  if (shot.crop && 'text' in shot.crop) {
+    return true;
+  }
+  if (shot.mask) {
+    for (const entry of shot.mask) {
+      if (typeof entry === 'string' && !parseBounds(entry)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function withDefaultTimeout(device: AndroidDevice, timeoutMs: number): AndroidDevice {
+  return {
+    ...device,
+    tap: (target, opts) => device.tap(target, { timeout: timeoutMs, ...opts }),
+    waitFor: (target, opts) => device.waitFor(target, { timeout: timeoutMs, ...opts }),
+  };
+}
+
 export async function listRecipeShots(manualDir: string, locale: Locale = 'en'): Promise<string[]> {
   const recipes = await loadRecipes(manualDir, locale);
   const names: string[] = [];
@@ -351,155 +480,267 @@ export async function runRecapture(options: RecaptureOptions): Promise<Recapture
   const loadedRecipes = await loadRecipes(manualDir, locale);
   const onlyRegex = only ? globToRegExp(only) : null;
 
-  // Group filtered shots by role id (undefined = unauthenticated).
-  const shotsByRole = new Map<string | undefined, RunnableShot[]>();
+  // Group filtered shots by platform and role id (undefined = unauthenticated).
+  const webShotsByRole = new Map<string | undefined, RunnableShot[]>();
+  const androidShotsByRole = new Map<string | undefined, RunnableAndroidShot[]>();
+
   for (const { recipe } of loadedRecipes) {
     if (roleFilter !== undefined && recipe.role !== roleFilter) {
       continue;
     }
 
-    const matchingShots = recipe.shots.filter((shot) => !onlyRegex || onlyRegex.test(shot.name));
-    if (matchingShots.length === 0) {
-      continue;
+    if (isAndroidRecipe(recipe)) {
+      const matchingShots = recipe.shots.filter((shot) => !onlyRegex || onlyRegex.test(shot.name));
+      if (matchingShots.length === 0) {
+        continue;
+      }
+      const existing = androidShotsByRole.get(recipe.role) ?? [];
+      existing.push(
+        ...matchingShots.map((shot) => ({
+          ...shot,
+          timeout: shot.timeout ?? recipe.timeout,
+          maskColor: recipe.maskColor,
+        })),
+      );
+      androidShotsByRole.set(recipe.role, existing);
+    } else {
+      const matchingShots = recipe.shots.filter((shot) => !onlyRegex || onlyRegex.test(shot.name));
+      if (matchingShots.length === 0) {
+        continue;
+      }
+      const existing = webShotsByRole.get(recipe.role) ?? [];
+      existing.push(
+        ...matchingShots.map((shot) => ({ ...shot, timeout: recipe.timeout, maskColor: recipe.maskColor })),
+      );
+      webShotsByRole.set(recipe.role, existing);
     }
-
-    const existing = shotsByRole.get(recipe.role) ?? [];
-    existing.push(
-      ...matchingShots.map((shot) => ({ ...shot, timeout: recipe.timeout, maskColor: recipe.maskColor })),
-    );
-    shotsByRole.set(recipe.role, existing);
   }
 
-  if (shotsByRole.size === 0) {
+  if (webShotsByRole.size === 0 && androidShotsByRole.size === 0) {
     return { captured: [], failed: [] };
   }
 
-  // Validate role configs and credentials before launching the browser.
-  const roleCredentials = new Map<string, { user: string; password: string }>();
-  let loginFn: LoginFn | null = null;
-  for (const roleId of shotsByRole.keys()) {
-    if (roleId === undefined) {
-      continue;
-    }
-    const roleConfig = app.roles.find((r) => r.id === roleId);
-    if (!roleConfig) {
-      throw new Error(`Role "${roleId}" referenced by capture recipe is not defined in app.roles.`);
-    }
-    if (!roleConfig.userEnv && !roleConfig.passwordEnv) {
-      continue;
-    }
-    if (!roleConfig.userEnv || !roleConfig.passwordEnv) {
-      const missingField = !roleConfig.userEnv ? 'userEnv' : 'passwordEnv';
-      throw new Error(
-        getStrings(locale).recapture.roleMissingCredentialPair(
-          roleConfig.id,
-          roleConfig.name,
-          missingField,
-        ),
-      );
-    }
-    roleCredentials.set(
-      roleId,
-      readRoleCredentials({
-        ...roleConfig,
-        userEnv: roleConfig.userEnv,
-        passwordEnv: roleConfig.passwordEnv,
-      }),
-    );
-    if (!loginFn) {
-      loginFn = await loadLoginFn(manualDir);
-    }
+  if (webShotsByRole.size > 0 && !app.baseUrl) {
+    throw new Error(getStrings(locale).cli.recaptureMissingBaseUrl());
   }
+  if (androidShotsByRole.size > 0 && !app.android) {
+    throw new Error(getStrings(locale).cli.recaptureMissingAndroid());
+  }
+
+  // Validate role configs and credentials before launching browser or adb.
+  const roleCredentials = new Map<string, { user: string; password: string }>();
+  let webLoginFn: LoginFn | null = null;
+  let androidLoginFn: AndroidLoginFn | null = null;
+
+  const validateRoles = async (
+    roleIds: Iterable<string | undefined>,
+    platform: 'web' | 'android',
+  ): Promise<void> => {
+    for (const roleId of roleIds) {
+      if (roleId === undefined) {
+        continue;
+      }
+      const roleConfig = app.roles.find((r) => r.id === roleId);
+      if (!roleConfig) {
+        throw new Error(`Role "${roleId}" referenced by capture recipe is not defined in app.roles.`);
+      }
+      if (!roleConfig.userEnv && !roleConfig.passwordEnv) {
+        continue;
+      }
+      if (!roleConfig.userEnv || !roleConfig.passwordEnv) {
+        const missingField = !roleConfig.userEnv ? 'userEnv' : 'passwordEnv';
+        throw new Error(
+          getStrings(locale).recapture.roleMissingCredentialPair(
+            roleConfig.id,
+            roleConfig.name,
+            missingField,
+          ),
+        );
+      }
+      if (!roleCredentials.has(roleId)) {
+        roleCredentials.set(
+          roleId,
+          readRoleCredentials({
+            ...roleConfig,
+            userEnv: roleConfig.userEnv,
+            passwordEnv: roleConfig.passwordEnv,
+          }),
+        );
+      }
+      if (platform === 'web' && !webLoginFn) {
+        webLoginFn = await loadLoginFn(manualDir);
+      }
+      if (platform === 'android' && !androidLoginFn) {
+        androidLoginFn = await loadAndroidLoginFn(manualDir);
+      }
+    }
+  };
+
+  await validateRoles(webShotsByRole.keys(), 'web');
+  await validateRoles(androidShotsByRole.keys(), 'android');
 
   const assetsDir = path.join(manualDir, 'assets');
   await fs.mkdir(assetsDir, { recursive: true });
 
-  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'handover-recapture-'));
-  const browser = await chromium.launch({ headless });
   const captured: string[] = [];
   const failed: Array<{ name: string; error: string }> = [];
 
-  try {
-    for (const [roleId, shots] of shotsByRole.entries()) {
-      let session: RoleSession | undefined;
-      const creds = roleId !== undefined ? roleCredentials.get(roleId) : undefined;
-      let loginError: string | undefined;
+  if (webShotsByRole.size > 0 && app.baseUrl) {
+    const baseUrl = app.baseUrl;
+    const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'handover-recapture-'));
+    const browser = await chromium.launch({ headless });
 
-      if (roleId !== undefined && creds) {
-        const loginContext = await browser.newContext({
-          viewport: app.viewport,
-          baseURL: app.baseUrl,
-        });
-        try {
-          const loginPage = await loginContext.newPage();
-          let firstUrl: string | undefined;
-          loginPage.on('framenavigated', (frame) => {
-            if (!firstUrl && frame === loginPage.mainFrame() && frame.url() !== 'about:blank') {
-              firstUrl = frame.url();
-            }
+    try {
+      for (const [roleId, shots] of webShotsByRole.entries()) {
+        let session: RoleSession | undefined;
+        const creds = roleId !== undefined ? roleCredentials.get(roleId) : undefined;
+        let loginError: string | undefined;
+
+        if (roleId !== undefined && creds) {
+          const loginContext = await browser.newContext({
+            viewport: app.viewport,
+            baseURL: baseUrl,
           });
-          await loginFn!(loginPage, creds);
-          await waitForNetworkIdleSafe(loginPage);
-
-          const origin = new URL(app.baseUrl).origin;
-          const storagePath = path.join(tmpDir, `storage-${sanitizeFilenameSegment(roleId)}.json`);
-          const state = await loginContext.storageState({ path: storagePath });
-          let sessionStorageData: RoleSession['sessionStorage'] = null;
           try {
-            if (new URL(loginPage.url()).origin === origin) {
-              const entries = await loginPage.evaluate(() =>
-                Object.entries(window.sessionStorage) as Array<[string, string]>,
-              );
-              sessionStorageData = { origin, entries };
+            const loginPage = await loginContext.newPage();
+            let firstUrl: string | undefined;
+            loginPage.on('framenavigated', (frame) => {
+              if (!firstUrl && frame === loginPage.mainFrame() && frame.url() !== 'about:blank') {
+                firstUrl = frame.url();
+              }
+            });
+            await webLoginFn!(loginPage, creds);
+            await waitForNetworkIdleSafe(loginPage);
+
+            const origin = new URL(baseUrl).origin;
+            const storagePath = path.join(tmpDir, `storage-${sanitizeFilenameSegment(roleId)}.json`);
+            const state = await loginContext.storageState({ path: storagePath });
+            let sessionStorageData: RoleSession['sessionStorage'] = null;
+            try {
+              if (new URL(loginPage.url()).origin === origin) {
+                const entries = await loginPage.evaluate(() =>
+                  Object.entries(window.sessionStorage) as Array<[string, string]>,
+                );
+                sessionStorageData = { origin, entries };
+              }
+            } catch {
+              // Page without accessible sessionStorage (about:blank, closed page).
             }
-          } catch {
-            // Page without accessible sessionStorage (about:blank, closed page).
-          }
 
-          const host = new URL(app.baseUrl).hostname;
-          const hasCookies = state.cookies.some((c) => c.domain.replace(/^\./, '') === host || host.endsWith(c.domain.replace(/^\./, '')));
-          const hasLocal = state.origins.some((o) => o.origin === origin && o.localStorage.length > 0);
-          const hasSession = (sessionStorageData?.entries.length ?? 0) > 0;
-          const stuckOnLogin =
-            firstUrl !== undefined && loginPage.url() === firstUrl && (await hasVisiblePasswordField(loginPage));
+            const host = new URL(baseUrl).hostname;
+            const hasCookies = state.cookies.some((c) => c.domain.replace(/^\./, '') === host || host.endsWith(c.domain.replace(/^\./, '')));
+            const hasLocal = state.origins.some((o) => o.origin === origin && o.localStorage.length > 0);
+            const hasSession = (sessionStorageData?.entries.length ?? 0) > 0;
+            const stuckOnLogin =
+              firstUrl !== undefined && loginPage.url() === firstUrl && (await hasVisiblePasswordField(loginPage));
 
-          if ((!hasCookies && !hasLocal && !hasSession) || stuckOnLogin) {
-            loginError = getStrings(locale).recapture.loginNoSession(roleId);
-          } else {
-            session = { storageStatePath: storagePath, sessionStorage: sessionStorageData };
+            if ((!hasCookies && !hasLocal && !hasSession) || stuckOnLogin) {
+              loginError = getStrings(locale).recapture.loginNoSession(roleId);
+            } else {
+              session = { storageStatePath: storagePath, sessionStorage: sessionStorageData };
+            }
+          } finally {
+            await loginContext.close();
           }
-        } finally {
-          await loginContext.close();
         }
-      }
 
-      if (loginError) {
+        if (loginError) {
+          for (const shot of shots) {
+            failed.push({ name: shot.name, error: loginError });
+          }
+          continue;
+        }
+
         for (const shot of shots) {
-          failed.push({ name: shot.name, error: loginError });
-        }
-        continue;
-      }
-
-      for (const shot of shots) {
-        const context = await browser.newContext({
-          viewport: app.viewport,
-          baseURL: app.baseUrl,
-          storageState: session?.storageStatePath,
-        });
-        try {
-          await addSessionInitScript(context, session);
-          await captureSingleShot(context, shot, app.baseUrl, app.viewport, assetsDir);
-          captured.push(shot.name);
-        } catch (err: unknown) {
-          failed.push({ name: shot.name, error: formatError(err) });
-        } finally {
-          await context.close();
+          const context = await browser.newContext({
+            viewport: app.viewport,
+            baseURL: baseUrl,
+            storageState: session?.storageStatePath,
+          });
+          try {
+            await addSessionInitScript(context, session);
+            await captureSingleShot(context, shot, baseUrl, app.viewport, assetsDir);
+            captured.push(shot.name);
+          } catch (err: unknown) {
+            failed.push({ name: shot.name, error: formatError(err) });
+          } finally {
+            await context.close();
+          }
         }
       }
+    } finally {
+      await browser.close();
+      await fs.rm(tmpDir, { recursive: true, force: true });
     }
-  } finally {
-    await browser.close();
-    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+
+  if (androidShotsByRole.size > 0 && app.android) {
+    const resolvedAdb = getAdbOrThrow(app.android.adb, { env: options.adbEnv });
+    const sleep = options.sleep ?? defaultSleep;
+    const androidSession = createAndroidSession({
+      adbPath: resolvedAdb.path,
+      config: app.android,
+      executor: options.adbExecutor,
+      sleep,
+    });
+
+    try {
+      await androidSession.setup();
+
+      for (const [roleId, shots] of androidShotsByRole.entries()) {
+        const creds = roleId !== undefined ? roleCredentials.get(roleId) : undefined;
+        const secrets = creds ? [creds.password] : [];
+        if (roleId !== undefined && creds) {
+          try {
+            const loginDevice = androidSession.withSensitiveValues(secrets);
+            await androidLoginFn!(loginDevice, creds);
+          } catch (err: unknown) {
+            const message = sanitizeSecrets(formatError(err), secrets);
+            for (const shot of shots) {
+              failed.push({ name: shot.name, error: message });
+            }
+            continue;
+          }
+        }
+
+        for (const shot of shots) {
+          try {
+            validateShotName(shot.name);
+            const timeout = shot.timeout ?? DEFAULT_ANDROID_TIMEOUT_MS;
+            const shotDevice = withDefaultTimeout(
+              secrets.length > 0 ? androidSession.withSensitiveValues(secrets) : androidSession.device,
+              timeout,
+            );
+            if (shot.steps) {
+              await shot.steps(shotDevice);
+            }
+
+            const waitMs = shot.waitMs ?? DEFAULT_WAIT_MS;
+            if (waitMs > 0) {
+              await sleep(waitMs);
+            }
+
+            const nodes: UiNode[] | undefined = shotNeedsUiDump(shot)
+              ? await shotDevice.dump()
+              : undefined;
+            const rawPng = await androidSession.screenshot();
+            const finalPng = processAndroidScreenshot(rawPng, {
+              crop: shot.crop,
+              mask: shot.mask,
+              maskColor: shot.maskColor,
+              nodes,
+            });
+            const outputPath = path.join(assetsDir, `${shot.name}.png`);
+            await fs.writeFile(outputPath, finalPng);
+            captured.push(shot.name);
+          } catch (err: unknown) {
+            failed.push({ name: shot.name, error: sanitizeSecrets(formatError(err), secrets) });
+          }
+        }
+      }
+    } finally {
+      await androidSession.teardown();
+    }
   }
 
   return { captured, failed };

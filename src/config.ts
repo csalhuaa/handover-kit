@@ -65,11 +65,25 @@ export const brandSchema = z.object({
     .optional(),
 });
 
+export const androidAppSchema = z.object({
+  package: z.string().min(1),
+  activity: z.string().min(1).optional(),
+  launchUrl: z.string().min(1).optional(),
+  serial: z.string().min(1).optional(),
+  adb: z.string().min(1).optional(),
+  reverse: z.array(z.number().int().min(1).max(65535)).optional(),
+  timezone: z.string().min(1).optional(),
+  demoMode: z.boolean().default(true),
+});
+
+export type AndroidAppConfig = z.infer<typeof androidAppSchema>;
+
 export function createAppSchema(locale: Locale) {
   return z.object({
     baseUrl: z.string().url().optional(),
     viewport: viewportSchema.default({ width: 1366, height: 800 }),
     roles: z.array(createRoleSchema(locale)).default([]),
+    android: androidAppSchema.optional(),
   });
 }
 

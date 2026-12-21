@@ -13,10 +13,22 @@ export interface RecaptureRoleConfig {
   passwordEnv?: string;
 }
 
+export interface RecaptureAndroidConfig {
+  package: string;
+  activity?: string;
+  launchUrl?: string;
+  serial?: string;
+  adb?: string;
+  reverse?: number[];
+  timezone?: string;
+  demoMode?: boolean;
+}
+
 export interface RecaptureAppConfig {
-  baseUrl: string;
+  baseUrl?: string;
   viewport: RecaptureViewport;
   roles: RecaptureRoleConfig[];
+  android?: RecaptureAndroidConfig;
 }
 
 export interface ShotClip {
@@ -35,11 +47,90 @@ export interface CaptureShot {
 }
 
 export interface CaptureRecipe {
+  platform?: 'web';
   role?: string;
   timeout?: number;
   maskColor?: string;
   shots: CaptureShot[];
 }
+
+export interface UiBounds {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+}
+
+export interface UiNode {
+  text: string;
+  contentDesc: string;
+  resourceId: string;
+  className: string;
+  clickable: boolean;
+  bounds: UiBounds;
+}
+
+export interface AndroidPoint {
+  x: number;
+  y: number;
+}
+
+export interface AndroidTapOptions {
+  index?: number;
+  timeout?: number;
+}
+
+export interface AndroidTypeOptions {
+  sensitive?: boolean;
+}
+
+export interface AndroidDevice {
+  tap(target: string | RegExp, options?: AndroidTapOptions): Promise<UiNode>;
+  tapXY(x: number, y: number): Promise<void>;
+  type(text: string, options?: AndroidTypeOptions): Promise<void>;
+  back(): Promise<void>;
+  scroll(direction: 'down' | 'up'): Promise<void>;
+  waitFor(target: string | RegExp, options?: AndroidTapOptions): Promise<UiNode>;
+  key(code: number | string): Promise<void>;
+  draw(points: AndroidPoint[]): Promise<void>;
+  launch(): Promise<void>;
+  dump(): Promise<UiNode[]>;
+}
+
+export interface AndroidCropRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface AndroidCropText {
+  text: string;
+  padding?: number;
+}
+
+export type AndroidShotCrop = AndroidCropRect | AndroidCropText;
+
+export type AndroidMaskEntry = string | AndroidCropRect;
+
+export interface AndroidCaptureShot {
+  name: string;
+  steps?: (device: AndroidDevice) => Promise<void> | void;
+  waitMs?: number;
+  crop?: AndroidShotCrop;
+  mask?: AndroidMaskEntry[];
+  timeout?: number;
+}
+
+export interface AndroidCaptureRecipe {
+  platform: 'android';
+  role?: string;
+  timeout?: number;
+  maskColor?: string;
+  shots: AndroidCaptureShot[];
+}
+
+export type AnyCaptureRecipe = CaptureRecipe | AndroidCaptureRecipe;
 
 export interface LoginCredentials {
   user: string;
@@ -48,9 +139,37 @@ export interface LoginCredentials {
 
 export type LoginFn = (page: Page, credentials: LoginCredentials) => Promise<void> | void;
 
+export type AndroidLoginFn = (
+  device: AndroidDevice,
+  credentials: LoginCredentials,
+) => Promise<void> | void;
+
 export interface LoginModule {
   login: LoginFn;
 }
+
+export type AdbSource = 'config' | 'HANDOVER_ADB' | 'ANDROID_HOME' | 'ANDROID_SDK_ROOT' | 'PATH';
+
+export interface ResolvedAdb {
+  path: string;
+  source: AdbSource;
+}
+
+export interface AdbExecOptions {
+  redact?: boolean;
+  timeoutMs?: number;
+}
+
+export interface AdbExecResult {
+  stdout: Buffer;
+  stderr: string;
+}
+
+export type AdbExecutor = (
+  bin: string,
+  args: string[],
+  options?: AdbExecOptions,
+) => Promise<AdbExecResult>;
 
 export interface RecaptureOptions {
   manualDir: string;
@@ -59,6 +178,9 @@ export interface RecaptureOptions {
   role?: string;
   headless?: boolean;
   locale?: Locale;
+  adbExecutor?: AdbExecutor;
+  adbEnv?: NodeJS.ProcessEnv;
+  sleep?: (ms: number) => Promise<void>;
 }
 
 export interface RecaptureFailure {

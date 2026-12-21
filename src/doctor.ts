@@ -8,13 +8,14 @@ import type { Locale } from './config.js';
 import { readGitInfo, type GitInfo } from './git.js';
 import { loadPackage, MANIFEST_FILENAME } from './manifest.js';
 import { detectWordAvailable, findSofficeBinary } from './pdf/convert.js';
+import { probeAdb, type AdbProbeResult } from './recapture/android.js';
 
 const execFileAsync = promisify(execFile);
 
 export type DoctorStatus = 'ok' | 'missing' | 'warning';
 
 export interface DoctorCheck {
-  id: 'node' | 'pdf' | 'chromium' | 'docker' | 'drawio' | 'git' | 'package';
+  id: 'node' | 'pdf' | 'chromium' | 'adb' | 'docker' | 'drawio' | 'git' | 'package';
   status: DoctorStatus;
   message: string;
 }
@@ -24,6 +25,8 @@ export interface DoctorProbes {
   detectWord: () => Promise<boolean>;
   findSoffice: () => Promise<string | null>;
   chromiumInstalled: () => Promise<boolean>;
+  /** Ruta de adb, origen y dispositivos conectados, o null si no está disponible (opcional). */
+  findAdb?: () => Promise<AdbProbeResult | null>;
   /** Devuelve la versión del servidor Docker o null si no responde. */
   dockerVersion: () => Promise<string | null>;
   gitInfo: (dir: string) => GitInfo | null;
@@ -43,6 +46,7 @@ export const defaultDoctorProbes: DoctorProbes = {
       return false;
     }
   },
+  findAdb: () => probeAdb(),
   dockerVersion: async () => {
     try {
       const { stdout } = await execFileAsync('docker', ['info', '--format', '{{.ServerVersion}}'], {
@@ -101,6 +105,13 @@ export async function runDoctorChecks(
     (await probes.chromiumInstalled())
       ? { id: 'chromium', status: 'ok', message: d.chromiumOk }
       : { id: 'chromium', status: 'warning', message: d.chromiumMissing },
+  );
+
+  const adb = (await probes.findAdb?.()) ?? null;
+  checks.push(
+    adb
+      ? { id: 'adb', status: 'ok', message: d.adbOk(adb.path, adb.source, adb.devices) }
+      : { id: 'adb', status: 'warning', message: d.adbMissing },
   );
 
   const docker = await probes.dockerVersion();
