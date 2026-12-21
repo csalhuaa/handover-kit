@@ -294,7 +294,13 @@ function renderBlocksToHtml(
       continue;
     }
 
-    // toc, list_of_figures, list_of_tables, data_block (already expanded)
+    if (block.type === 'list_of_figures' || block.type === 'list_of_tables') {
+      parts.push('<p class="indice-generado">Word genera este índice al compilar.</p>');
+      i++;
+      continue;
+    }
+
+    // toc, data_block (already expanded)
     i++;
   }
 

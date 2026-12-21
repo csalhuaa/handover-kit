@@ -369,3 +369,5 @@ h1 { font-size: 29.3px; line-height: 1.2; font-weight: 700; letter-spacing: -0.0
   .procedencia { align-items: flex-start; text-align: left; grid-column: 2; margin-top: 6px; }
   .fila.suite { grid-template-columns: 4px 1fr; }
 }
+
+.documento .indice-generado { color: var(--grafito); font-size: 14px; font-style: italic; }
