@@ -80,6 +80,7 @@ import {
 } from './diagrams/index.js';
 import { resolveFigureImagePath, resolveFigureSourcePath, type ParsedManual } from './manual/parse.js';
 import { sameCodeTree } from './git.js';
+import { loadReviewFile, REVIEW_FILENAME } from './review.js';
 import {
   RESULTS_DIRNAME,
   storedTestResultSchema,
@@ -1665,6 +1666,31 @@ export async function checkPackage(options: CheckPackageOptions): Promise<CheckR
           }
         }
       }
+    }
+  }
+
+  // Rule 11: open items in review.yaml
+  if (pkg.mode === 'manifest') {
+    try {
+      const review = loadReviewFile(pkg.dir, locale, repoDir);
+      const openCount = review.items.filter((item) => item.status === 'open').length;
+      if (openCount > 0) {
+        issues.push({
+          code: 'review-open',
+          level: final ? 'error' : 'warning',
+          area: 'review',
+          file: REVIEW_FILENAME,
+          message: cStrings.reviewOpen(openCount),
+        });
+      }
+    } catch (err) {
+      issues.push({
+        code: 'review-invalid',
+        level: 'error',
+        area: 'review',
+        file: REVIEW_FILENAME,
+        message: cStrings.reviewInvalid(err instanceof Error ? err.message : String(err)),
+      });
     }
   }
 

@@ -92,6 +92,7 @@ import {
   type StoredTestResult,
 } from './results.js';
 import { startUiServer } from './ui/server.js';
+import { loadReviewFile, ReviewNotFoundError, updateReviewItem } from './review.js';
 
 export interface CliIo {
   log: (msg: string) => void;
@@ -2670,6 +2671,135 @@ export async function runUi(args: string[], deps: CliDeps = {}): Promise<number>
   return 0;
 }
 
+function parseReviewArgs(args: string[]): {
+  sub?: 'list' | 'resolve';
+  dir: string;
+  open: boolean;
+  json: boolean;
+  id?: string;
+  note?: string;
+  help: boolean;
+  unknown?: string;
+} {
+  let dir = DEFAULT_DIR;
+  let open = false;
+  let json = false;
+  let help = false;
+  let id: string | undefined;
+  let note: string | undefined;
+  let sub: 'list' | 'resolve' | undefined;
+
+  let i = 0;
+  if (args[0] === 'list' || args[0] === 'resolve') {
+    sub = args[0];
+    i = 1;
+  }
+
+  for (; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === '--dir') {
+      const next = args[i + 1];
+      if (!next || next.startsWith('--')) throw new Error(getStrings('es').cli.optionRequiresArg('--dir'));
+      dir = next;
+      i++;
+    } else if (arg.startsWith('--dir=')) {
+      dir = arg.slice('--dir='.length);
+    } else if (arg === '--open') {
+      open = true;
+    } else if (arg === '--json') {
+      json = true;
+    } else if (arg === '--note') {
+      const next = args[i + 1];
+      if (next === undefined || next.startsWith('--')) {
+        throw new Error(getStrings('es').cli.optionRequiresArg('--note'));
+      }
+      note = next;
+      i++;
+    } else if (arg.startsWith('--note=')) {
+      note = arg.slice('--note='.length);
+    } else if (arg === '--help' || arg === '-h') {
+      help = true;
+    } else if (sub === 'resolve' && !arg.startsWith('-') && !id) {
+      id = arg;
+    } else {
+      return { sub, dir, open, json, id, note, help, unknown: arg };
+    }
+  }
+
+  return { sub, dir, open, json, id, note, help };
+}
+
+export async function runReview(args: string[], deps: CliDeps = {}): Promise<number> {
+  const io = deps.io ?? DEFAULT_IO;
+  const parsed = parseReviewArgs(args);
+  if (parsed.help || !parsed.sub) {
+    io.log(getStrings('es').ui.reviewCli.usage);
+    return parsed.help ? 0 : 1;
+  }
+  if (parsed.unknown) {
+    io.error(getStrings('es').cli.unknownOption('review', parsed.unknown));
+    return 1;
+  }
+
+  const pkgDir = path.resolve(parsed.dir);
+  const pkg = loadPackage(pkgDir);
+  const locale = pkg.config.locale;
+  const rStrings = getStrings(locale).ui.reviewCli;
+  const sourceRepo = pkg.manifest?.delivery.source?.repo;
+  const repoDir = sourceRepo ? path.resolve(pkg.dir, sourceRepo) : pkg.dir;
+
+  if (parsed.sub === 'list') {
+    const loaded = loadReviewFile(pkg.dir, locale, repoDir);
+    const items = parsed.open ? loaded.items.filter((i) => i.status === 'open') : loaded.items;
+    if (parsed.json) {
+      io.log(JSON.stringify({ items, etag: loaded.etag }, null, 2));
+      return 0;
+    }
+    if (items.length === 0) {
+      io.log(parsed.open ? rStrings.emptyOpen : rStrings.empty);
+      return 0;
+    }
+    for (const item of items) {
+      const loc = item.target.file
+        ? `${item.target.file}${item.target.line !== null ? `:${item.target.line}` : ''}`
+        : (item.target.document ?? '-');
+      const outdatedTag = item.outdated ? ` [${rStrings.outdated}]` : '';
+      io.log(`${item.id} [${item.status}] (${item.kind}) ${loc}${outdatedTag}`);
+      io.log(`  ${item.prompt}`);
+      if (item.reply) io.log(`  -> ${item.reply}`);
+      if (item.resolution) io.log(`  resolution: ${item.resolution}`);
+    }
+    return 0;
+  }
+
+  if (!parsed.id) {
+    io.error(rStrings.missingId);
+    return 1;
+  }
+  if (!parsed.note || !parsed.note.trim()) {
+    io.error(rStrings.missingNote);
+    return 1;
+  }
+  try {
+    updateReviewItem({
+      pkgDir: pkg.dir,
+      repoDir,
+      locale,
+      id: parsed.id,
+      status: 'resolved',
+      resolution: parsed.note.trim(),
+    });
+    io.log(rStrings.resolved(parsed.id));
+    return 0;
+  } catch (err) {
+    if (err instanceof ReviewNotFoundError) {
+      io.error(err.message);
+      return 1;
+    }
+    throw err;
+  }
+}
+
 export async function runCli(argv: string[], deps: CliDeps = {}): Promise<number> {
   const io = deps.io ?? DEFAULT_IO;
   const [command, ...rest] = argv;
@@ -2736,6 +2866,8 @@ export async function runCli(argv: string[], deps: CliDeps = {}): Promise<number
         return await runStatus(rest, deps);
       case 'ui':
         return await runUi(rest, deps);
+      case 'review':
+        return await runReview(rest, deps);
       default:
         io.error(defaultCli.unknownCommand(command));
         io.log(defaultCli.usage);

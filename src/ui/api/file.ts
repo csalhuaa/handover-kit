@@ -117,13 +117,30 @@ export function resolveRepoFile(
 
 export function readRepoFileSnippet(options: {
   repoDir: string;
+  packageDir?: string;
   reqPath: string;
   line: number;
   context: number;
   locale: Locale;
 }): FileSnippet {
-  const { repoDir, reqPath, locale } = options;
-  const { realPath, relPath } = resolveRepoFile(repoDir, reqPath, locale);
+  const { repoDir, packageDir, reqPath, locale } = options;
+  let resolved: { realPath: string; relPath: string };
+  try {
+    resolved = resolveRepoFile(repoDir, reqPath, locale);
+  } catch (err) {
+    // Only fall back to packageDir on 404 (never on 403 path/secret denials).
+    if (
+      err instanceof FileApiError &&
+      err.status === 404 &&
+      packageDir &&
+      path.resolve(packageDir) !== path.resolve(repoDir)
+    ) {
+      resolved = resolveRepoFile(packageDir, reqPath, locale);
+    } else {
+      throw err;
+    }
+  }
+  const { realPath, relPath } = resolved;
 
   const context = Math.max(0, Math.min(MAX_CONTEXT_LINES, options.context));
   const raw = fs.readFileSync(realPath, 'utf8');

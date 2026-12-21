@@ -335,6 +335,8 @@ export interface CheckStrings {
   docStale: (type: string, outFile: string, newerSource: string) => string;
   manifestPlaceholder: (fieldPath: string, placeholder: string) => string;
   unknownFindingRef: (id: string) => string;
+  reviewOpen: (count: number) => string;
+  reviewInvalid: (details: string) => string;
 }
 
 export interface CliStrings {
@@ -599,11 +601,32 @@ export interface UiStrings {
   notFound: string;
   methodNotAllowed: string;
   invalidQuery: (detail: string) => string;
+  invalidJson: string;
+  bodyTooLarge: string;
   pathDenied: string;
   fileNotFound: string;
   fileTooLarge: string;
   markerTitle: (marker: string) => string;
+  docLine: (docTitle: string, line: number) => string;
+  lineOnly: (line: number) => string;
+  depsNoAssertionTitle: (count: number) => string;
   groupedOccurrences: (count: number) => string;
+  reviewConflict: string;
+  reviewNotFound: (id: string) => string;
+  reviewInvalidBody: (details: string) => string;
+  actionBusy: string;
+  actionInvalid: (detail: string) => string;
+  actionMissingCli: string;
+  actionNotFound: string;
+  reviewCli: {
+    usage: string;
+    empty: string;
+    emptyOpen: string;
+    resolved: (id: string) => string;
+    missingNote: string;
+    missingId: string;
+    outdated: string;
+  };
   actions: {
     sync: string;
     syncForce: string;
@@ -1050,6 +1073,11 @@ const STRINGS: Record<Locale, I18nStrings> = {
         `Marcador sin completar en ${fieldPath}: "${placeholder}". Reemplácelo con el valor real en handover.yaml.`,
       unknownFindingRef: (id) =>
         `Referencia a hallazgo inexistente "${id}". Agréguelo a findings.yaml o corrija el identificador en el texto.`,
+      reviewOpen: (count) =>
+        count === 1
+          ? '1 respuesta abierta en review.yaml sin aplicar.'
+          : `${count} respuestas abiertas en review.yaml sin aplicar.`,
+      reviewInvalid: (details) => `review.yaml inválido: ${details}`,
     },
     layout: {
       pageLabel: (n) => `página ${n}`,
@@ -1235,11 +1263,36 @@ const STRINGS: Record<Locale, I18nStrings> = {
       notFound: 'Ruta no encontrada.',
       methodNotAllowed: 'Método HTTP no permitido.',
       invalidQuery: (detail) => `Parámetros de consulta inválidos: ${detail}`,
+      invalidJson: 'El cuerpo JSON no es válido.',
+      bodyTooLarge: 'El cuerpo de la petición es demasiado grande.',
       pathDenied: 'Ruta de archivo denegada.',
       fileNotFound: 'Archivo no encontrado.',
       fileTooLarge: 'El archivo es demasiado grande para previsualizarlo.',
       markerTitle: (marker) => `Marcador sin resolver: ${marker}`,
+      docLine: (docTitle, line) => `${docTitle}, línea ${line}`,
+      lineOnly: (line) => `línea ${line}`,
+      depsNoAssertionTitle: (count) =>
+        count === 1
+          ? 'Revisa 1 dependencia sin licencia declarada'
+          : `Revisa ${count} dependencias sin licencia declarada`,
       groupedOccurrences: (count) => `${count} en este folio`,
+      reviewConflict: 'review.yaml cambió desde que lo leíste. Recarga y vuelve a intentarlo.',
+      reviewNotFound: (id) => `No existe la nota de revisión "${id}" en review.yaml.`,
+      reviewInvalidBody: (details) => `Datos de revisión inválidos: ${details}`,
+      actionBusy: 'Ya hay una acción ejecutándose. Espera a que termine.',
+      actionInvalid: (detail) => `Acción no permitida: ${detail}`,
+      actionMissingCli: 'No se encontró dist/cli.js. Ejecute "pnpm build" para compilar el CLI.',
+      actionNotFound: 'Ejecución no encontrada.',
+      reviewCli: {
+        usage:
+          'Uso: handover review list [--open] [--json] [--dir docs/handover] | handover review resolve <id> --note "<qué cambió>" [--dir docs/handover]',
+        empty: 'No hay notas en review.yaml.',
+        emptyOpen: 'No hay notas abiertas en review.yaml.',
+        resolved: (id) => `Nota ${id} marcada como resuelta en review.yaml.`,
+        missingNote: 'Debe indicar --note "<qué cambió>" al resolver una nota.',
+        missingId: 'Debe indicar el identificador de la nota (por ejemplo, R-0001).',
+        outdated: 'el texto cambió desde la anotación',
+      },
       actions: {
         sync: 'Actualizar datos (sync)',
         syncForce: 'Forzar extracción de datos (sync --force)',
@@ -1494,6 +1547,8 @@ Comandos:
   check --layout [<tipo>] [--json] [--dir docs/handover]    Revisión automática de maquetación (.docx y PDF si existe)
   status [--dir docs/handover]                              Muestra el estado del paquete
   ui [--dir docs/handover] [--port <n>] [--no-open]         Abre la interfaz web local del paquete
+  review list [--open] [--json] [--dir docs/handover]       Lista las notas de review.yaml
+  review resolve <id> --note "<texto>" [--dir docs/handover] Marca una nota de review.yaml como resuelta
   doctor [--dir docs/handover] [--json]                     Comprueba el entorno (Node, PDF, Chromium, Docker, git)`,
     },
   },
@@ -1909,6 +1964,11 @@ Comandos:
         `Unfilled placeholder in ${fieldPath}: "${placeholder}". Replace it with the real value in handover.yaml.`,
       unknownFindingRef: (id) =>
         `Unknown finding reference "${id}". Add it to findings.yaml or fix the ID in the text.`,
+      reviewOpen: (count) =>
+        count === 1
+          ? '1 open response in review.yaml not yet applied.'
+          : `${count} open responses in review.yaml not yet applied.`,
+      reviewInvalid: (details) => `Invalid review.yaml: ${details}`,
     },
     layout: {
       pageLabel: (n) => `page ${n}`,
@@ -2094,11 +2154,36 @@ Comandos:
       notFound: 'Not found.',
       methodNotAllowed: 'HTTP method not allowed.',
       invalidQuery: (detail) => `Invalid query parameters: ${detail}`,
+      invalidJson: 'Invalid JSON request body.',
+      bodyTooLarge: 'Request body is too large.',
       pathDenied: 'File path denied.',
       fileNotFound: 'File not found.',
       fileTooLarge: 'File is too large to preview.',
       markerTitle: (marker) => `Unresolved marker: ${marker}`,
+      docLine: (docTitle, line) => `${docTitle}, line ${line}`,
+      lineOnly: (line) => `line ${line}`,
+      depsNoAssertionTitle: (count) =>
+        count === 1
+          ? 'Review 1 dependency with no declared license'
+          : `Review ${count} dependencies with no declared license`,
       groupedOccurrences: (count) => `${count} in this folio`,
+      reviewConflict: 'review.yaml changed since you read it. Reload and try again.',
+      reviewNotFound: (id) => `Review item "${id}" was not found in review.yaml.`,
+      reviewInvalidBody: (details) => `Invalid review payload: ${details}`,
+      actionBusy: 'Another action is already running. Wait for it to finish.',
+      actionInvalid: (detail) => `Action not allowed: ${detail}`,
+      actionMissingCli: 'Could not find dist/cli.js. Run "pnpm build" to build the CLI.',
+      actionNotFound: 'Action run not found.',
+      reviewCli: {
+        usage:
+          'Usage: handover review list [--open] [--json] [--dir docs/handover] | handover review resolve <id> --note "<what changed>" [--dir docs/handover]',
+        empty: 'No items in review.yaml.',
+        emptyOpen: 'No open items in review.yaml.',
+        resolved: (id) => `Review item ${id} marked as resolved in review.yaml.`,
+        missingNote: 'Please provide --note "<what changed>" when resolving a review item.',
+        missingId: 'Please provide the review item id (for example, R-0001).',
+        outdated: 'the text changed since this note was written',
+      },
       actions: {
         sync: 'Refresh data (sync)',
         syncForce: 'Force data extraction (sync --force)',
@@ -2353,6 +2438,8 @@ Commands:
   check --layout [<type>] [--json] [--dir docs/handover]    Automatic layout check (.docx and PDF if present)
   status [--dir docs/handover]                              Show delivery package status summary
   ui [--dir docs/handover] [--port <n>] [--no-open]         Open the local web interface for the package
+  review list [--open] [--json] [--dir docs/handover]       List notes in review.yaml
+  review resolve <id> --note "<note>" [--dir docs/handover] Mark a review.yaml note as resolved
   doctor [--dir docs/handover] [--json]                     Check the environment (Node, PDF, Chromium, Docker, git)`,
     },
   },

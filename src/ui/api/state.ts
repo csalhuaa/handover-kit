@@ -89,10 +89,12 @@ export async function buildStateResponse(options: {
     sameTree = sameCodeTree(repoDir, head, deliveredCommit, pkg.dir);
   }
 
+  // Seal state reflects normal `check` (non-final). `blocking` reports how many
+  // issues would become errors under `check --final` (informational).
   const sealState: SealState =
-    finalCheck.errors > 0
+    normalCheck.errors > 0
       ? 'blocked'
-      : normalCheck.warnings > 0 || finalCheck.warnings > 0
+      : normalCheck.warnings > 0
         ? 'observations'
         : 'ready';
 

@@ -6,8 +6,11 @@ import type { Locale } from '../../config.js';
 import { redactCommand } from '../../facts-util.js';
 import { getStrings } from '../../i18n.js';
 import type { LoadedPackage } from '../../manifest.js';
-import type { InboxItem, InboxResponse, KitAction, Owner } from '../contract.js';
+import type { InboxItem, InboxResponse, KitAction, Owner, ReviewItem } from '../contract.js';
 import { isDeniedSecretPath } from './file.js';
+
+const MAX_TITLE_LEN = 90;
+const MAX_DETAIL_LEN = 200;
 
 const HUMAN_CODES = new Set([
   'unresolved-marker',
@@ -53,6 +56,7 @@ const AGENT_CODES = new Set([
   'schema-note-stale',
   'api-note-stale',
   'review-open',
+  'review-invalid',
 ]);
 
 function stableId(owner: Owner, rule: string, file: string | null, groupedText: string): string {
@@ -103,10 +107,7 @@ function parseKitAction(
   return undefined;
 }
 
-function classifyOwner(
-  issue: CheckIssue,
-  action: KitAction | undefined,
-): Owner {
+function classifyOwner(issue: CheckIssue, action: KitAction | undefined): Owner {
   if (action) return 'kit';
   if (HUMAN_CODES.has(issue.code)) return 'human';
   if (AGENT_CODES.has(issue.code)) return 'agent';
@@ -118,9 +119,105 @@ function stripDocPrefix(message: string, docType: string): string {
   return message.startsWith(prefix) ? message.slice(prefix.length) : message;
 }
 
-function extractMarkerToken(message: string): string {
+function extractMarkerToken(message: string): string | null {
   const match = /: "(.+)"\. (?:Reemplácelo|Replace|Complételo|Resolve)/.exec(message);
-  return match ? match[1] : message;
+  return match ? match[1] : null;
+}
+
+function truncateText(text: string, maxLen: number): string {
+  if (text.length <= maxLen) return text;
+  return `${text.slice(0, Math.max(1, maxLen - 1)).trimEnd()}…`;
+}
+
+function truncateAroundMarker(text: string, marker: string | null, maxLen: number): string {
+  if (text.length <= maxLen) return text;
+  if (!marker) return truncateText(text, maxLen);
+  const idx = text.toLowerCase().indexOf(marker.toLowerCase());
+  if (idx === -1 || idx + marker.length <= maxLen - 1) {
+    return truncateText(text, maxLen);
+  }
+  const budget = Math.max(1, maxLen - 2);
+  const start = Math.max(0, Math.min(text.length - budget, Math.floor(idx - (budget - marker.length) / 2)));
+  const end = Math.min(text.length, start + budget);
+  const prefix = start > 0 ? '…' : '';
+  const suffix = end < text.length ? '…' : '';
+  return `${prefix}${text.slice(start, end).trim()}${suffix}`;
+}
+
+/** Cleans a markdown source line into a readable inbox title. */
+export function cleanMarkerTitle(rawLine: string, marker: string | null): string {
+  let text = rawLine.replace(/\r?\n/g, ' ').trim();
+  if (text.startsWith('|')) {
+    const inner = text.replace(/^\|+/, '').replace(/\|+$/, '');
+    const cells = inner
+      .split('|')
+      .map((cell) => cell.trim())
+      .filter((cell) => cell.length > 0 && !/^:?-{3,}:?$/.test(cell));
+    text = cells.join(', ');
+  } else {
+    text = text.replace(/^(?:\s*(?:>+\s*|[-*+]\s+|\d+[.)]\s+))+/, '');
+  }
+  text = text
+    .replace(/\*\*/g, '')
+    .replace(/__/g, '')
+    .replace(/`/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return truncateAroundMarker(text, marker, MAX_TITLE_LEN);
+}
+
+function splitLongMessage(
+  issue: CheckIssue,
+  cleanMessage: string,
+  locale: Locale,
+): { title: string; detail: string | null } {
+  const ui = getStrings(locale).ui;
+
+  if (issue.code === 'deps-noassertion') {
+    const countMatch = /(\d+)\s+dependenc/i.exec(cleanMessage);
+    const count = countMatch ? Number(countMatch[1]) : 1;
+    const title = ui.depsNoAssertionTitle(count);
+    const periodIdx = cleanMessage.indexOf('. ');
+    const rest = periodIdx >= 0 ? cleanMessage.slice(periodIdx + 2).trim() : cleanMessage;
+    return { title, detail: rest ? truncateText(rest.replace(/\s+/g, ' '), MAX_DETAIL_LEN) : null };
+  }
+
+  const singleLine = cleanMessage.replace(/\r?\n+/g, ' ').replace(/\s+/g, ' ').trim();
+  const hasNewline = /\r?\n/.test(cleanMessage);
+  if (singleLine.length <= MAX_TITLE_LEN && !hasNewline) {
+    return {
+      title: singleLine,
+      detail: issue.fix ? truncateText(redactCommand(issue.fix), MAX_DETAIL_LEN) : null,
+    };
+  }
+
+  const firstLine = cleanMessage.split(/\r?\n/)[0].trim();
+  const sentenceMatch = /^(.+?[.!?])(?:\s+|$)/.exec(firstLine);
+  const rawTitle = sentenceMatch ? sentenceMatch[1].trim() : firstLine;
+  const title = truncateText(rawTitle.replace(/\s+/g, ' '), MAX_TITLE_LEN);
+
+  let rest = '';
+  if (hasNewline) {
+    const nlIdx = cleanMessage.search(/\r?\n/);
+    const afterFirstLine = cleanMessage.slice(nlIdx).replace(/\s+/g, ' ').trim();
+    const afterSentence =
+      sentenceMatch && firstLine.length > sentenceMatch[1].length
+        ? firstLine.slice(sentenceMatch[1].length).trim()
+        : '';
+    rest = [afterSentence, afterFirstLine].filter(Boolean).join(' ');
+  } else if (sentenceMatch) {
+    rest = singleLine.slice(sentenceMatch[0].length).trim();
+  } else {
+    rest = singleLine;
+  }
+
+  if (!rest && issue.fix) {
+    rest = redactCommand(issue.fix);
+  }
+  return {
+    title,
+    detail: rest ? truncateText(rest, MAX_DETAIL_LEN) : null,
+  };
 }
 
 function isInsidePkgDir(pkgDir: string, absPath: string): boolean {
@@ -130,16 +227,11 @@ function isInsidePkgDir(pkgDir: string, absPath: string): boolean {
   return normTarget === normRoot || normTarget.startsWith(prefix);
 }
 
-interface CachedFileLines {
-  lines: string[];
-  tableByLine: Map<number, number>;
-}
-
 function readPackageFileLines(
   pkgDir: string,
   relFile: string | null,
-  cache: Map<string, CachedFileLines | null>,
-): CachedFileLines | null {
+  cache: Map<string, string[] | null>,
+): string[] | null {
   if (!relFile) return null;
   if (cache.has(relFile)) return cache.get(relFile) ?? null;
   if (isDeniedSecretPath(relFile)) {
@@ -159,24 +251,8 @@ function readPackageFileLines(
       return null;
     }
     const lines = fs.readFileSync(realTarget, 'utf8').split(/\r?\n/);
-    const tableByLine = new Map<number, number>();
-    let currentTable = 0;
-    let inTable = false;
-    for (let i = 0; i < lines.length; i++) {
-      const trimmed = lines[i].trim();
-      if (trimmed.startsWith('|')) {
-        if (!inTable) {
-          currentTable += 1;
-          inTable = true;
-        }
-        tableByLine.set(i + 1, currentTable);
-      } else {
-        inTable = false;
-      }
-    }
-    const entry = { lines, tableByLine };
-    cache.set(relFile, entry);
-    return entry;
+    cache.set(relFile, lines);
+    return lines;
   } catch {
     cache.set(relFile, null);
     return null;
@@ -187,34 +263,46 @@ function readExcerpt(
   pkgDir: string,
   relFile: string | null,
   line: number | null,
-  cache: Map<string, CachedFileLines | null>,
+  cache: Map<string, string[] | null>,
 ): string | null {
   if (!relFile || line === null || line < 1) return null;
   const cached = readPackageFileLines(pkgDir, relFile, cache);
-  if (!cached || line > cached.lines.length) return null;
-  return redactCommand(cached.lines[line - 1]);
+  if (!cached || line > cached.length) return null;
+  return redactCommand(cached[line - 1]);
 }
 
-function tableKeyForLine(
-  pkgDir: string,
-  relFile: string | null,
-  line: number | null,
-  cache: Map<string, CachedFileLines | null>,
-): string {
-  if (!relFile || line === null || line < 1) return 'none';
-  const cached = readPackageFileLines(pkgDir, relFile, cache);
-  const tableId = cached?.tableByLine.get(line);
-  return tableId !== undefined ? `table:${tableId}` : 'none';
+function findOpenReviewId(
+  item: InboxItem,
+  openReviews: ReviewItem[],
+): string | undefined {
+  for (const rev of openReviews) {
+    if (rev.status !== 'open') continue;
+    const sameFile = (rev.target.file ?? null) === (item.file ?? null);
+    const sameLine = (rev.target.line ?? null) === (item.line ?? null);
+    const sameDoc = (rev.target.document ?? null) === (item.document ?? null);
+    if (item.file && item.line !== null && sameFile && sameLine && sameDoc) {
+      return rev.id;
+    }
+    if (!item.file && sameDoc && rev.prompt === item.title) {
+      return rev.id;
+    }
+  }
+  return undefined;
 }
 
-export function buildInboxFromCheck(pkg: LoadedPackage, checkResult: CheckResult): InboxResponse {
+export function buildInboxFromCheck(
+  pkg: LoadedPackage,
+  checkResult: CheckResult,
+  openReviews: ReviewItem[] = [],
+): InboxResponse {
   const locale = pkg.config.locale;
   const uiStrings = getStrings(locale).ui;
   const docTypes = new Set(pkg.documents.map((d) => d.type));
-  const fileCache = new Map<string, CachedFileLines | null>();
+  const docTitles = new Map(pkg.documents.map((d) => [d.type, d.title]));
+  const fileCache = new Map<string, string[] | null>();
 
   const items: InboxItem[] = [];
-  const groupedMarkers = new Map<string, { item: InboxItem; tableKey: string; groupedText: string }>();
+  const groupedMarkers = new Map<string, InboxItem>();
   const usedIds = new Set<string>();
 
   const reserveUniqueId = (baseId: string, disambiguator: string): string => {
@@ -241,50 +329,67 @@ export function buildInboxFromCheck(pkg: LoadedPackage, checkResult: CheckResult
     const line = issue.line ?? null;
     const document = docTypes.has(issue.area) ? issue.area : null;
     const cleanMessage = redactCommand(stripDocPrefix(issue.message, issue.area));
+    const excerpt = readExcerpt(pkg.dir, relFile, line, fileCache);
 
     if (owner === 'human' && issue.code === 'unresolved-marker') {
       const markerText = extractMarkerToken(cleanMessage);
-      const tableKey = tableKeyForLine(pkg.dir, relFile, line, fileCache);
-      const groupKey = `${owner}\0${issue.code}\0${document ?? ''}\0${relFile ?? ''}\0${tableKey}\0${markerText}`;
+      const titleSource = excerpt ?? cleanMessage;
+      const title = cleanMarkerTitle(titleSource, markerText);
+      const docLabel = document ? (docTitles.get(document) ?? document) : relFile;
+      const detail =
+        docLabel && line !== null
+          ? uiStrings.docLine(docLabel, line)
+          : docLabel
+            ? docLabel
+            : line !== null
+              ? uiStrings.lineOnly(line)
+              : null;
+
+      // Group identical cleaned titles within the same document.
+      const groupKey = `${owner}\0${issue.code}\0${document ?? ''}\0${title}`;
       const existing = groupedMarkers.get(groupKey);
       if (existing) {
-        existing.item.occurrences += 1;
-        existing.item.detail = uiStrings.groupedOccurrences(existing.item.occurrences);
+        existing.occurrences += 1;
         continue;
       }
 
-      const id = reserveUniqueId(stableId(owner, issue.code, relFile, markerText), `${tableKey}\0${line ?? ''}`);
+      const id = reserveUniqueId(stableId(owner, issue.code, relFile, title), `${line ?? ''}`);
       const item: InboxItem = {
         id,
         owner,
         rule: issue.code,
         document,
-        title: uiStrings.markerTitle(markerText),
-        detail: cleanMessage,
+        title,
+        detail,
         file: relFile,
         line,
-        excerpt: readExcerpt(pkg.dir, relFile, line, fileCache),
+        excerpt,
         occurrences: 1,
       };
-      groupedMarkers.set(groupKey, { item, tableKey, groupedText: markerText });
+      const reviewId = findOpenReviewId(item, openReviews);
+      if (reviewId) item.reviewId = reviewId;
+      groupedMarkers.set(groupKey, item);
       items.push(item);
       continue;
     }
 
-    const id = reserveUniqueId(stableId(owner, issue.code, relFile, cleanMessage), `${line ?? ''}`);
+    const { title, detail } = splitLongMessage(issue, cleanMessage, locale);
+    const id = reserveUniqueId(stableId(owner, issue.code, relFile, title), `${line ?? ''}`);
     const item: InboxItem = {
       id,
       owner,
       rule: issue.code,
       document,
-      title: cleanMessage,
-      detail: issue.fix ? redactCommand(issue.fix) : null,
+      title,
+      detail,
       file: relFile,
       line,
-      excerpt: readExcerpt(pkg.dir, relFile, line, fileCache),
+      excerpt,
       occurrences: 1,
       ...(action ? { action } : {}),
     };
+    const reviewId = findOpenReviewId(item, openReviews);
+    if (reviewId) item.reviewId = reviewId;
     items.push(item);
   }
 

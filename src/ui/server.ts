@@ -6,14 +6,19 @@ import { checkPackage } from '../check.js';
 import type { Locale } from '../config.js';
 import { getStrings } from '../i18n.js';
 import { loadPackage, type LoadedPackage } from '../manifest.js';
+import { loadReviewFile } from '../review.js';
 import { kitRoot } from '../sbom-hints.js';
-import type { ApiError } from './contract.js';
+import type { ApiError, ReviewItem } from './contract.js';
+import { ActionApiError, createActionRunner } from './api/actions.js';
+import { createEventHub } from './api/events.js';
 import { FileApiError, parseFileQuery, readRepoFileSnippet } from './api/file.js';
 import { buildInboxFromCheck } from './api/inbox.js';
+import { getReviewResponse, patchReviewResponse, postReviewResponse } from './api/review.js';
 import { buildStateResponse } from './api/state.js';
 
 const COOKIE_NAME = 'handover_ui';
 const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+const MAX_JSON_BODY_BYTES = 1024 * 1024;
 
 const CSP_VALUE =
   "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'";
@@ -44,6 +49,8 @@ export interface UiServerOptions {
   locale?: Locale;
   /** Built web app directory (default: <kit>/dist/ui). */
   uiDir?: string;
+  /** CLI entrypoint invoked by POST /api/actions (default: <kit>/dist/cli.js). */
+  cliEntry?: string;
 }
 
 export interface UiServerHandle {
@@ -83,12 +90,18 @@ function setSecurityHeaders(res: http.ServerResponse, noStore = false): void {
   }
 }
 
-function sendJson(res: http.ServerResponse, status: number, body: unknown): void {
+function sendJson(
+  res: http.ServerResponse,
+  status: number,
+  body: unknown,
+  extraHeaders?: Record<string, string>,
+): void {
   setSecurityHeaders(res, true);
   const payload = JSON.stringify(body);
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
     'Content-Length': Buffer.byteLength(payload),
+    ...(extraHeaders ?? {}),
   });
   res.end(payload);
 }
@@ -96,6 +109,64 @@ function sendJson(res: http.ServerResponse, status: number, body: unknown): void
 function sendError(res: http.ServerResponse, status: number, error: string): void {
   const body: ApiError = { error };
   sendJson(res, status, body);
+}
+
+class BodyError extends Error {
+  constructor(
+    public readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+function readJsonBody(req: http.IncomingMessage, locale: Locale): Promise<unknown> {
+  const ui = getStrings(locale).ui;
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let totalBytes = 0;
+    let failed = false;
+
+    req.on('data', (chunk: Buffer) => {
+      if (failed) return;
+      totalBytes += chunk.length;
+      if (totalBytes > MAX_JSON_BODY_BYTES) {
+        failed = true;
+        reject(new BodyError(413, ui.bodyTooLarge));
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('error', (err) => {
+      if (failed) return;
+      failed = true;
+      reject(err);
+    });
+    req.on('end', () => {
+      if (failed) return;
+      const raw = Buffer.concat(chunks).toString('utf8');
+      if (!raw.trim()) {
+        reject(new BodyError(400, ui.invalidJson));
+        return;
+      }
+      try {
+        resolve(JSON.parse(raw));
+      } catch {
+        reject(new BodyError(400, ui.invalidJson));
+      }
+    });
+  });
+}
+
+function beginSse(res: http.ServerResponse): void {
+  setSecurityHeaders(res, true);
+  res.writeHead(200, {
+    'Content-Type': 'text/event-stream; charset=utf-8',
+    'Cache-Control': 'no-store',
+    Connection: 'keep-alive',
+    'X-Accel-Buffering': 'no',
+  });
+  res.flushHeaders?.();
 }
 
 function isAllowedHost(hostHeader: string | undefined, port: number): boolean {
@@ -250,6 +321,14 @@ function loadFreshPackage(packageDir: string): LoadedPackage {
   return loadPackage(packageDir);
 }
 
+function safeLoadOpenReviews(pkgDir: string, locale: Locale, repoDir: string): ReviewItem[] {
+  try {
+    return loadReviewFile(pkgDir, locale, repoDir).items.filter((i) => i.status === 'open');
+  } catch {
+    return [];
+  }
+}
+
 export async function startUiServer(options: UiServerOptions): Promise<UiServerHandle> {
   const packageDir = path.resolve(options.packageDir);
   const repoDir = path.resolve(options.repoDir);
@@ -267,6 +346,16 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServerH
 
   const token = randomBytes(24).toString('base64url');
   let boundPort = requestedPort;
+
+  const eventsHub = createEventHub(packageDir, repoDir);
+  const actionRunner = createActionRunner({
+    packageDir,
+    repoDir,
+    ...(options.cliEntry ? { cliEntry: options.cliEntry } : {}),
+    onActionState: ({ runId, name, state }) => {
+      eventsHub.emitAction(runId, name, state);
+    },
+  });
 
   const server = http.createServer((req, res) => {
     void (async () => {
@@ -315,16 +404,12 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServerH
           return;
         }
 
-        if (method !== 'GET') {
-          sendError(res, 404, uiStrings.notFound);
-          return;
-        }
-
-        if (pathname === '/api/state') {
+        if (method === 'GET' && pathname === '/api/state') {
           const pkg = loadFreshPackage(packageDir);
           const normalCheck = await checkPackage({ pkg, final: false });
           const finalCheck = await checkPackage({ pkg, final: true });
-          const inbox = buildInboxFromCheck(pkg, normalCheck);
+          const openReviews = safeLoadOpenReviews(pkg.dir, pkg.config.locale, repoDir);
+          const inbox = buildInboxFromCheck(pkg, normalCheck, openReviews);
           const state = await buildStateResponse({
             pkg,
             repoDir,
@@ -336,15 +421,16 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServerH
           return;
         }
 
-        if (pathname === '/api/inbox') {
+        if (method === 'GET' && pathname === '/api/inbox') {
           const pkg = loadFreshPackage(packageDir);
           const normalCheck = await checkPackage({ pkg, final: false });
-          const inbox = buildInboxFromCheck(pkg, normalCheck);
+          const openReviews = safeLoadOpenReviews(pkg.dir, pkg.config.locale, repoDir);
+          const inbox = buildInboxFromCheck(pkg, normalCheck, openReviews);
           sendJson(res, 200, inbox);
           return;
         }
 
-        if (pathname === '/api/file') {
+        if (method === 'GET' && pathname === '/api/file') {
           let activeLocale = defaultLocale;
           try {
             activeLocale = loadFreshPackage(packageDir).config.locale;
@@ -355,6 +441,7 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServerH
             const { reqPath, line, context } = parseFileQuery(searchParams, activeLocale);
             const snippet = readRepoFileSnippet({
               repoDir,
+              packageDir,
               reqPath,
               line,
               context,
@@ -368,6 +455,151 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServerH
               sendError(res, 500, err instanceof Error ? err.message : String(err));
             }
           }
+          return;
+        }
+
+        if (pathname === '/api/review' && method === 'GET') {
+          const activeLocale = (() => {
+            try {
+              return loadFreshPackage(packageDir).config.locale;
+            } catch {
+              return defaultLocale;
+            }
+          })();
+          const result = getReviewResponse(packageDir, activeLocale, repoDir);
+          sendJson(
+            res,
+            result.status,
+            result.body,
+            result.etag ? { ETag: `"${result.etag}"` } : undefined,
+          );
+          return;
+        }
+
+        if (pathname === '/api/review' && method === 'POST') {
+          const activeLocale = (() => {
+            try {
+              return loadFreshPackage(packageDir).config.locale;
+            } catch {
+              return defaultLocale;
+            }
+          })();
+          let payload: unknown;
+          try {
+            payload = await readJsonBody(req, activeLocale);
+          } catch (err) {
+            if (err instanceof BodyError) {
+              sendError(res, err.status, err.message);
+              return;
+            }
+            throw err;
+          }
+          const result = postReviewResponse({ pkgDir: packageDir, repoDir, locale: activeLocale, payload });
+          if (result.status === 201) {
+            eventsHub.emitChanged(['review', 'inbox']);
+          }
+          sendJson(
+            res,
+            result.status,
+            result.body,
+            result.etag ? { ETag: `"${result.etag}"` } : undefined,
+          );
+          return;
+        }
+
+        const reviewPatchMatch = /^\/api\/review\/([^/]+)$/.exec(pathname);
+        if (reviewPatchMatch && method === 'PATCH') {
+          const activeLocale = (() => {
+            try {
+              return loadFreshPackage(packageDir).config.locale;
+            } catch {
+              return defaultLocale;
+            }
+          })();
+          let id: string;
+          try {
+            id = decodeURIComponent(reviewPatchMatch[1]);
+          } catch {
+            sendError(res, 400, getStrings(activeLocale).ui.invalidQuery('id'));
+            return;
+          }
+          let payload: unknown;
+          try {
+            payload = await readJsonBody(req, activeLocale);
+          } catch (err) {
+            if (err instanceof BodyError) {
+              sendError(res, err.status, err.message);
+              return;
+            }
+            throw err;
+          }
+          const ifMatch = req.headers['if-match'];
+          const result = patchReviewResponse({
+            pkgDir: packageDir,
+            repoDir,
+            locale: activeLocale,
+            id,
+            payload,
+            ifMatchHeader: Array.isArray(ifMatch) ? ifMatch[0] : ifMatch,
+          });
+          if (result.status === 200) {
+            eventsHub.emitChanged(['review', 'inbox']);
+          }
+          sendJson(
+            res,
+            result.status,
+            result.body,
+            result.etag ? { ETag: `"${result.etag}"` } : undefined,
+          );
+          return;
+        }
+
+        if (pathname === '/api/actions' && method === 'POST') {
+          const pkg = loadFreshPackage(packageDir);
+          let payload: unknown;
+          try {
+            payload = await readJsonBody(req, pkg.config.locale);
+          } catch (err) {
+            if (err instanceof BodyError) {
+              sendError(res, err.status, err.message);
+              return;
+            }
+            throw err;
+          }
+          try {
+            const started = actionRunner.start(pkg, payload);
+            sendJson(res, 202, started);
+          } catch (err) {
+            if (err instanceof ActionApiError) {
+              sendError(res, err.status, err.message);
+            } else {
+              sendError(res, 500, err instanceof Error ? err.message : String(err));
+            }
+          }
+          return;
+        }
+
+        const actionStreamMatch = /^\/api\/actions\/([^/]+)\/stream$/.exec(pathname);
+        if (actionStreamMatch && method === 'GET') {
+          let runId: string;
+          try {
+            runId = decodeURIComponent(actionStreamMatch[1]);
+          } catch {
+            sendError(res, 400, uiStrings.invalidQuery('runId'));
+            return;
+          }
+          if (!actionRunner.hasRun(runId)) {
+            sendError(res, 404, uiStrings.actionNotFound);
+            return;
+          }
+          beginSse(res);
+          actionRunner.stream(runId, req, res, defaultLocale);
+          return;
+        }
+
+        if (pathname === '/api/events' && method === 'GET') {
+          beginSse(res);
+          eventsHub.subscribe(req, res);
           return;
         }
 
@@ -406,6 +638,8 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServerH
 
   const addr = server.address();
   if (!addr || typeof addr === 'string') {
+    eventsHub.close();
+    actionRunner.stopAll();
     server.close();
     throw new Error('Failed to determine bound port for UI server');
   }
@@ -413,6 +647,8 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServerH
   const url = `http://127.0.0.1:${boundPort}/?t=${token}`;
 
   const close = async (): Promise<void> => {
+    actionRunner.stopAll();
+    eventsHub.close();
     if (typeof server.closeAllConnections === 'function') {
       server.closeAllConnections();
     }

@@ -169,3 +169,72 @@ export function runTracked(file: string, args: string[], options: RunTrackedOpti
     });
   });
 }
+
+export interface SpawnTrackedStreamOptions {
+  cwd?: string;
+  env?: NodeJS.ProcessEnv;
+  timeoutMs?: number;
+  onOutput?: (stream: 'stdout' | 'stderr', text: string) => void;
+}
+
+export interface TrackedStreamHandle {
+  pid: number | undefined;
+  done: Promise<{ code: number | null; error?: Error }>;
+  stop: () => void;
+}
+
+/**
+ * Spawns a child process tracked in the global registry (killed on CLI exit/signal)
+ * and streams stdout/stderr chunks to the caller.
+ */
+export function spawnTrackedStream(
+  file: string,
+  args: string[],
+  options: SpawnTrackedStreamOptions = {},
+): TrackedStreamHandle {
+  const child = spawn(file, args, {
+    cwd: options.cwd,
+    env: options.env,
+    windowsHide: true,
+    stdio: ['ignore', 'pipe', 'pipe'],
+    detached: process.platform !== 'win32',
+  });
+  const untrack = trackProcess(child.pid);
+  let finished = false;
+  let timer: NodeJS.Timeout | undefined;
+  if (options.timeoutMs && options.timeoutMs > 0) {
+    timer = setTimeout(() => {
+      if (!finished && child.pid) killProcessTree(child.pid);
+    }, options.timeoutMs);
+    timer.unref?.();
+  }
+
+  child.stdout?.on('data', (chunk: Buffer) => {
+    options.onOutput?.('stdout', chunk.toString('utf8'));
+  });
+  child.stderr?.on('data', (chunk: Buffer) => {
+    options.onOutput?.('stderr', chunk.toString('utf8'));
+  });
+
+  const done = new Promise<{ code: number | null; error?: Error }>((resolve) => {
+    let settled = false;
+    const finish = (result: { code: number | null; error?: Error }) => {
+      if (settled) return;
+      settled = true;
+      finished = true;
+      if (timer) clearTimeout(timer);
+      untrack();
+      resolve(result);
+    };
+    child.on('error', (error) => finish({ code: null, error }));
+    child.on('close', (code) => finish({ code }));
+  });
+
+  const stop = () => {
+    if (!finished && child.pid) {
+      killProcessTree(child.pid);
+    }
+  };
+
+  return { pid: child.pid, done, stop };
+}
