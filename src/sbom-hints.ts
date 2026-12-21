@@ -10,6 +10,8 @@ export interface SbomRecommendation {
   detected: string[];
   /** Commands to run from the repository root, in order. */
   commands: string[];
+  /** Portable argv for dependencies.sbomCommand in handover.yaml (`{kit}` = installed package root), when the generator can be run by `handover sync`. */
+  sbomCommand?: string[];
   /** Where the generator writes the SBOM, relative to the repository root. */
   output: string;
 }
@@ -33,6 +35,35 @@ export function locateGradleInitScript(): string | null {
     dir = path.dirname(dir);
   }
   return null;
+}
+
+/** Root of the installed package (the directory holding scripts/), going up from this file (src/ or dist/). */
+export function kitRoot(): string {
+  let dir = path.dirname(fileURLToPath(import.meta.url));
+  for (let i = 0; i < 4; i += 1) {
+    if (exists(path.join(dir, 'package.json')) && exists(path.join(dir, 'scripts'))) return dir;
+    dir = path.dirname(dir);
+  }
+  return path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+}
+
+/**
+ * Prepares a dependencies.sbomCommand for running: replaces `{kit}` with the installed package root and,
+ * when the program is `gradlew` / `./gradlew`, picks the platform wrapper in `cwd` (gradlew.bat on Windows).
+ * A single-string command is a shell line: only `{kit}` is replaced.
+ */
+export function resolveSbomCommand(
+  command: string[],
+  cwd: string,
+  platform: NodeJS.Platform = process.platform,
+  kit: string = kitRoot(),
+): string[] {
+  const kitPath = kit.replace(/\\/g, '/');
+  const out = command.map((a) => a.split('{kit}').join(kitPath));
+  if (out.length > 1 && /^(\.[\\/])?gradlew(\.bat)?$/i.test(out[0])) {
+    out[0] = platform === 'win32' ? path.join(cwd, 'gradlew.bat') : './gradlew';
+  }
+  return out;
 }
 
 /** Files at the repository root and in its first-level directories (no hidden or build directories). */
@@ -70,16 +101,14 @@ export function detectSbomRecommendations(repoDir: string): SbomRecommendation[]
 
   const gradle = find(/(^|\/)(build|settings)\.gradle(\.kts)?$/);
   if (gradle.length > 0) {
-    const init = locateGradleInitScript() ?? '<ruta-del-paquete>/scripts/cyclonedx-init.gradle';
-    const wrapper = exists(path.join(repoDir, process.platform === 'win32' ? 'gradlew.bat' : 'gradlew'))
-      ? process.platform === 'win32'
-        ? '.\\gradlew.bat'
-        : './gradlew'
-      : 'gradle';
+    const hasWrapper = exists(path.join(repoDir, 'gradlew')) || exists(path.join(repoDir, 'gradlew.bat'));
+    const initScript = `${kitRoot().replace(/\\/g, '/')}/scripts/cyclonedx-init.gradle`;
+    const wrapper = hasWrapper ? (process.platform === 'win32' ? '.\\gradlew.bat' : './gradlew') : 'gradle';
     recs.push({
       ecosystem: 'Gradle (Kotlin/Java/Android)',
       detected: gradle,
-      commands: [`${wrapper} --init-script "${init}" cyclonedxBom`],
+      commands: [`${wrapper} --init-script "${initScript}" cyclonedxBom`],
+      sbomCommand: [hasWrapper ? 'gradlew' : 'gradle', '--init-script', '{kit}/scripts/cyclonedx-init.gradle', 'cyclonedxBom'],
       output: 'build/reports/cyclonedx/bom.json',
     });
   }
@@ -172,6 +201,9 @@ export function formatSbomRecommendations(
   for (const r of recs) {
     lines.push(`- ${r.ecosystem} (${r.detected.join(', ')})`);
     for (const c of r.commands) lines.push(`    ${c}`);
+    if (r.sbomCommand) {
+      lines.push(`    sbomCommand (handover.yaml, portable): ${JSON.stringify(r.sbomCommand)}`);
+    }
     lines.push(`    ${es ? 'salida' : 'output'}: ${r.output}`);
   }
   lines.push(
@@ -181,8 +213,8 @@ export function formatSbomRecommendations(
   );
   lines.push(
     es
-      ? 'Luego en handover.yaml: dependencies.sbom: <ruta del archivo> (y opcional sbomCommand: "<comando>" para que `handover sync` lo regenere), o una sola vez: handover extract dependencies --from <archivo>.'
-      : 'Then in handover.yaml: dependencies.sbom: <file path> (and optionally sbomCommand: "<command>" so `handover sync` regenerates it), or once: handover extract dependencies --from <file>.',
+      ? 'Luego en handover.yaml: dependencies.sbom: <ruta del archivo> (y opcional sbomCommand: "<comando>" o lista argv; admite el marcador {kit} = carpeta del paquete instalado, y `gradlew` elige gradlew.bat o ./gradlew según el sistema, para que `handover sync` lo regenere), o una sola vez: handover extract dependencies --from <archivo>.'
+      : 'Then in handover.yaml: dependencies.sbom: <file path> (and optionally sbomCommand: "<command>" or an argv list; {kit} = installed package folder, and `gradlew` picks gradlew.bat or ./gradlew by platform, so `handover sync` regenerates it), or once: handover extract dependencies --from <file>.',
   );
   return lines;
 }

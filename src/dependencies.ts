@@ -17,7 +17,7 @@ export const DEPENDENCIES_NOTES_FILENAME = 'dependencies.yaml';
 export const DEPENDENCIES_NOTES_REL_PATH = `${NOTES_DIRNAME}/${DEPENDENCIES_NOTES_FILENAME}`;
 export const TOOL_VERSION = '2.0.0';
 
-export const LICENSE_SOURCES = ['package.json', 'license-file', 'sbom', 'none'] as const;
+export const LICENSE_SOURCES = ['package.json', 'license-file', 'sbom', 'manual', 'none'] as const;
 export type LicenseSource = (typeof LICENSE_SOURCES)[number];
 
 export const dataContractBaseSchema = z.object({
@@ -73,6 +73,16 @@ export type DependenciesData = z.infer<typeof dependenciesDataSchema>;
 export const dependenciesNotesSchema = z.object({
   purposes: z.record(z.string(), z.string()).default({}),
   exceptions: z.record(z.string(), z.string()).default({}),
+  /** Manual license override per package (key `name@version` or `name`), for licenses the SBOM/lockfile could not read. */
+  licenses: z
+    .record(
+      z.string(),
+      z.object({
+        license: z.string().trim().min(1),
+        source: z.string().trim().min(1),
+      }),
+    )
+    .default({}),
 });
 
 export type DependenciesNotes = z.infer<typeof dependenciesNotesSchema>;
@@ -84,6 +94,18 @@ export function lookupPackagePurpose(
   version: string,
 ): string | undefined {
   return purposes[`${name}@${version}`]?.trim() || purposes[name]?.trim() || undefined;
+}
+
+/** Applies the manual license overrides of notes/dependencies.yaml (`name@version` wins over `name`); licenseSource becomes 'manual'. */
+export function applyLicenseOverrides<T extends DependencyEntry>(
+  packages: readonly T[],
+  licenses: DependenciesNotes['licenses'] | undefined,
+): T[] {
+  if (!licenses || Object.keys(licenses).length === 0) return [...packages];
+  return packages.map((p) => {
+    const o = licenses[`${p.name}@${p.version}`] ?? licenses[p.name];
+    return o ? { ...p, license: o.license, licenseSource: 'manual' as const } : p;
+  });
 }
 
 export class DependenciesError extends Error {
@@ -1896,19 +1918,19 @@ export function loadDependenciesNotes(
 ): DependenciesNotes {
   const filePath = path.join(path.resolve(packageDir), NOTES_DIRNAME, DEPENDENCIES_NOTES_FILENAME);
   if (!fs.existsSync(filePath)) {
-    return { purposes: {}, exceptions: {} };
+    return { purposes: {}, exceptions: {}, licenses: {} };
   }
   let raw: unknown;
   try {
     const content = fs.readFileSync(filePath, 'utf8');
-    if (!content.trim()) return { purposes: {}, exceptions: {} };
+    if (!content.trim()) return { purposes: {}, exceptions: {}, licenses: {} };
     raw = YAML.parse(content);
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     throw new DependenciesError(getStrings(locale).dependencies.invalidNotesFile(filePath, msg));
   }
   if (raw === null || raw === undefined) {
-    return { purposes: {}, exceptions: {} };
+    return { purposes: {}, exceptions: {}, licenses: {} };
   }
   const parsed = dependenciesNotesSchema.safeParse(raw);
   if (!parsed.success) {

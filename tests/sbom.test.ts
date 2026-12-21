@@ -8,7 +8,7 @@ import { runCli, type CliIo } from '../src/commands.js';
 import { extractDependencies, loadDependenciesData } from '../src/dependencies.js';
 import { detectRepoFacts } from '../src/init-detect.js';
 import { loadPackage } from '../src/manifest.js';
-import { detectSbomRecommendations, formatSbomRecommendations } from '../src/sbom-hints.js';
+import { detectSbomRecommendations, formatSbomRecommendations, kitRoot, resolveSbomCommand } from '../src/sbom-hints.js';
 import { parsePurl, parseSbomFile, SbomError } from '../src/sbom.js';
 import { runSync } from '../src/sync.js';
 
@@ -338,6 +338,27 @@ describe('handover sync with dependencies.sbom', () => {
     expect(loadDependenciesData(pkgDir)?.packages.map((p) => p.name).sort()).toEqual(['mystery', 'requests', 'urllib3']);
   });
 
+  it('replaces {kit} with the installed package root and writes data/sbom.spdx.json and data/sbom.cdx.json', async () => {
+    const { repoDir, commit } = initRepo({ 'build.gradle.kts': '// gradle' });
+    const pkgDir = path.join(repoDir, 'docs', 'handover');
+    const src = path.join(FIX, 'cyclonedx-python.json').replace(/\\/g, '/');
+    // The init script must exist under {kit}; the command copies the fixture only when it does.
+    const script = `const fs=require('fs');const k=process.argv[1];if(!fs.existsSync(k+'/scripts/cyclonedx-init.gradle'))process.exit(4);fs.copyFileSync(${JSON.stringify(src)}, 'build/gen.json')`;
+    fs.mkdirSync(path.join(repoDir, 'build'), { recursive: true });
+    writeManifest(
+      pkgDir,
+      commit,
+      `dependencies:\n  sbom: build/gen.json\n  sbomCommand: ["node", "-e", ${JSON.stringify(script)}, "{kit}"]\n`,
+    );
+    const io = capture();
+    expect(await runSync(syncOpts(pkgDir, io))).toBe(0);
+    expect(io.errors).toEqual([]);
+    const spdx = JSON.parse(fs.readFileSync(path.join(pkgDir, 'data', 'sbom.spdx.json'), 'utf8'));
+    expect(spdx.spdxVersion).toBe('SPDX-2.3');
+    const cdx = JSON.parse(fs.readFileSync(path.join(pkgDir, 'data', 'sbom.cdx.json'), 'utf8'));
+    expect(cdx.bomFormat).toBe('CycloneDX');
+  });
+
   it('fails with the command output reason when sbomCommand fails, and when the file is missing', async () => {
     const { repoDir, commit } = initRepo({ 'build.gradle.kts': '// gradle' });
     const pkgDir = path.join(repoDir, 'docs', 'handover');
@@ -363,6 +384,28 @@ describe('handover sync with dependencies.sbom', () => {
     expect(out).toContain('cyclonedx-init.gradle');
     expect(out).toContain('build/reports/cyclonedx/bom.json');
     expect(out).toContain('dependencies.sbom');
+  });
+});
+
+describe('resolveSbomCommand', () => {
+  it('replaces {kit} in every argument and picks the platform Gradle wrapper', () => {
+    const argv = ['gradlew', '--init-script', '{kit}/scripts/cyclonedx-init.gradle', 'cyclonedxBom'];
+    const win = resolveSbomCommand(argv, 'C:/proj', 'win32', 'D:\\kit');
+    expect(win[0]).toBe(path.join('C:/proj', 'gradlew.bat'));
+    expect(win[2]).toBe('D:/kit/scripts/cyclonedx-init.gradle');
+    const nix = resolveSbomCommand(['./gradlew', '{kit}/x'], '/p', 'linux', '/opt/kit');
+    expect(nix).toEqual(['./gradlew', '/opt/kit/x']);
+    // Single string = shell line: only {kit} is replaced, the wrapper is not touched.
+    expect(resolveSbomCommand(['gradlew {kit}/a'], '/p', 'linux', '/k')).toEqual(['gradlew /k/a']);
+    expect(resolveSbomCommand(['node', '-v'], '/p', 'win32', '/k')).toEqual(['node', '-v']);
+    expect(fs.existsSync(path.join(kitRoot(), 'scripts', 'cyclonedx-init.gradle'))).toBe(true);
+  });
+
+  it('suggests the portable argv with {kit} and the gradlew placeholder', () => {
+    const { repoDir } = initRepo({ 'build.gradle.kts': '', gradlew: '' });
+    const rec = detectSbomRecommendations(repoDir).find((r) => r.ecosystem.startsWith('Gradle'))!;
+    expect(rec.sbomCommand).toEqual(['gradlew', '--init-script', '{kit}/scripts/cyclonedx-init.gradle', 'cyclonedxBom']);
+    expect(formatSbomRecommendations([rec], 'en').join('\n')).toContain('"{kit}/scripts/cyclonedx-init.gradle"');
   });
 });
 

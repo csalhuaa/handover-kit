@@ -5,6 +5,7 @@ import {
   isSkippedOptional,
   licenseMatchesAny,
   lookupPackagePurpose,
+  applyLicenseOverrides,
   type DependenciesData,
   type DependenciesNotes,
 } from './dependencies.js';
@@ -1248,7 +1249,7 @@ export function resolveDataBlocks(
         pushError(block, bStrings.errors.invalidDepsArg(block.raw));
         continue;
       }
-      const allPackages = context.dependencies?.packages ?? [];
+      const allPackages = applyLicenseOverrides(context.dependencies?.packages ?? [], context.dependencyNotes?.licenses);
       const skippedOptionalCount = allPackages.filter(isSkippedOptional).length;
       const excludedWorkspaces = context.dependencies?.excludedWorkspaces ?? [];
       const installedPackages = allPackages.filter((p) => !isSkippedOptional(p));
@@ -1312,21 +1313,18 @@ export function resolveDataBlocks(
 
       if (parsedArgs.kind === 'direct') {
         const directPkgs = packages.filter(isDirect);
-        const rows = directPkgs.map((p) => [
-          p.name,
-          p.version,
-          p.license,
-          p.workspaces.length > 0 ? p.workspaces.join(', ') : '—',
-          lookupPackagePurpose(purposes, p.name, p.version) || '—',
-        ]);
-        expanded.push(
-          table(
-            block.line,
-            bStrings.captions.depsDirect,
-            bStrings.headers.depsDirect,
-            rows,
-          ),
-        );
+        // Workspaces only make sense for monorepos: omit the column when no row has one (e.g. a Gradle SBOM).
+        const withWorkspaces = directPkgs.some((p) => p.workspaces.length > 0);
+        const rows = directPkgs.map((p) => {
+          const purpose = lookupPackagePurpose(purposes, p.name, p.version) || '—';
+          return withWorkspaces
+            ? [p.name, p.version, p.license, p.workspaces.length > 0 ? p.workspaces.join(', ') : '—', purpose]
+            : [p.name, p.version, p.license, purpose];
+        });
+        const headers = withWorkspaces
+          ? [...bStrings.headers.depsDirect]
+          : bStrings.headers.depsDirect.filter((_, i) => i !== 3);
+        expanded.push(table(block.line, bStrings.captions.depsDirect, headers, rows));
         continue;
       }
 

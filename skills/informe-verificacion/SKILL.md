@@ -13,7 +13,7 @@ It is part of the delivery package (skill `entrega`). Write it after the user ma
 
 | Source | How it enters the report |
 |---|---|
-| Automated test suites | `handover test <nombre> --report <archivo> -- <comando...>` (runs the suite itself, tied to the delivered commit; preferred) or `handover results import <nombre> <archivo>` from the delivered commit, with no uncommitted changes. Cited with `[[PRUEBAS]]` and `{{results.<nombre>.*}}`. Never write test counts by hand. |
+| Automated test suites | `handover test <nombre> --report <archivo|carpeta|glob> -- <comando...>` (runs the suite itself, tied to the delivered commit; preferred) or `handover results import <nombre> <archivo>` from the delivered commit, with no uncommitted changes. Cited with `[[PRUEBAS]]` and `{{results.<nombre>.*}}`. Never write test counts by hand. |
 | Manual verification by role | The tour of the application made for the user manual: each role, each main flow, the result. |
 | Deployment and operation | The table of verified procedures in the deployment manual (skill `manual-despliegue`): what was run, what deviated, what is pending. It goes into section 4.4 of the template as a procedure / result / evidence table. |
 | Findings | `findings.yaml`, cited with `[[HALLAZGOS estado=todos]]` and `{{findings.*}}`. A finding confirmed by execution carries `verified: { date, method }`. |

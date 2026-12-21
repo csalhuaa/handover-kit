@@ -234,18 +234,21 @@ function createTextRunsWithSymbolFont(base: IRunOptions & { text: string }): Tex
 
 /**
  * Long identifiers (`documentos_transiciones`, `public.audit_log`) have no break opportunity, so Word
- * splits them mid-word in narrow table cells. A zero-width space after `_` and `.` lets the line wrap
+ * splits them mid-word in narrow table cells. A zero-width space after `_`, `.` and `:` (Maven group:artifact) lets the line wrap
  * there. Only the docx runs carry it: the document text, lint and check never see it.
  */
 const IDENT_MIN_LENGTH = 10;
 // Plain identifiers only (letters, digits, `_`, `.`): emails, URLs and paths keep their text untouched.
 const IDENT_RE = /^[A-Za-z][A-Za-z0-9_.]*[A-Za-z0-9]$/;
+// Maven coordinates (group:artifact): break only after `.` and `:`, never inside the hyphenated artifact name.
+const MAVEN_RE = /^[A-Za-z][A-Za-z0-9_.-]*:[A-Za-z0-9_.-]*[A-Za-z0-9]$/;
 export function allowIdentifierBreaks(text: string): string {
-  return text.replace(/\S+/g, (word) =>
-    word.length >= IDENT_MIN_LENGTH && IDENT_RE.test(word)
-      ? word.replace(/([_.])(?=[A-Za-z0-9])/g, '$1\u200B')
-      : word,
-  );
+  return text.replace(/\S+/g, (word) => {
+    if (word.length < IDENT_MIN_LENGTH) return word;
+    if (IDENT_RE.test(word)) return word.replace(/([_.])(?=[A-Za-z0-9])/g, '$1\u200B');
+    if (MAVEN_RE.test(word)) return word.replace(/([.:])(?=[A-Za-z0-9])/g, '$1\u200B');
+    return word;
+  });
 }
 
 function breakableInlines(inlines: InlineNode[]): InlineNode[] {

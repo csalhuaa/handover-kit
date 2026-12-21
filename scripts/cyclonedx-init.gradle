@@ -18,12 +18,17 @@ rootProject {
     apply plugin: CyclonedxPlugin
 }
 
-// Marca como "test" (propiedad cdx:maven:package:test) las dependencias que solo llegan por configuraciones de
-// prueba (p. ej. testImplementation, androidTestImplementation), para que handover las clasifique como dev.
+// Clasifica como "test" (propiedad cdx:maven:package:test, que handover lee como dev) todo lo que NO llega por un
+// classpath de produccion: solo cuentan como produccion `runtimeClasspath` / `compileClasspath` y sus variantes
+// release (`releaseRuntimeClasspath`, `<flavor>ReleaseCompileClasspath`) o jvm (Kotlin Multiplatform). Asi ksp*, kapt*,
+// annotationProcessor*, kotlinCompilerPluginClasspath*, lintChecks*, debug*/*Debug*, y los de test/androidTest
+// (room-compiler, ui-tooling, ui-test-manifest...) quedan como dev. Una dependencia es prod si llega por AL MENOS una
+// configuracion de produccion (testConfigs: "marcada test solo si TODAS sus configuraciones coinciden").
+// Las expresiones se comparan completas (String.matches), segun el README del plugin 3.x.
 allprojects {
     tasks.configureEach { task ->
         if (task.name == 'cyclonedxDirectBom') {
-            task.testConfigs = ['(?i).*test.*']
+            task.testConfigs = ['(?i)(?![a-z0-9]*release(?:runtime|compile)classpath$|jvm(?:runtime|compile)classpath$|(?:runtime|compile)classpath$).*']
         }
     }
 }

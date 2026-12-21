@@ -16,6 +16,7 @@ import {
   isAttentionLicense,
   isSkippedOptional,
   lookupPackagePurpose,
+  applyLicenseOverrides,
   mostlyUnlicensed,
   NOTES_DIRNAME,
   type DependenciesData,
@@ -452,7 +453,7 @@ function inspectDependencies(
     }
   }
 
-  let notes: DependenciesNotes = { purposes: {}, exceptions: {} };
+  let notes: DependenciesNotes = { purposes: {}, exceptions: {}, licenses: {} };
   if (preloadedNotes !== undefined) {
     notes = preloadedNotes;
   } else {
@@ -907,7 +908,7 @@ export async function checkPackage(options: CheckPackageOptions): Promise<CheckR
           options.pkgData?.dependencies,
           options.pkgData?.dependencyNotes,
         )
-      : { data: null, notes: { purposes: {}, exceptions: {} }, issues: [] as CheckIssue[] };
+      : { data: null, notes: { purposes: {}, exceptions: {}, licenses: {} }, issues: [] as CheckIssue[] };
 
   issues.push(...findingsState.issues, ...resultsState.issues, ...depsState.issues);
 
@@ -1082,8 +1083,10 @@ export async function checkPackage(options: CheckPackageOptions): Promise<CheckR
       }
 
       const attentionList = pkg.manifest.dependencies?.attention ?? DEFAULT_ATTENTION_LICENSES;
+      // Data imported from an SBOM (no lockfile): the generator could not read the license, installing node_modules does not help.
+      const fromSbom = (d.source.sbom?.length ?? 0) > 0 && d.source.lockfiles.length === 0;
       const noAssertionByWorkspace = new Map<string, string[]>();
-      for (const dep of d.packages) {
+      for (const dep of applyLicenseOverrides(d.packages, depsState.notes.licenses)) {
         if (dep.dev || isSkippedOptional(dep)) continue;
         if (dep.direct && !lookupPackagePurpose(depsState.notes.purposes, dep.name, dep.version)) {
           issues.push({
@@ -1119,7 +1122,7 @@ export async function checkPackage(options: CheckPackageOptions): Promise<CheckR
           level: 'warning',
           area: 'dependencies',
           file: DEPENDENCIES_REL_PATH,
-          message: cStrings.depsNoAssertion(ws, names.length, names.slice(0, 5)),
+          message: cStrings.depsNoAssertion(ws, names.length, names.slice(0, 5), fromSbom),
         });
       }
     }

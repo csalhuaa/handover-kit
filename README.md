@@ -96,6 +96,8 @@ Copia la carpeta `skills/` dentro del directorio de skills de tu agente. Cada sk
    handover results import backend junit.xml --commit <sha>
    ```
 
+   `results import` y `handover test --report` aceptan un archivo, una **carpeta** o un **glob** (`build/test-results/testDebugUnitTest` o `"build/test-results/**/TEST-*.xml"`): Gradle escribe un `TEST-*.xml` por clase y handover los suma (`files` = número de suites). Con `handover test`, los archivos anteriores al inicio de la ejecución se ignoran con un aviso (y si todos son antiguos, falla).
+
    **Recomendado: deja que `handover test` ejecute las pruebas.** Así la procedencia es real y no depende de un archivo importado a mano: el comando exige que el árbol de trabajo esté limpio fuera de `docs/handover/` (o `--allow-dirty`, que marca el resultado como dirty), ejecuta tu comando mostrando su salida, y al terminar importa el informe que escribió, atado al commit actual (`HEAD`):
 
    ```bash
@@ -160,7 +162,7 @@ dependencies:
   attention: [GPL-3.0-only]
   exclude: [apps/mobile]
   sbom: build/reports/cyclonedx/bom.json   # SBOM CycloneDX o SPDX (JSON), relativo al repositorio; una ruta o una lista
-  sbomCommand: "./gradlew --init-script <ruta>/cyclonedx-init.gradle cyclonedxBom"   # lo ejecuta `handover sync` en el repositorio antes de leer el SBOM (texto = línea de shell; lista = argv sin shell)
+  sbomCommand: ["gradlew", "--init-script", "{kit}/scripts/cyclonedx-init.gradle", "cyclonedxBom"]   # lo ejecuta `handover sync` en el repositorio antes de leer el SBOM (texto = línea de shell; lista = argv sin shell). {kit} = carpeta del paquete instalado; `gradlew` elige gradlew.bat (Windows) o ./gradlew
 schema:
   engine: pglite                # pglite (defecto) | docker | url | sqlite | mysql
   migrate: "npx prisma migrate deploy"   # comando propio del proyecto (postgres, mysql con contenedor)

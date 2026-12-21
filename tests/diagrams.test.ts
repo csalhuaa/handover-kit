@@ -583,6 +583,8 @@ describe('diagrams in build, check and the diagrams command', () => {
   it('allows line breaks inside long identifiers only (zero-width space), leaving emails and short words alone', () => {
     expect(allowIdentifierBreaks('documentos_transiciones')).toBe('documentos_\u200Btransiciones');
     expect(allowIdentifierBreaks('public.audit_log_entries')).toBe('public.\u200Baudit_\u200Blog_\u200Bentries');
+    expect(allowIdentifierBreaks('androidx.compose.ui:ui-tooling-preview')).toBe('androidx.\u200Bcompose.\u200Bui:\u200Bui-tooling-preview');
+    expect(allowIdentifierBreaks('Apache-2.0 AGPL-3.0-only')).toBe('Apache-2.0 AGPL-3.0-only');
     expect(allowIdentifierBreaks('soporte@example.invalid')).toBe('soporte@example.invalid');
     expect(allowIdentifierBreaks('user_id texto normal')).toBe('user_id texto normal');
     expect(allowIdentifierBreaks('documentos_transiciones').replace(/\u200B/g, '')).toBe('documentos_transiciones');

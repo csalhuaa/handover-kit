@@ -1100,7 +1100,7 @@ function loadPackageData(pkg: LoadedPackage): {
       findings: [],
       results: [],
       dependencies: null,
-      dependencyNotes: { purposes: {}, exceptions: {} },
+      dependencyNotes: { purposes: {}, exceptions: {}, licenses: {} },
     };
   }
   const findings = loadFindings(path.join(pkg.dir, FINDINGS_FILENAME), pkg.config.locale);
@@ -1966,6 +1966,7 @@ export async function runTest(args: string[], deps: CliDeps = {}): Promise<numbe
     allowDirty,
     locale: pkg.config.locale,
     onStart: (line, where) => io.log(strings.testStarting(line, where)),
+    onWarn: (m) => io.warn(m),
   });
 
   io.log(

@@ -7,7 +7,7 @@ import { readGitInfo, sameCodeTree, type GitInfo } from './git.js';
 import { getStrings } from './i18n.js';
 import type { LoadedPackage } from './manifest.js';
 import { loadAllResults, runCommand } from './results.js';
-import { detectSbomRecommendations, formatSbomRecommendations } from './sbom-hints.js';
+import { detectSbomRecommendations, formatSbomRecommendations, resolveSbomCommand } from './sbom-hints.js';
 import { extractSchema, loadSchemaData, schemaNeedsDocker, SCHEMA_REL_PATH } from './schema.js';
 
 export const SYNC_EXTRACTORS = ['dependencies', 'schema', 'api'] as const;
@@ -285,7 +285,7 @@ export async function runSync(options: SyncOptions): Promise<number> {
           if (sbomCmd) {
             const shown = sbomCmd.length === 1 ? sbomCmd[0] : sbomCmd.join(' ');
             options.log(`dependencies: ${shown}`);
-            const run = await runCommand(sbomCmd, repoDir);
+            const run = await runCommand(resolveSbomCommand(sbomCmd, repoDir), repoDir);
             if (run.error || run.exitCode !== 0) {
               throw new DependenciesError(
                 dStrings.sbomCommandFailed(shown, run.error ? run.error.message : `exit ${run.exitCode}`),
@@ -303,6 +303,8 @@ export async function runSync(options: SyncOptions): Promise<number> {
             productVersion: manifest.delivery.product.version,
             excludeWorkspaces: manifest.dependencies?.exclude,
             sbomFiles,
+            spdxPath: path.join(packageDir, 'data', 'sbom.spdx.json'),
+            cyclonedxPath: path.join(packageDir, 'data', 'sbom.cdx.json'),
           });
           if (res.sbomWithoutGraph.length > 0) options.warn(dStrings.sbomNoGraphNotice(res.sbomWithoutGraph));
           if (res.summary.nodeModulesMissing && mostlyUnlicensed(res.data)) {

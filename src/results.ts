@@ -460,10 +460,109 @@ export function readGitInfo(
   }
 }
 
+const GLOB_CHARS = /[*?]/;
+
+function globToRegExp(pattern: string): RegExp {
+  let re = '';
+  for (let i = 0; i < pattern.length; i++) {
+    const c = pattern[i];
+    if (c === '*') {
+      if (pattern[i + 1] === '*') {
+        i++;
+        if (pattern[i + 1] === '/') {
+          i++;
+          re += '(?:.*/)?';
+        } else {
+          re += '.*';
+        }
+      } else {
+        re += '[^/]*';
+      }
+    } else if (c === '?') {
+      re += '[^/]';
+    } else {
+      re += c.replace(/[.+^${}()|[\]\\]/g, '\\$&');
+    }
+  }
+  return new RegExp(`^${re}$`);
+}
+
+function walkFiles(dir: string): string[] {
+  const out: string[] = [];
+  let entries: fs.Dirent[] = [];
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return out;
+  }
+  for (const e of entries) {
+    const full = path.join(dir, e.name);
+    if (e.isDirectory()) out.push(...walkFiles(full));
+    else if (e.isFile()) out.push(full);
+  }
+  return out;
+}
+
+/**
+ * Resolves a report specification to files: a plain file, a directory (every `.xml` file below it,
+ * for example Gradle's build/test-results/<task>/TEST-*.xml) or a glob (`*`, `?`, `**`).
+ * Returns absolute paths, sorted; an empty list when nothing matches.
+ */
+export function resolveReportFiles(spec: string, cwd: string = process.cwd()): string[] {
+  const abs = path.resolve(cwd, spec);
+  if (!GLOB_CHARS.test(spec)) {
+    try {
+      const st = fs.statSync(abs);
+      if (st.isFile()) return [abs];
+      if (st.isDirectory()) {
+        return walkFiles(abs).filter((f) => f.toLowerCase().endsWith('.xml')).sort();
+      }
+    } catch {
+      // not found
+    }
+    return [];
+  }
+  const norm = abs.replace(/\\/g, '/');
+  const parts = norm.split('/');
+  const firstGlob = parts.findIndex((seg) => GLOB_CHARS.test(seg));
+  const baseDir = parts.slice(0, firstGlob).join('/') || '/';
+  const rest = parts.slice(firstGlob).join('/');
+  const re = globToRegExp(rest);
+  return walkFiles(baseDir.length === 2 && baseDir.endsWith(':') ? `${baseDir}/` : baseDir)
+    .filter((f) => re.test(path.relative(baseDir, f).replace(/\\/g, '/')))
+    .sort();
+}
+
+/** Parses one or several report files; several JUnit files are aggregated (counts summed, files = number of suites). */
+export function parseTestResultFiles(files: string[], label: string, locale: Locale = 'es'): ParsedTestCounts {
+  if (files.length === 1) return parseTestResults(fs.readFileSync(files[0], 'utf8'), label, locale);
+  const parts = files.map((f) => parseTestResults(fs.readFileSync(f, 'utf8'), path.basename(f), locale));
+  if (parts.some((c) => c.format !== 'junit')) {
+    throw new ResultsError(getStrings(locale).results.unsupportedFormat(label));
+  }
+  const sum = (pick: (c: ParsedTestCounts) => number | undefined): number =>
+    parts.reduce((n, c) => n + (pick(c) ?? 0), 0);
+  const hasTime = parts.some((c) => c.durationMs !== undefined);
+  const suiteErrors = sum((c) => c.suiteErrors);
+  return {
+    format: 'junit',
+    total: sum((c) => c.total),
+    passed: sum((c) => c.passed),
+    failed: sum((c) => c.failed),
+    skipped: sum((c) => c.skipped),
+    files: sum((c) => c.files),
+    ...(hasTime ? { durationMs: sum((c) => c.durationMs) } : {}),
+    ...(suiteErrors > 0 ? { suiteErrors } : {}),
+  };
+}
+
 export interface ImportTestResultsOptions {
   packageDir: string;
   name: string;
+  /** Report file, directory of JUnit XML files, or glob (relative paths resolve against the current directory). */
   filePath: string;
+  /** Already resolved report files (skips resolving `filePath`; used by `handover test` after the freshness check). */
+  files?: string[];
   repoDir: string;
   locale?: Locale;
   importedAt?: string;
@@ -491,13 +590,15 @@ export function importTestResults(
   }
 
   const resolvedFile = path.resolve(options.filePath);
-  if (!fs.existsSync(resolvedFile) || !fs.statSync(resolvedFile).isFile()) {
+  const reportFiles = options.files ?? resolveReportFiles(options.filePath);
+  if (reportFiles.length === 0) {
     throw new ResultsError(rStrings.fileNotFound(resolvedFile));
   }
-
-  const content = fs.readFileSync(resolvedFile, 'utf8');
-  const sourceFile = path.basename(resolvedFile);
-  const counts = parseTestResults(content, sourceFile, locale);
+  const isSingleFile = reportFiles.length === 1 && !GLOB_CHARS.test(options.filePath) && reportFiles[0] === resolvedFile;
+  const sourceFile = isSingleFile
+    ? path.basename(resolvedFile)
+    : `${path.basename(resolvedFile) || resolvedFile}${GLOB_CHARS.test(options.filePath) ? '' : '/'} (${reportFiles.length} files)`;
+  const counts = parseTestResultFiles(reportFiles, sourceFile, locale);
   let git: { commit: string; dirty: boolean; dirtyFiles?: string[] };
   if (options.git) {
     git = options.git;
@@ -604,6 +705,8 @@ export interface RunTestCommandOptions {
   locale?: Locale;
   /** Called with the command line right before it starts. */
   onStart?: (commandLine: string, cwd: string) => void;
+  /** Called with warnings (for example stale report files that were ignored). */
+  onWarn?: (message: string) => void;
 }
 
 export interface RunTestCommandResult {
@@ -732,7 +835,7 @@ export async function runTestCommand(options: RunTestCommandOptions): Promise<Ru
   const commandLine = formatCommandLine(options.command);
   options.onStart?.(commandLine, cwd);
 
-  fs.mkdirSync(path.dirname(reportPath), { recursive: true });
+  if (!GLOB_CHARS.test(options.report)) fs.mkdirSync(path.dirname(reportPath), { recursive: true });
 
   const started = Date.now();
   const startedAt = new Date(started).toISOString();
@@ -740,12 +843,13 @@ export async function runTestCommand(options: RunTestCommandOptions): Promise<Ru
   if (run.error) throw new ResultsError(rStrings.testSpawnError(run.error.message));
   const durationMs = Date.now() - started;
 
-  // Only a report written by this run counts: a stale file from an earlier run is not evidence.
-  const fresh =
-    fs.existsSync(reportPath) &&
-    fs.statSync(reportPath).isFile() &&
-    fs.statSync(reportPath).mtimeMs >= started - 2000;
-  if (!fresh) throw new ResultsError(rStrings.testReportMissing(reportPath, run.exitCode, cwd));
+  // Only reports written by this run count: a stale file from an earlier run is not evidence.
+  const found = resolveReportFiles(options.report, cwd);
+  const fresh = found.filter((f) => fs.statSync(f).mtimeMs >= started - 2000);
+  if (fresh.length === 0) throw new ResultsError(rStrings.testReportMissing(reportPath, run.exitCode, cwd));
+  if (fresh.length < found.length) {
+    options.onWarn?.(rStrings.testStaleReportsIgnored(found.length - fresh.length, reportPath));
+  }
 
   const after = readGitInfo(repoDir, locale).commit;
   if (after !== git.commit) {
@@ -756,6 +860,7 @@ export async function runTestCommand(options: RunTestCommandOptions): Promise<Ru
     packageDir: options.packageDir,
     name: options.name,
     filePath: reportPath,
+    files: fresh,
     repoDir,
     locale,
     git,

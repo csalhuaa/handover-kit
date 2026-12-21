@@ -128,9 +128,10 @@ function detectHints(repoDir: string): string[] {
   if (!['pnpm-lock.yaml', 'package-lock.json', 'yarn.lock'].some(has)) {
     for (const rec of detectSbomRecommendations(repoDir)) {
       const gen = rec.commands[rec.commands.length - 1].replace(/\s+#.*$/, '');
-      hints.push(
-        `${rec.detected[0]} presente (${rec.ecosystem}; dependencias vía SBOM: ejecute \`${gen}\` y configure dependencies.sbom: ${rec.output})`,
-      );
+      const how = rec.sbomCommand
+        ? `configure dependencies.sbomCommand: ${JSON.stringify(rec.sbomCommand)} y dependencies.sbom: ${rec.output}`
+        : `ejecute \`${gen}\` y configure dependencies.sbom: ${rec.output}`;
+      hints.push(`${rec.detected[0]} presente (${rec.ecosystem}; dependencias vía SBOM: ${how})`);
     }
   }
 

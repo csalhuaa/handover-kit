@@ -108,6 +108,7 @@ export interface ResultsStrings {
   testReportRequired: string;
   testDirtyTree: (files: string[]) => string;
   testReportMissing: (report: string, exitCode: number | null, cwd: string) => string;
+  testStaleReportsIgnored: (count: number, report: string) => string;
   suiteErrorsWarning: (count: number) => string;
   testHeadChanged: (before: string, after: string) => string;
   testStarting: (command: string, cwd: string) => string;
@@ -276,7 +277,7 @@ export interface CheckStrings {
   depsNotesInvalid: (details: string) => string;
   depsMissingPurpose: (pkgName: string, version: string) => string;
   depsAttentionLicense: (pkgName: string, version: string, license: string) => string;
-  depsNoAssertion: (workspace: string, count: number, names: string[]) => string;
+  depsNoAssertion: (workspace: string, count: number, names: string[], fromSbom?: boolean) => string;
   schemaUndescribed: (table: string, count: number, columns: string[]) => string;
   schemaNoteUnknownTable: (table: string) => string;
   schemaNoteAmbiguousTable: (table: string) => string;
@@ -693,13 +694,15 @@ const STRINGS: Record<Locale, I18nStrings> = {
       imported: (name, format, outPath, { total, passed, failed, skipped }, commit, dirty) =>
         `Importado "${name}" (${format}) -> ${outPath} (${total} total, ${passed} aprobadas, ${failed} fallidas, ${skipped} omitidas · commit ${commit}${dirty ? ' · cambios sin confirmar' : ''})`,
       testUsage:
-        'Uso: handover test <nombre> --report <archivo> [--allow-dirty] [--cwd <ruta>] [--dir docs/handover] -- <comando...>',
+        'Uso: handover test <nombre> --report <archivo|carpeta|glob> [--allow-dirty] [--cwd <ruta>] [--dir docs/handover] -- <comando...>',
       testCommandRequired:
         'Falta el comando de pruebas. Escríbalo después de "--", por ejemplo: handover test api --report reports/junit.xml -- pnpm test',
       testReportRequired:
         'Falta --report <archivo>: el comando de pruebas debe escribir un informe JUnit/Vitest/Jest/Playwright y se indica aquí su ruta.',
       testDirtyTree: (files) =>
         `El árbol de trabajo tiene cambios fuera de docs/handover${files.length > 0 ? `: ${files.join(', ')}` : ''}. Confirme los cambios para que las pruebas queden atadas a un commit, o use --allow-dirty (el resultado quedará marcado como dirty).`,
+      testStaleReportsIgnored: (count, report) =>
+        `Se ignoraron ${count} archivo(s) de ${report} anteriores a esta ejecución (informes antiguos, no son evidencia de esta corrida).`,
       testReportMissing: (report, exitCode, cwd) =>
         `El comando terminó${exitCode === null ? '' : ` con código ${exitCode}`} sin generar el informe ${report}. Revise que el comando escriba el informe en esa ruta. --report se resuelve respecto a --cwd (o a la raíz del repositorio); aquí es ${cwd}. Si el informe se escribe en otro directorio, use --cwd <dir>.`,
       suiteErrorsWarning: (count) =>
@@ -926,8 +929,12 @@ const STRINGS: Record<Locale, I18nStrings> = {
         `La dependencia directa de producción "${pkgName}" (${version}) no tiene propósito en docs/handover/notes/dependencies.yaml.`,
       depsAttentionLicense: (pkgName, version, license) =>
         `La dependencia "${pkgName}" (${version}) tiene licencia de atención "${license}" sin justificación en docs/handover/notes/dependencies.yaml.`,
-      depsNoAssertion: (workspace, count, names) =>
-        `${count} dependencia(s) de producción de "${workspace}" tienen licencia indeterminada (NOASSERTION): ${names.join(', ')}${count > names.length ? '…' : ''}. Instale las dependencias (pnpm install / npm ci / yarn install) y vuelva a ejecutar handover sync, o declare la licencia en notes/dependencies.yaml.`,
+      depsNoAssertion: (workspace, count, names, fromSbom) =>
+        `${count} dependencia(s) de producción de "${workspace}" tienen licencia indeterminada (NOASSERTION): ${names.join(', ')}${count > names.length ? '…' : ''}. ${
+          fromSbom
+            ? 'El generador del SBOM no pudo leer la licencia (por ejemplo, el POM no se pudo descargar): confírmela en la fuente del paquete y regístrela en notes/dependencies.yaml (licenses: "nombre@versión": { license, source }).'
+            : 'Instale las dependencias (pnpm install / npm ci / yarn install) y vuelva a ejecutar handover sync, o registre la licencia en notes/dependencies.yaml (licenses: "nombre@versión": { license, source }).'
+        }`,
       schemaUndescribed: (table, count, columns) =>
         `La tabla "${table}" tiene ${count} columna(s) sin descripción: ${columns.slice(0, 5).join(', ')}${columns.length > 5 ? '…' : ''}. Descríbalas en docs/handover/notes/schema.yaml o márquelas en undocumented.`,
       apiMissing:
@@ -1347,7 +1354,7 @@ Comandos:
                                                             Ejecuta las recetas de captura
   results import <nombre> <archivo> [--commit <sha>] [--dir docs/handover]
                                                             Importa resumen de pruebas (JUnit/Vitest/Jest/Playwright)
-  test <nombre> --report <archivo> [--allow-dirty] [--cwd <ruta>] [--dir docs/handover] -- <comando...>
+  test <nombre> --report <archivo|carpeta|glob> [--allow-dirty] [--cwd <ruta>] [--dir docs/handover] -- <comando...>
                                                             Ejecuta las pruebas del proyecto y registra el resultado atado al commit
   sync [--only <extractores>] [--skip <extractores>] [--force] [--dry-run] [--dir docs/handover]
                                                             Extrae/actualiza dependencies, schema y api solo lo que cambió
@@ -1479,13 +1486,15 @@ Comandos:
       imported: (name, format, outPath, { total, passed, failed, skipped }, commit, dirty) =>
         `Imported "${name}" (${format}) -> ${outPath} (${total} total, ${passed} passed, ${failed} failed, ${skipped} skipped · commit ${commit}${dirty ? ' · dirty' : ''})`,
       testUsage:
-        'Usage: handover test <name> --report <file> [--allow-dirty] [--cwd <path>] [--dir docs/handover] -- <command...>',
+        'Usage: handover test <name> --report <file|dir|glob> [--allow-dirty] [--cwd <path>] [--dir docs/handover] -- <command...>',
       testCommandRequired:
         'Missing test command. Put it after "--", for example: handover test api --report reports/junit.xml -- pnpm test',
       testReportRequired:
         'Missing --report <file>: the test command must write a JUnit/Vitest/Jest/Playwright report and its path is given here.',
       testDirtyTree: (files) =>
         `The working tree has changes outside docs/handover${files.length > 0 ? `: ${files.join(', ')}` : ''}. Commit them so the tests are tied to a commit, or use --allow-dirty (the result will be marked dirty).`,
+      testStaleReportsIgnored: (count, report) =>
+        `Ignored ${count} file(s) of ${report} older than this run (stale reports are not evidence of this run).`,
       testReportMissing: (report, exitCode, cwd) =>
         `The command finished${exitCode === null ? '' : ` with exit code ${exitCode}`} without writing the report ${report}. Check that it writes the report at that path. --report is resolved relative to --cwd (or the repository root); here that is ${cwd}. If the report is written elsewhere, use --cwd <dir>.`,
       suiteErrorsWarning: (count) =>
@@ -1712,8 +1721,12 @@ Comandos:
         `Direct production dependency "${pkgName}" (${version}) is missing a purpose in docs/handover/notes/dependencies.yaml.`,
       depsAttentionLicense: (pkgName, version, license) =>
         `Dependency "${pkgName}" (${version}) uses attention license "${license}" without justification in docs/handover/notes/dependencies.yaml.`,
-      depsNoAssertion: (workspace, count, names) =>
-        `${count} production ${count === 1 ? 'dependency' : 'dependencies'} of "${workspace}" ${count === 1 ? 'has' : 'have'} an undetermined license (NOASSERTION): ${names.join(', ')}${count > names.length ? '…' : ''}. Install the dependencies (pnpm install / npm ci / yarn install) and re-run handover sync, or declare the license in notes/dependencies.yaml.`,
+      depsNoAssertion: (workspace, count, names, fromSbom) =>
+        `${count} production ${count === 1 ? 'dependency' : 'dependencies'} of "${workspace}" ${count === 1 ? 'has' : 'have'} an undetermined license (NOASSERTION): ${names.join(', ')}${count > names.length ? '…' : ''}. ${
+          fromSbom
+            ? 'The SBOM generator could not read the license (e.g. the POM could not be downloaded): confirm it from the package source and record it in notes/dependencies.yaml (licenses: "name@version": { license, source }).'
+            : 'Install the dependencies (pnpm install / npm ci / yarn install) and re-run handover sync, or record the license in notes/dependencies.yaml (licenses: "name@version": { license, source }).'
+        }`,
       schemaUndescribed: (table, count, columns) =>
         `Table "${table}" has ${count} column(s) without a description: ${columns.slice(0, 5).join(', ')}${columns.length > 5 ? '…' : ''}. Describe them in docs/handover/notes/schema.yaml or list them in undocumented.`,
       apiMissing:
@@ -2133,7 +2146,7 @@ Commands:
                                                             Run Playwright capture recipes
   results import <name> <file> [--commit <sha>] [--dir docs/handover]
                                                             Import test summary (JUnit/Vitest/Jest/Playwright)
-  test <name> --report <file> [--allow-dirty] [--cwd <path>] [--dir docs/handover] -- <command...>
+  test <name> --report <file|dir|glob> [--allow-dirty] [--cwd <path>] [--dir docs/handover] -- <command...>
                                                             Run the project's tests and record the result tied to the commit
   sync [--only <extractors>] [--skip <extractors>] [--force] [--dry-run] [--dir docs/handover]
                                                             Extract/refresh dependencies, schema and api only when changed

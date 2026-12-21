@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { checkPackage } from '../src/check.js';
 import { runCli, type CliIo } from '../src/commands.js';
 import {
+  applyLicenseOverrides,
   extractDependencies,
   generateCycloneDxDocument,
   generateSpdxDocument,
@@ -778,5 +779,71 @@ describe('lookupPackagePurpose', () => {
     expect(lookupPackagePurpose(purposes, 'react', '18.2.0')).toBe('UI legado');
     expect(lookupPackagePurpose(purposes, 'react', '19.0.0')).toBe('UI');
     expect(lookupPackagePurpose(purposes, 'vue', '3.0.0')).toBeUndefined();
+  });
+});
+
+describe('Gradle/SBOM data: manual licenses and direct table', () => {
+  function sbomRepo(file: string): { repoDir: string; pkgDir: string; commit: string } {
+    const { repoDir, commit } = initGitFixture(path.resolve('tests/fixtures/sbom'));
+    const pkgDir = path.join(repoDir, 'docs', 'handover');
+    writeManifest(pkgDir, { commit });
+    extractDependencies({ packageDir: pkgDir, repoDir, sbomFiles: [file] });
+    return { repoDir, pkgDir, commit };
+  }
+
+  it('omits the Workspaces column when no direct package has a workspace (SBOM data) and keeps it otherwise', () => {
+    const { pkgDir } = sbomRepo('cyclonedx-gradle.json');
+    const docDir = path.join(pkgDir, 'documents', 'dependencias-licencias');
+    fs.mkdirSync(docDir, { recursive: true });
+    fs.writeFileSync(path.join(docDir, 'manual.md'), '# T\n\n[[DEPENDENCIAS directas]]\n', 'utf8');
+    const pkg = loadPackage(pkgDir);
+    const doc = pkg.documents[0];
+    const source = loadDocumentSource(docDir, doc.relDir)!;
+    const data = JSON.parse(fs.readFileSync(path.join(pkgDir, 'data', 'dependencies.json'), 'utf8')) as DependenciesData;
+    const prepared = prepareDocument(pkg, doc, source, { findings: [], results: [], dependencies: data, dependencyNotes: { purposes: {}, exceptions: {}, licenses: {} } });
+    const table = prepared.parsed.blocks.find((b) => b.type === 'table')!;
+    expect(table.headers.map((h) => h.raw)).toEqual(['Paquete', 'Versión', 'Licencia', 'Propósito']);
+    expect(table.rows.length).toBeGreaterThan(0);
+    expect(table.rows.every((r) => r.length === 4)).toBe(true);
+  });
+
+  it('applies manual license overrides from notes (name@version wins over name) with licenseSource manual, and the check hint is SBOM-aware', async () => {
+    const { pkgDir } = sbomRepo('cyclonedx-python.json');
+    const data = JSON.parse(fs.readFileSync(path.join(pkgDir, 'data', 'dependencies.json'), 'utf8')) as DependenciesData;
+    const missing = data.packages.find((p) => p.license === 'NOASSERTION')!;
+    expect(missing).toBeDefined();
+
+    const pkg = loadPackage(pkgDir);
+    const before = await checkPackage({ pkg, final: false });
+    const msg = before.issues.find((i) => i.code === 'deps-noassertion')!.message;
+    expect(msg).toContain('SBOM');
+    expect(msg).not.toContain('pnpm install');
+
+    const applied = applyLicenseOverrides(data.packages, {
+      [missing.name]: { license: 'GPL-2.0', source: 'general' },
+      [`${missing.name}@${missing.version}`]: { license: 'Apache-2.0', source: 'https://example.invalid/LICENSE' },
+    });
+    const got = applied.find((p) => p.name === missing.name)!;
+    expect(got).toMatchObject({ license: 'Apache-2.0', licenseSource: 'manual' });
+    // Stored data is never modified.
+    expect(data.packages.find((p) => p.name === missing.name)!.license).toBe('NOASSERTION');
+
+    fs.mkdirSync(path.join(pkgDir, 'notes'), { recursive: true });
+    fs.writeFileSync(
+      path.join(pkgDir, 'notes', 'dependencies.yaml'),
+      `licenses:\n  "${missing.name}@${missing.version}": { license: "Apache-2.0", source: "https://example.invalid/LICENSE" }\n`,
+      'utf8',
+    );
+    const after = await checkPackage({ pkg, final: false });
+    expect(after.issues.some((i) => i.code === 'deps-noassertion')).toBe(false);
+    expect(after.issues.some((i) => i.code === 'deps-notes-invalid')).toBe(false);
+  });
+
+  it('still accepts notes files with only purposes and exceptions', async () => {
+    const { pkgDir } = sbomRepo('cyclonedx-python.json');
+    fs.mkdirSync(path.join(pkgDir, 'notes'), { recursive: true });
+    fs.writeFileSync(path.join(pkgDir, 'notes', 'dependencies.yaml'), 'purposes:\n  requests: "HTTP"\n', 'utf8');
+    const res = await checkPackage({ pkg: loadPackage(pkgDir), final: false });
+    expect(res.issues.some((i) => i.code === 'deps-notes-invalid')).toBe(false);
   });
 });
