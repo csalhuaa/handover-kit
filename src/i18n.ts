@@ -144,6 +144,19 @@ export interface SchemaStrings {
   migrating: (command: string) => string;
   migrateFailed: (command: string, code: number, tail: string) => string;
   introspectionFailed: string;
+  sqliteSourceRequired: string;
+  sqliteUnavailable: (nodeVersion: string) => string;
+  sqliteFileMissing: (file: string) => string;
+  sqliteOpenFailed: (file: string, details: string) => string;
+  sqlNoFiles: (patterns: string[]) => string;
+  sqlFailed: (file: string, details: string) => string;
+  roomDirMissing: (dir: string) => string;
+  roomNoSchema: (dir: string) => string;
+  roomJsonInvalid: (file: string, details: string) => string;
+  roomImplNote: (files: string[]) => string;
+  roomStatementSkipped: (statement: string, details: string) => string;
+  mysqlSourceRequired: string;
+  mysqlConnectFailed: (details: string) => string;
   configMissing: string;
   invalidDataFile: (filePath: string, details: string) => string;
   invalidNotesFile: (filePath: string, details: string) => string;
@@ -438,12 +451,15 @@ export interface DoctorStrings {
   nodeOk: (v: string) => string;
   nodeFail: (v: string) => string;
   pdfWord: string;
-  pdfLibre: (p: string) => string;
+  pdfLibre: (p: string, origin?: string) => string;
   pdfNone: string;
   chromiumOk: string;
   chromiumMissing: string;
   dockerOk: (v: string) => string;
   dockerMissing: string;
+  toolSource: (source: 'env' | 'config' | 'path' | 'known', envVar?: string) => string;
+  toolInvalid: (where: string, value: string) => string;
+  installWith: (command: string, envVar: string, configKey: string) => string;
   gitNone: string;
   gitOk: (sha: string, dirty: boolean) => string;
   packageNone: string;
@@ -476,7 +492,7 @@ export interface DiagramsStrings {
   checkStale: (name: string) => string;
   checkMissing: (name: string) => string;
   checkFix: string;
-  doctorOk: (bin: string) => string;
+  doctorOk: (bin: string, origin?: string) => string;
   doctorMissing: string;
   erCaption: (title: string | null) => string;
   erAutoGrouped: (tables: number, groups: number) => string;
@@ -720,6 +736,24 @@ const STRINGS: Record<Locale, I18nStrings> = {
       migrating: (command) => `Aplicando migraciones en una base temporal: ${command}`,
       migrateFailed: (command, code, tail) => `Las migraciones fallaron ("${command}", código ${code}):\n${tail}`,
       introspectionFailed: 'No se pudo leer el catálogo de la base (respuesta inválida de psql).',
+      sqliteSourceRequired:
+        'schema.engine: sqlite requiere exactamente una de estas opciones: schema.database (archivo .db), schema.sql (archivos o globs SQL) o schema.room (módulo Android con Room).',
+      sqliteUnavailable: (v) =>
+        `schema.engine: sqlite usa el módulo integrado node:sqlite, que requiere Node.js 22.13 o superior (esta es la ${v}). En Node 22.5 a 22.12 ejecute con NODE_OPTIONS=--experimental-sqlite.`,
+      sqliteFileMissing: (file) => `No existe el archivo SQLite "${file}" (schema.database, ruta relativa al repositorio).`,
+      sqliteOpenFailed: (file, details) => `No se pudo leer la base SQLite "${file}": ${details}`,
+      sqlNoFiles: (patterns) => `Ningún archivo coincide con schema.sql (${patterns.join(', ')}); las rutas son relativas al repositorio.`,
+      sqlFailed: (file, details) => `El archivo SQL ${file} falló al aplicarse en SQLite: ${details}`,
+      roomDirMissing: (dir) => `No existe el directorio del módulo Room "${dir}" (schema.room, ruta relativa al repositorio).`,
+      roomNoSchema: (dir) =>
+        `No se encontró el esquema de Room en "${dir}": ni JSON exportado (schemas/<Database>/<versión>.json) ni la clase generada *_Impl en build/generated/ksp|kapt. Compile el módulo primero (por ejemplo ./gradlew :app:kspDebugKotlin), o active exportSchema con room.schemaLocation.`,
+      roomJsonInvalid: (file, details) => `El esquema exportado de Room (${file}) es inválido: ${details}`,
+      roomImplNote: (files) =>
+        `Room: no hay JSON exportado; se lee el esquema de la clase generada (${files.join(', ')}). Requiere una compilación previa y puede quedar desactualizado respecto al código.`,
+      roomStatementSkipped: (statement, details) => `Room: se omitió una sentencia (${statement}...): ${details}`,
+      mysqlSourceRequired:
+        'schema.engine: mysql requiere schema.urlEnv (una base existente) o schema.migrate (se aplica en un contenedor mysql temporal).',
+      mysqlConnectFailed: (details) => `No se pudo conectar o leer la base MySQL: ${details}`,
       configMissing: 'Falta la sección schema en handover.yaml (engine, migrate o urlEnv). Ejemplo:\n  schema:\n    migrate: "<comando de migraciones>"\n    env:\n      DATABASE_URL: "{url}"',
       invalidDataFile: (filePath, details) => `Archivo de datos del esquema inválido (${filePath}): ${details}`,
       invalidNotesFile: (filePath, details) => `Archivo de notas del esquema inválido (${filePath}): ${details}`,
@@ -1053,7 +1087,7 @@ const STRINGS: Record<Locale, I18nStrings> = {
         `El diagrama "${name}" cambió desde que se generó su imagen: la imagen está desactualizada.`,
       checkMissing: (name) => `El diagrama "${name}" no tiene imagen generada (${name}.png).`,
       checkFix: 'handover diagrams',
-      doctorOk: (bin) => `draw.io desktop disponible (${bin})`,
+      doctorOk: (bin, origin) => `draw.io desktop disponible (${bin}${origin ? `; origen: ${origin}` : ''})`,
       doctorMissing:
         'draw.io desktop no instalado (solo para diagramas .drawio; los Mermaid no lo necesitan). Instálelo o confirme en git los PNG ya generados',
       erCaption: (title) =>
@@ -1227,7 +1261,7 @@ const STRINGS: Record<Locale, I18nStrings> = {
         nodeOk: (v) => `Node.js ${v}`,
         nodeFail: (v) => `Node.js ${v}: se requiere la versión 22 o superior. Instale Node 22+ desde https://nodejs.org`,
         pdfWord: 'Motor PDF: Microsoft Word',
-        pdfLibre: (p) => `Motor PDF: LibreOffice (${p})`,
+        pdfLibre: (p, origin) => `Motor PDF: LibreOffice (${p}${origin ? `; origen: ${origin}` : ''})`,
         pdfNone:
           'PDF no disponible; "handover build --no-pdf" funciona. Instale Microsoft Word (Windows) o LibreOffice para generar PDF',
         chromiumOk: 'Playwright Chromium instalado (capturas y recapture)',
@@ -1236,6 +1270,17 @@ const STRINGS: Record<Locale, I18nStrings> = {
         dockerOk: (v) => `Docker disponible (${v})`,
         dockerMissing:
           'Docker no disponible (solo se necesita con schema.engine: docker o pdf.engine: docker). Inicie Docker Desktop o el servicio docker si lo va a usar',
+        toolSource: (source, envVar) =>
+          source === 'env'
+            ? `variable de entorno ${envVar}`
+            : source === 'config'
+              ? 'handover.yaml (tools)'
+              : source === 'path'
+                ? 'PATH'
+                : 'ubicación de instalación conocida',
+        toolInvalid: (where, value) => `${where} apunta a "${value}", que no existe`,
+        installWith: (command, envVar, configKey) =>
+          `Instálelo con: ${command} (o indique su ruta con la variable ${envVar} o con ${configKey} en handover.yaml)`,
         gitNone: 'No es un repositorio git (se usa para el commit entregado). Ejecute: git init',
         gitOk: (sha, dirty) =>
           `git: commit ${sha}${dirty ? ', con cambios sin confirmar (confirme o descarte antes de entregar)' : ', árbol limpio'}`,
@@ -1456,6 +1501,24 @@ Comandos:
       migrating: (command) => `Applying migrations on a temporary database: ${command}`,
       migrateFailed: (command, code, tail) => `Migrations failed ("${command}", exit ${code}):\n${tail}`,
       introspectionFailed: 'Could not read the database catalog (invalid psql output).',
+      sqliteSourceRequired:
+        'schema.engine: sqlite requires exactly one of: schema.database (a .db file), schema.sql (SQL files or globs) or schema.room (an Android module using Room).',
+      sqliteUnavailable: (v) =>
+        `schema.engine: sqlite uses the built-in node:sqlite module, which needs Node.js 22.13 or later (this is ${v}). On Node 22.5 to 22.12 run with NODE_OPTIONS=--experimental-sqlite.`,
+      sqliteFileMissing: (file) => `The SQLite file "${file}" does not exist (schema.database, path relative to the repository).`,
+      sqliteOpenFailed: (file, details) => `Could not read the SQLite database "${file}": ${details}`,
+      sqlNoFiles: (patterns) => `No file matches schema.sql (${patterns.join(', ')}); paths are relative to the repository.`,
+      sqlFailed: (file, details) => `The SQL file ${file} failed to apply in SQLite: ${details}`,
+      roomDirMissing: (dir) => `The Room module directory "${dir}" does not exist (schema.room, path relative to the repository).`,
+      roomNoSchema: (dir) =>
+        `No Room schema found in "${dir}": neither exported JSON (schemas/<Database>/<version>.json) nor a generated *_Impl class under build/generated/ksp|kapt. Build the module first (for example ./gradlew :app:kspDebugKotlin), or enable exportSchema with room.schemaLocation.`,
+      roomJsonInvalid: (file, details) => `The exported Room schema (${file}) is invalid: ${details}`,
+      roomImplNote: (files) =>
+        `Room: no exported JSON; reading the schema from the generated class (${files.join(', ')}). It needs a prior build and may be out of date with the code.`,
+      roomStatementSkipped: (statement, details) => `Room: a statement was skipped (${statement}...): ${details}`,
+      mysqlSourceRequired:
+        'schema.engine: mysql requires schema.urlEnv (an existing database) or schema.migrate (applied in a temporary mysql container).',
+      mysqlConnectFailed: (details) => `Could not connect to or read the MySQL database: ${details}`,
       configMissing: 'The schema section is missing in handover.yaml (engine, migrate or urlEnv). Example:\n  schema:\n    migrate: "<your migration command>"\n    env:\n      DATABASE_URL: "{url}"',
       invalidDataFile: (filePath, details) => `Invalid schema data file (${filePath}): ${details}`,
       invalidNotesFile: (filePath, details) => `Invalid schema notes file (${filePath}): ${details}`,
@@ -1789,7 +1852,7 @@ Comandos:
         `Diagram "${name}" changed since its image was rendered: the image is out of date.`,
       checkMissing: (name) => `Diagram "${name}" has no rendered image (${name}.png).`,
       checkFix: 'handover diagrams',
-      doctorOk: (bin) => `draw.io desktop available (${bin})`,
+      doctorOk: (bin, origin) => `draw.io desktop available (${bin}${origin ? `; source: ${origin}` : ''})`,
       doctorMissing:
         'draw.io desktop not installed (only needed for .drawio diagrams; Mermaid does not need it). Install it or commit the rendered PNGs',
       erCaption: (title) =>
@@ -1963,7 +2026,7 @@ Comandos:
         nodeOk: (v) => `Node.js ${v}`,
         nodeFail: (v) => `Node.js ${v}: version 22 or later is required. Install Node 22+ from https://nodejs.org`,
         pdfWord: 'PDF engine: Microsoft Word',
-        pdfLibre: (p) => `PDF engine: LibreOffice (${p})`,
+        pdfLibre: (p, origin) => `PDF engine: LibreOffice (${p}${origin ? `; source: ${origin}` : ''})`,
         pdfNone:
           'PDF not available; "handover build --no-pdf" works. Install Microsoft Word (Windows) or LibreOffice to generate PDF',
         chromiumOk: 'Playwright Chromium installed (screenshots and recapture)',
@@ -1972,6 +2035,17 @@ Comandos:
         dockerOk: (v) => `Docker available (${v})`,
         dockerMissing:
           'Docker not available (only needed with schema.engine: docker or pdf.engine: docker). Start Docker Desktop or the docker service if you will use it',
+        toolSource: (source, envVar) =>
+          source === 'env'
+            ? `environment variable ${envVar}`
+            : source === 'config'
+              ? 'handover.yaml (tools)'
+              : source === 'path'
+                ? 'PATH'
+                : 'known install location',
+        toolInvalid: (where, value) => `${where} points to "${value}", which does not exist`,
+        installWith: (command, envVar, configKey) =>
+          `Install it with: ${command} (or give its path with the ${envVar} variable or ${configKey} in handover.yaml)`,
         gitNone: 'Not a git repository (used for the delivered commit). Run: git init',
         gitOk: (sha, dirty) =>
           `git: commit ${sha}${dirty ? ', with uncommitted changes (commit or discard them before delivery)' : ', clean working tree'}`,

@@ -11,6 +11,7 @@ import {
   type Locale,
 } from './config.js';
 import { getStrings } from './i18n.js';
+import { setConfiguredTools } from './tools.js';
 
 export const MANIFEST_FILENAME = 'handover.yaml';
 export const LEGACY_CONFIG_FILENAME = 'handover.config.yaml';
@@ -219,17 +220,25 @@ export const dependenciesConfigSchema = z.object({
 
 export const schemaConfigSchema = z.object({
   /**
-   * Database engine for the extraction: `pglite` (embedded Postgres, no Docker), `docker` (disposable container)
-   * or `url` (existing database, see urlEnv). `postgres` is the legacy value: pglite, or url when urlEnv is set.
+   * Database engine for the extraction. PostgreSQL: `pglite` (embedded, no Docker), `docker` (disposable container)
+   * or `url` (existing database, see urlEnv); `postgres` is the legacy value: pglite, or url when urlEnv is set.
+   * Other dialects: `sqlite` (database file, SQL files or Android Room, see database/sql/room) and `mysql`
+   * (existing database with urlEnv, or a disposable mysql container with migrate).
    */
-  engine: z.enum(['postgres', 'pglite', 'docker', 'url']).default('postgres'),
+  engine: z.enum(['postgres', 'pglite', 'docker', 'url', 'sqlite', 'mysql']).default('postgres'),
   /** Command run in the repository to create the schema (the project's own migration command). */
   migrate: z.string().min(1).optional(),
-  /** Docker image for the disposable database. */
-  image: z.string().min(1).default('postgres:16-alpine'),
+  /** Docker image for the disposable database (default postgres:16-alpine, or mysql:8 with engine: mysql). */
+  image: z.string().min(1).optional(),
   /** Use an existing database instead of a container: the name of the env var holding its URL. */
   urlEnv: z.string().min(1).optional(),
-  /** Schemas to read. */
+  /** engine: sqlite: an existing SQLite database file (path relative to the repository), read-only. */
+  database: z.string().min(1).optional(),
+  /** engine: sqlite: SQL files or globs (relative to the repository) applied in order to an in-memory database. */
+  sql: z.array(z.string().min(1)).min(1).optional(),
+  /** engine: sqlite: Android Room module directory (exported schema JSON, or the generated *_Impl after a build). */
+  room: z.string().min(1).optional(),
+  /** Schemas to read (MySQL: database names; by default the connected database). */
   schemas: z.array(z.string().min(1)).min(1).default(['public']),
   /** Server version to record instead of the one reported by the extraction engine (PGlite reports its own). */
   serverVersion: z.string().min(1).optional(),
@@ -240,6 +249,14 @@ export const schemaConfigSchema = z.object({
 });
 
 export type SchemaConfig = z.infer<typeof schemaConfigSchema>;
+
+/** Locations of external tools (the env vars HANDOVER_DRAWIO / HANDOVER_SOFFICE win over these). */
+export const toolsConfigSchema = z.object({
+  drawio: z.string().min(1).optional(),
+  soffice: z.string().min(1).optional(),
+});
+
+export type ToolsConfig = z.infer<typeof toolsConfigSchema>;
 
 export const apiConfigSchema = z.object({
   /** OpenAPI document: a file path relative to the repository, or the http(s) URL of the running app. */
@@ -377,6 +394,7 @@ export function createManifestSchema(locale: Locale) {
       schema: schemaConfigSchema.optional(),
       api: apiConfigSchema.optional(),
       pdf: pdfConfigSchema.optional(),
+      tools: toolsConfigSchema.optional(),
       documents: z.array(documentEntrySchema).default([]),
     })
     .superRefine((manifest, ctx) => {
@@ -481,6 +499,8 @@ export function loadManifest(manifestPath: string): HandoverManifest {
     throw new ConfigError(resolved, m.validationFailed(details));
   }
 
+  // Tool locations are process-wide settings of the project being processed (doctor, diagrams and PDF read them).
+  setConfiguredTools(parsed.data.tools, path.dirname(resolved));
   return parsed.data;
 }
 

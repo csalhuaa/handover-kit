@@ -2,12 +2,13 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { findDrawioBinary } from './diagrams/render.js';
+import { locateDrawio } from './diagrams/render.js';
 import { getStrings } from './i18n.js';
 import type { Locale } from './config.js';
 import { readGitInfo, type GitInfo } from './git.js';
 import { loadPackage, MANIFEST_FILENAME } from './manifest.js';
-import { detectWordAvailable, findSofficeBinary } from './pdf/convert.js';
+import { detectWordAvailable, locateSoffice } from './pdf/convert.js';
+import { installHint, setConfiguredTools, TOOL_ENV_VARS, type ToolLocation, type ToolName } from './tools.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -29,12 +30,18 @@ export interface DoctorProbes {
   gitInfo: (dir: string) => GitInfo | null;
   /** Ruta del ejecutable de draw.io desktop o null (opcional). */
   findDrawio?: () => string | null;
+  /** Como findSoffice/findDrawio pero con el origen de la ruta (tienen prioridad cuando existen). */
+  locateSoffice?: () => Promise<ToolLocation>;
+  locateDrawio?: () => ToolLocation;
+  /** Sistema operativo para los comandos de instalación sugeridos (por defecto el actual). */
+  platform?: NodeJS.Platform;
 }
 
 export const defaultDoctorProbes: DoctorProbes = {
   nodeVersion: () => process.versions.node,
   detectWord: detectWordAvailable,
-  findSoffice: () => findSofficeBinary(),
+  findSoffice: async () => (await locateSoffice()).bin,
+  locateSoffice: () => locateSoffice(),
   chromiumInstalled: async () => {
     try {
       const { chromium } = await import('playwright');
@@ -61,7 +68,8 @@ export const defaultDoctorProbes: DoctorProbes = {
       return null;
     }
   },
-  findDrawio: () => findDrawioBinary(),
+  findDrawio: () => locateDrawio().bin,
+  locateDrawio: () => locateDrawio(),
 };
 
 export interface DoctorReport {
@@ -77,6 +85,24 @@ export async function runDoctorChecks(
 ): Promise<DoctorReport> {
   const d = getStrings(locale).cli.doctor;
   const checks: DoctorCheck[] = [];
+  const platform = probes.platform ?? process.platform;
+
+  // handover.yaml `tools:` must be known before locating draw.io / LibreOffice.
+  let pkgResult: { ok: true; documents: number } | { ok: false; error: string } | null = null;
+  if (fs.existsSync(path.join(packageDir, MANIFEST_FILENAME))) {
+    try {
+      pkgResult = { ok: true, documents: loadPackage(packageDir).documents.length };
+    } catch (err) {
+      setConfiguredTools(undefined);
+      pkgResult = { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  } else {
+    setConfiguredTools(undefined);
+  }
+  const origin = (loc: ToolLocation): string | undefined =>
+    loc.source ? d.toolSource(loc.source, loc.envVar) : undefined;
+  const invalid = (tool: ToolName, loc: ToolLocation): string | null =>
+    loc.invalid ? d.toolInvalid(loc.invalid.source === 'env' ? (loc.invalid.envVar ?? TOOL_ENV_VARS[tool]) : `tools.${tool}`, loc.invalid.value) : null;
 
   const nodeV = probes.nodeVersion();
   const major = Number.parseInt(nodeV.split('.')[0] ?? '0', 10);
@@ -89,11 +115,18 @@ export async function runDoctorChecks(
   if (await probes.detectWord()) {
     checks.push({ id: 'pdf', status: 'ok', message: d.pdfWord });
   } else {
-    const soffice = await probes.findSoffice();
+    const loc: ToolLocation = probes.locateSoffice
+      ? await probes.locateSoffice()
+      : { bin: await probes.findSoffice(), source: null };
+    const bad = invalid('soffice', loc);
     checks.push(
-      soffice
-        ? { id: 'pdf', status: 'ok', message: d.pdfLibre(soffice) }
-        : { id: 'pdf', status: 'warning', message: d.pdfNone },
+      loc.bin
+        ? { id: 'pdf', status: 'ok', message: d.pdfLibre(loc.bin, origin(loc)) }
+        : {
+            id: 'pdf',
+            status: 'warning',
+            message: `${bad ? `${bad}. ` : ''}${d.pdfNone}. ${d.installWith(installHint('soffice', platform), TOOL_ENV_VARS.soffice, 'tools.soffice')}`,
+          },
     );
   }
 
@@ -110,12 +143,19 @@ export async function runDoctorChecks(
       : { id: 'docker', status: 'warning', message: d.dockerMissing },
   );
 
-  const drawio = probes.findDrawio?.() ?? null;
+  const drawioLoc: ToolLocation = probes.locateDrawio
+    ? probes.locateDrawio()
+    : { bin: probes.findDrawio?.() ?? null, source: null };
   const dg = getStrings(locale).diagrams;
+  const drawioBad = invalid('drawio', drawioLoc);
   checks.push(
-    drawio
-      ? { id: 'drawio', status: 'ok', message: dg.doctorOk(drawio) }
-      : { id: 'drawio', status: 'warning', message: dg.doctorMissing },
+    drawioLoc.bin
+      ? { id: 'drawio', status: 'ok', message: dg.doctorOk(drawioLoc.bin, origin(drawioLoc)) }
+      : {
+          id: 'drawio',
+          status: 'warning',
+          message: `${drawioBad ? `${drawioBad}. ` : ''}${dg.doctorMissing}. ${d.installWith(installHint('drawio', platform), TOOL_ENV_VARS.drawio, 'tools.drawio')}`,
+        },
   );
 
   const repoDir = fs.existsSync(packageDir) ? path.resolve(packageDir, '..', '..') : process.cwd();
@@ -126,17 +166,12 @@ export async function runDoctorChecks(
       : { id: 'git', status: 'warning', message: d.gitNone },
   );
 
-  if (fs.existsSync(path.join(packageDir, MANIFEST_FILENAME))) {
-    try {
-      const pkg = loadPackage(packageDir);
-      checks.push({ id: 'package', status: 'ok', message: d.packageOk(pkg.documents.length) });
-    } catch (err) {
-      checks.push({
-        id: 'package',
-        status: 'missing',
-        message: d.packageBroken(err instanceof Error ? err.message : String(err)),
-      });
-    }
+  if (pkgResult) {
+    checks.push(
+      pkgResult.ok
+        ? { id: 'package', status: 'ok', message: d.packageOk(pkgResult.documents) }
+        : { id: 'package', status: 'missing', message: d.packageBroken(pkgResult.error) },
+    );
   }
 
   const hardFail = checks.some(

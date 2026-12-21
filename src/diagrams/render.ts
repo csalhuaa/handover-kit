@@ -4,6 +4,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import type { Browser } from 'playwright';
+import { homeDir, resolveToolOverride, type ToolLocation } from '../tools.js';
 import { DIAGRAM_SCALE } from './paths.js';
 
 const execFileAsync = promisify(execFile);
@@ -197,20 +198,23 @@ export function createDefaultRenderers(): DiagramRenderers {
   };
 }
 
-/** Locates the draw.io desktop executable, or null. */
-export function findDrawioBinary(
+/** Locates draw.io desktop: env override, handover.yaml `tools.drawio`, PATH, then known install locations. */
+export function locateDrawio(
   env: NodeJS.ProcessEnv = process.env,
   platform: NodeJS.Platform = process.platform,
   exists: (p: string) => boolean = fs.existsSync,
-): string | null {
+): ToolLocation {
+  const override = resolveToolOverride('drawio', env, exists);
+  if (override) return override;
   const names = platform === 'win32' ? ['draw.io.exe', 'drawio.exe'] : ['draw.io', 'drawio'];
   const dirs = (env.PATH ?? env.Path ?? '').split(platform === 'win32' ? ';' : ':').filter(Boolean);
   for (const dir of dirs) {
     for (const name of names) {
       const candidate = path.join(dir, name);
-      if (exists(candidate)) return candidate;
+      if (exists(candidate)) return { bin: candidate, source: 'path' };
     }
   }
+  const home = homeDir(env);
   const known: string[] = [];
   if (platform === 'win32') {
     for (const base of [env.ProgramFiles, env['ProgramFiles(x86)'], env.LOCALAPPDATA && path.join(env.LOCALAPPDATA, 'Programs')]) {
@@ -218,11 +222,30 @@ export function findDrawioBinary(
     }
     known.push('C:\\Program Files\\draw.io\\draw.io.exe');
   } else if (platform === 'darwin') {
-    known.push('/Applications/draw.io.app/Contents/MacOS/draw.io');
+    known.push('/Applications/draw.io.app/Contents/MacOS/draw.io', path.join(home, 'Applications', 'draw.io.app', 'Contents', 'MacOS', 'draw.io'));
   } else {
-    known.push('/opt/drawio/drawio', '/opt/draw.io/drawio', '/usr/bin/drawio', '/snap/bin/drawio');
+    known.push(
+      '/opt/drawio/drawio',
+      '/opt/draw.io/drawio',
+      '/usr/bin/drawio',
+      '/snap/bin/drawio',
+      path.join(home, '.local', 'bin', 'drawio'),
+      // Flatpak export wrappers (they run `flatpak run com.jgraph.drawio.desktop`).
+      '/var/lib/flatpak/exports/bin/com.jgraph.drawio.desktop',
+      path.join(home, '.local', 'share', 'flatpak', 'exports', 'bin', 'com.jgraph.drawio.desktop'),
+    );
   }
-  return known.find((p) => exists(p)) ?? null;
+  const hit = known.find((p) => exists(p));
+  return hit ? { bin: hit, source: 'known' } : { bin: null, source: null };
+}
+
+/** Locates the draw.io desktop executable, or null. */
+export function findDrawioBinary(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+  exists: (p: string) => boolean = fs.existsSync,
+): string | null {
+  return locateDrawio(env, platform, exists).bin;
 }
 
 export function tempPngPath(finalPng: string): string {
