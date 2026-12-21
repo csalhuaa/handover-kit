@@ -63,12 +63,14 @@ Comments in the database (`COMMENT ON`) are used when there is no note; the note
    - `[[ESQUEMA tablas]]`: every table in the order of the groups; or `[[ESQUEMA tabla=<nombre>]]` for one table with its own explanation;
    - `[[ESQUEMA relaciones]]`: the foreign keys;
    - `[[ESQUEMA funciones]]`.
-   Your prose covers the method, each functional area, the rules the database enforces (insert-only tables, frozen data, validations), the content of JSON columns taken from the code's validation schemas, and the conventions.
+   Hand-written tables need a caption line `Tabla: <título>` right before them, or lint fails with `table-missing-caption`. Your prose covers the method, each functional area, the rules the database enforces (insert-only tables, frozen data, validations), the content of JSON columns taken from the code's validation schemas, and the conventions.
 2. `handover check`:
    - the extraction comes from the delivered commit without uncommitted changes;
    - each table with undescribed columns is reported, with their names;
    - a note about a table or column that no longer exists is an error: the note is stale, fix or remove it.
-3. Look at the PDF. Long types and defaults must not break the tables.
+3. The schema extracted with PGlite reflects the migrations, not the version of the production server: write the production PostgreSQL version as `[por confirmar]` unless the user gives it.
+4. After regrouping tables in `groups`, run `handover diagrams --prune` to remove the orphaned generated ER diagrams.
+5. Look at the PDF. Long types and defaults must not break the tables.
 
 ## Never
 

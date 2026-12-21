@@ -21,7 +21,7 @@ It is a recommended document of the package (skill `entrega`). Write it after th
 
 ## Write
 
-1. `handover new pruebas-aceptacion`. If the user manual does not exist yet, say so: the cases cannot be derived without it.
+1. `handover new pruebas-aceptacion`. If the user manual does not exist yet (for example the application is not running), do not stop: derive the cases from the routes and screens of the code and from the API, quote button and field labels from the code, mark the traceability to the manual as `[por confirmar]` (pending) and tell the user, so the references are completed once the manual exists.
 2. **Scope (1.2):** what is included (roles and flows) and what is not (production infrastructure not provisioned, load tests, anything outside the agreed scope). Ask the user if it is not clear from the contract or the manual.
 3. **Environment and participants (2):** the environment comes from `delivery.environments`. Name the roles each tester evaluates; leave names as `[por confirmar]` until the client designates them. Credentials are never written in the document: say how they are delivered.
 4. **Entry and exit criteria (3):** keep the template criteria and adjust to the project. Define which cases are critical (main business flow, data integrity, permissions per role). Do not weaken the blocking criteria without the user's decision.

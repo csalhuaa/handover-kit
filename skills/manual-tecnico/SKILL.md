@@ -22,14 +22,14 @@ It is part of the delivery package (skill `entrega`). The installation belongs i
 In `notes/api.yaml`:
 
 - `tags.<tag>.title`: the name of each area as the reader knows it. The order of `tags` is the order of the tables.
-- `operations."METHOD /path"`: `summary` when the OpenAPI has none or it is not clear, and `roles` when the OpenAPI does not declare them. Take the roles from the code's guards and decorators, never from the UI. If the project can publish roles in its OpenAPI (an `x-roles` extension), that is better than notes: suggest it to the user.
+- `operations."METHOD /path"`: `summary` when the OpenAPI has none or it is not clear, and `roles` when the OpenAPI does not declare them. Take the roles from the code's guards and decorators, never from the UI. When the OpenAPI has no `x-roles` (for example NestJS), get the roles per endpoint from the code: grep `@Roles`/`@UseGuards` on each controller method (and the controller class) and write them under `operations."METHOD /path".roles`. If the project can publish roles in its OpenAPI (an `x-roles` extension), that is better than notes: suggest it to the user.
 - `authenticated`: the text for operations that require a session but have no roles.
 
 ## 3. Write and check
 
 1. `handover new manual-tecnico`. The catalog comes from `[[ENDPOINTS resumen]]` and `[[ENDPOINTS]]`; `[[ENDPOINTS etiqueta=<área>]]` shows a single area. Versions come from `[[DEPENDENCIAS directas]]`, tests from `[[PRUEBAS]]`, and open debt from `[[HALLAZGOS estado=abierto]]`.
 2. For each chapter, read the code first: the entry point and global configuration, one module end to end, the auth guards, the migration runner, the CI workflow. Cite paths (`apps/api/src/main.ts`) and symbols.
-3. Technical debt: only what is still true in the delivered commit. Check every item against the code and `findings.yaml`; something fixed is not debt.
+3. Technical debt: only what is still true in the delivered commit. Check every item against the code and `findings.yaml`; something fixed is not debt. Keep it separate from the product defects of `findings.yaml`. Use a short table: item, evidence verified in the code (`file:line`), impact, and suggested handling.
 4. `handover check`:
    - the extraction comes from the delivered commit without uncommitted changes;
    - operations without a description are listed;

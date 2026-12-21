@@ -66,5 +66,7 @@ The template follows the information items of a test completion report in ISO/IE
 
 - Write that something "was verified" without saying how.
 - Round or rewrite the results ("all tests pass" when there are skipped or failed ones).
+- Trust a recorded result without cross-checking the number of test files in it against the test files in the repository; if they differ, investigate first.
+- Omit a suite that could not run (it crashed, an unbuilt package, missing environment): it is a failure and is reported as one.
 - Mark a finding as fixed without the commit that fixes it.
 - Claim conformance with ISO/IEC/IEEE 29119-3; the structure is only based on it.

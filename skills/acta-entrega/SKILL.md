@@ -14,7 +14,7 @@ It is part of the delivery package (skill `entrega`).
 - The other documents have their final version in `handover.yaml`, and `handover check` passes without errors.
 - The delivered commit is frozen, and the verification report has a recommendation.
 - Ask the user for what only the contract or the client can say:
-  - the client's tax data (or registration number) and legal address;
+  - the client's tax data (or registration number) and legal address: they go in `delivery.client.taxId` and `delivery.client.address` of `handover.yaml`. Ask the user for them; never invent them;
   - the warranty period and what it covers;
   - support hours and response times;
   - how credentials are handed over;

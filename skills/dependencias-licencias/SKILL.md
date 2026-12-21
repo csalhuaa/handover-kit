@@ -17,8 +17,8 @@ It is part of the delivery package (skill `entrega`).
 
 ## 2. Explain
 
-- In `notes/dependencies.yaml`, write the **purpose** of every direct production dependency in a short line ("PostgreSQL driver", "PDF generation"). Take it from where the code uses the package, not from the package's description.
-- **Licenses that require attention** (copyleft by default; the list is in `dependencies.attention`): for each one, find how it is used (linked, a separate tool, development only) and write the justification in `exceptions`. If it cannot be justified, record it in `findings.yaml` and tell the user. It is a decision for the client, not for you.
+- In `notes/dependencies.yaml`, write the **purpose** of every direct production dependency in a short line ("PostgreSQL driver", "PDF generation"). Take it from where the code uses the package, not from the package's description. Keys may be `name` or `name@version` (use the latter when two versions of the same package are direct dependencies).
+- **Licenses that require attention** (strong copyleft and SSPL-1.0 by default; the list is in `dependencies.attention`). The `[[DEPENDENCIAS licencias=A,B,...]]` block of section 4 does not read that setting: it shows only the licenses listed in the block itself, matching the legacy forms too (`GPL-3.0` and `GPL-3.0-only`/`-or-later`, same for GPL-2.0 and AGPL-3.0) and any identifier inside an SPDX expression. If you customize `dependencies.attention`, update the block's list to the same one. For each one: for each one, find how it is used (linked, a separate tool, development only) and write the justification in `exceptions`. If it cannot be justified, record it in `findings.yaml` and tell the user. It is a decision for the client, not for you.
 - **`NOASSERTION` in production:** look for the license in the package's repository, write what you found and where in the notes, and never guess it.
 
 ## 3. Write and check

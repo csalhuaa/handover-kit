@@ -36,14 +36,24 @@ Check, at least, and keep the evidence (command and key output line) for the ver
 | Update and rollback | Deploy, then redeploy the same or a previous commit as documented, if it takes a few minutes. |
 | Scripts run on the operator's machine | Line endings (a `.sh` checked out on Windows with CRLF fails), required tools (`openssl`, `mc`, `psql` inside or outside the containers). |
 
+**Without Docker you can still verify:**
+
+- `docker compose config -q` with and without the environment variables (needs the compose plugin, not the daemon).
+- The build commands written in the Dockerfiles, run directly.
+- `bash -n <script>` on every shell script.
+- `git ls-files --eol` to find scripts with CRLF line endings.
+
+Deployment risks are often found just by reading the compose files and scripts (migrations that are not automated, a service without a healthcheck): record them as findings in `findings.yaml`. Everything you did not execute stays `[por confirmar]`.
+
 **Cannot be verified locally**, write `[por confirmar]` with what is missing to verify it: DNS, public TLS certificates, the PaaS user interface, external storage such as S3 or R2, host cron jobs, firewalls, email delivery. When the user gives you access to the real environment, verify these there and remove the marker.
 
 ## 3. Write
 
-- Template structure: architecture and components with their ports and data stores; requirements; variables (name, purpose, fictitious example, secret yes/no, where it is used); first deployment; start-up and initial data; operation (start and stop, logs, health checks); backups and restore; updates and rollback; monitoring; troubleshooting table (symptom, cause, solution); security; references.
+- Template structure: architecture and components with their ports and data stores; requirements; variables (name, purpose, fictitious example, secret yes/no, where it is used; distinguish the variables the operator must set from the ones compose already fixes); first deployment; start-up and initial data; operation (start and stop, logs, health checks); backups and restore; updates and rollback; monitoring; troubleshooting table (symptom, cause, solution); security; references.
 - Procedures use the five blocks **Quién / Antes de empezar / Pasos / Resultado / Si algo falla**. Commands in code blocks, exactly as they were run, with `<placeholders>` only for values that depend on the client's environment (domain, server path).
 - The troubleshooting table comes from what actually failed during the verification, plus the documented error messages of the code. Do not invent generic entries.
 - Data from the package is cited with variables: `{{product.name}}`, `{{source.commit}}`, `{{docs.manual-usuario.code}}`, `[[CONTACTOS]]`. The delivered commit is the one the manual was verified on.
+- A literal `{{` in the text (for example in `docker ps --format '{{.Names}}'`) is written `\{{`. Inside a fenced block with info string `text vars` the `{{...}}` variables are resolved, which is useful for commands that cite `{{source.commit}}`.
 - Credentials: say where they are kept and how they are handed over, never what they are. Example values are obviously fictitious.
 
 ## 4. Check and deliver
