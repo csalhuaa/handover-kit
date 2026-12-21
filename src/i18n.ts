@@ -261,8 +261,37 @@ export interface BlocksStrings {
   };
 }
 
+export interface LayoutStrings {
+  pageLabel: (n: number) => string;
+  sectionLabel: (sec: string) => string;
+  docLabel: string;
+  tableWord: string;
+  imageWord: string;
+  wideTable: string;
+  wideTableDetail: (table: string, widthCm: number, textWidthCm: number) => string;
+  cellOverflow: string;
+  cellOverflowDetail: (table: string, token: string, colWidthCm: number, count: number) => string;
+  imageOverflow: string;
+  imageOverflowDetail: (img: string, widthCm: number, heightCm: number, textWidthCm: number, textHeightCm: number) => string;
+  imageSmall: string;
+  imageSmallDetail: (img: string, widthCm: number) => string;
+  orphanHeading: string;
+  sparsePage: string;
+  sparsePageDetail: (lines: number, refLines: number, pct: number) => string;
+  longTable: string;
+  longTableDetail: (table: string, start: number, end: number, span: number) => string;
+  skippedPrefix: (reason: string) => string;
+  skippedNoDocx: string;
+  skippedNoPdf: string;
+  skippedNoPdftotext: string;
+  skippedPdfExtractFailed: string;
+  noAlerts: string;
+  reminder: string;
+}
+
 export interface CheckStrings {
   summary: (errors: number, warnings: number) => string;
+  briefTotal: (errors: number, warnings: number) => string;
   clean: string;
   sourceCommitMissingConfig: string;
   sourceRepoNotGit: (repoDir: string) => string;
@@ -549,6 +578,7 @@ export interface I18nStrings {
   api: ApiStrings;
   blocks: BlocksStrings;
   check: CheckStrings;
+  layout: LayoutStrings;
   lint: LintStrings;
   recapture: RecaptureStrings;
   sync: SyncStrings;
@@ -899,6 +929,7 @@ const STRINGS: Record<Locale, I18nStrings> = {
     },
     check: {
       summary: (errors, warnings) => `${errors} errores, ${warnings} avisos`,
+      briefTotal: (errors, warnings) => `Total: ${errors} errores, ${warnings} avisos`,
       clean: 'Paquete consistente: 0 errores, 0 avisos',
       sourceCommitMissingConfig:
         'Falta delivery.source.commit en handover.yaml. Defina delivery.source.repo y delivery.source.commit (entre comillas).',
@@ -989,6 +1020,36 @@ const STRINGS: Record<Locale, I18nStrings> = {
         `Marcador sin completar en ${fieldPath}: "${placeholder}". Reemplácelo con el valor real en handover.yaml.`,
       unknownFindingRef: (id) =>
         `Referencia a hallazgo inexistente "${id}". Agréguelo a findings.yaml o corrija el identificador en el texto.`,
+    },
+    layout: {
+      pageLabel: (n) => `página ${n}`,
+      sectionLabel: (sec) => `sección ${sec}`,
+      docLabel: 'documento',
+      tableWord: 'Tabla',
+      imageWord: 'imagen',
+      wideTable: 'tabla más ancha que el área de texto',
+      wideTableDetail: (table, w, tw) => `${table}: ${w} cm > ${tw} cm`,
+      cellOverflow: 'celda con texto largo sin salto de línea',
+      cellOverflowDetail: (table, token, cw, count) =>
+        count > 1
+          ? `${table}: "${token}" en col. de ${cw} cm (+${count - 1} más)`
+          : `${table}: "${token}" en col. de ${cw} cm`,
+      imageOverflow: 'imagen supera el área de texto',
+      imageOverflowDetail: (img, w, h, tw, th) => `${img}: ${w}×${h} cm > ${tw}×${th} cm`,
+      imageSmall: 'imagen muy pequeña (< 4 cm de ancho)',
+      imageSmallDetail: (img, w) => `${img}: ${w} cm de ancho`,
+      orphanHeading: 'encabezado huérfano al final de la página',
+      sparsePage: 'página casi vacía (< 15% de líneas)',
+      sparsePageDetail: (lines, refLines, pct) => `${lines}/${refLines} líneas (~${pct}%)`,
+      longTable: 'tabla larga repartida en varias páginas',
+      longTableDetail: (table, start, end, span) => `${table}, págs. ${start}–${end} (${span} págs.)`,
+      skippedPrefix: (reason) => `omitido: ${reason}`,
+      skippedNoDocx: 'no existe el .docx generado (ejecute handover build)',
+      skippedNoPdf: 'no hay PDF generado: se omiten encabezado huérfano, páginas casi vacías y tablas repartidas',
+      skippedNoPdftotext: 'pdftotext no está en PATH: se omiten encabezado huérfano, páginas casi vacías y tablas repartidas',
+      skippedPdfExtractFailed: 'no se pudo extraer texto del PDF con pdftotext: se omiten encabezado huérfano, páginas casi vacías y tablas repartidas',
+      noAlerts: 'sin alertas en las comprobaciones ejecutadas',
+      reminder: 'Nota: --layout solo señala páginas y lugares a revisar; no aprueba la maquetación. Revise visualmente las páginas marcadas, la portada y el índice.',
     },
     lint: {
       procedureBlocks: {
@@ -1368,8 +1429,9 @@ Comandos:
   set-commit [<ref>] [--dir docs/handover]                  Fija delivery.source.commit (por defecto HEAD) y avisa de lo que queda desactualizado
   extract dependencies|schema|api [--dir docs/handover] [--spdx <archivo>] [--cyclonedx <archivo>] [--from <ruta>]
                                                             Extracción individual (avanzado)
-  check [--final] [--json] [--verbose] [--dir docs/handover]
+  check [--final] [--brief] [--json] [--verbose] [--dir docs/handover]
                                                             Verifica consistencia del paquete de entrega
+  check --layout [<tipo>] [--json] [--dir docs/handover]    Revisión automática de maquetación (.docx y PDF si existe)
   status [--dir docs/handover]                              Muestra el estado del paquete
   doctor [--dir docs/handover] [--json]                     Comprueba el entorno (Node, PDF, Chromium, Docker, git)`,
     },
@@ -1695,6 +1757,7 @@ Comandos:
     },
     check: {
       summary: (errors, warnings) => `${errors} errors, ${warnings} warnings`,
+      briefTotal: (errors, warnings) => `Total: ${errors} errors, ${warnings} warnings`,
       clean: 'Package consistent: 0 errors, 0 warnings',
       sourceCommitMissingConfig:
         'Missing delivery.source.commit in handover.yaml. Set delivery.source.repo and delivery.source.commit (quoted).',
@@ -1785,6 +1848,36 @@ Comandos:
         `Unfilled placeholder in ${fieldPath}: "${placeholder}". Replace it with the real value in handover.yaml.`,
       unknownFindingRef: (id) =>
         `Unknown finding reference "${id}". Add it to findings.yaml or fix the ID in the text.`,
+    },
+    layout: {
+      pageLabel: (n) => `page ${n}`,
+      sectionLabel: (sec) => `section ${sec}`,
+      docLabel: 'document',
+      tableWord: 'Table',
+      imageWord: 'image',
+      wideTable: 'table wider than text area',
+      wideTableDetail: (table, w, tw) => `${table}: ${w} cm > ${tw} cm`,
+      cellOverflow: 'cell with long unbreakable token',
+      cellOverflowDetail: (table, token, cw, count) =>
+        count > 1
+          ? `${table}: "${token}" in ${cw} cm col. (+${count - 1} more)`
+          : `${table}: "${token}" in ${cw} cm col.`,
+      imageOverflow: 'image exceeds text area',
+      imageOverflowDetail: (img, w, h, tw, th) => `${img}: ${w}×${h} cm > ${tw}×${th} cm`,
+      imageSmall: 'very small image (< 4 cm wide)',
+      imageSmallDetail: (img, w) => `${img}: ${w} cm wide`,
+      orphanHeading: 'orphan heading at bottom of page',
+      sparsePage: 'almost empty page (< 15% lines)',
+      sparsePageDetail: (lines, refLines, pct) => `${lines}/${refLines} lines (~${pct}%)`,
+      longTable: 'long table split across multiple pages',
+      longTableDetail: (table, start, end, span) => `${table}, pp. ${start}–${end} (${span} pp.)`,
+      skippedPrefix: (reason) => `skipped: ${reason}`,
+      skippedNoDocx: 'generated .docx not found (run handover build)',
+      skippedNoPdf: 'no PDF found: skipping orphan heading, sparse page, and split table checks',
+      skippedNoPdftotext: 'pdftotext not found on PATH: skipping orphan heading, sparse page, and split table checks',
+      skippedPdfExtractFailed: 'failed to extract PDF text with pdftotext: skipping orphan heading, sparse page, and split table checks',
+      noAlerts: 'no alerts in executed checks',
+      reminder: 'Note: --layout only points to pages and places to review; it does not approve layout. Visually inspect the flagged pages, the cover, and the table of contents.',
     },
     lint: {
       procedureBlocks: {
@@ -2164,8 +2257,9 @@ Commands:
   set-commit [<ref>] [--dir docs/handover]                  Set delivery.source.commit (default HEAD) and report what is now stale
   extract dependencies|schema|api [--dir docs/handover] [--spdx <file>] [--cyclonedx <file>] [--from <path>]
                                                             Single extractor (advanced)
-  check [--final] [--json] [--verbose] [--dir docs/handover]
+  check [--final] [--brief] [--json] [--verbose] [--dir docs/handover]
                                                             Verify delivery package consistency
+  check --layout [<type>] [--json] [--dir docs/handover]    Automatic layout check (.docx and PDF if present)
   status [--dir docs/handover]                              Show delivery package status summary
   doctor [--dir docs/handover] [--json]                     Check the environment (Node, PDF, Chromium, Docker, git)`,
     },
