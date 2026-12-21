@@ -1,7 +1,8 @@
 import { createContext } from 'preact';
 import { useCallback, useContext, useEffect, useRef, useState } from 'preact/hooks';
-import type { InboxItem, PackageEvent, StateResponse } from '../../src/ui/contract';
+import type { InboxItem, StateResponse } from '../../src/ui/contract';
 import { ApiFailure, getInbox, getState } from './api';
+import { suscribir } from './eventos';
 
 export interface Datos {
   state: StateResponse | null;
@@ -41,28 +42,10 @@ export function useCargaDatos(): Datos {
 
   useEffect(() => {
     recargar();
-    const fuente = new EventSource('/api/events');
-    let cortada = false;
-    fuente.onmessage = (ev: MessageEvent<string>) => {
-      let msg: PackageEvent;
-      try {
-        msg = JSON.parse(ev.data) as PackageEvent;
-      } catch {
-        return;
-      }
-      if (msg.type === 'action' && msg.state === 'finished') recargar();
-      if (msg.type === 'changed' && msg.areas.some((a) => a === 'state' || a === 'inbox' || a === 'review')) recargar();
-    };
-    fuente.onerror = () => {
-      cortada = true; // EventSource reintenta solo
-    };
-    fuente.onopen = () => {
-      if (cortada) {
-        cortada = false;
-        recargar();
-      }
-    };
-    return () => fuente.close();
+    return suscribir((msg) => {
+      if (msg.type === 'reconexion' || (msg.type === 'action' && msg.state === 'finished')) recargar();
+      else if (msg.type === 'changed' && msg.areas.some((a) => a === 'state' || a === 'inbox' || a === 'review')) recargar();
+    });
   }, [recargar]);
 
   return { state, items, error, cargando, recargar };

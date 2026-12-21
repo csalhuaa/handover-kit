@@ -349,7 +349,7 @@ export async function patchFindingResponse(options: {
     return { status: 400, body: { error: ui.findingsInvalidBody(details) } satisfies ApiError };
   }
 
-  const nextContent = doc.toString();
+  const nextContent = doc.toString({ lineWidth: 0 });
   const newEtag = writeFindingsAtomic(findingsPath, nextContent);
   const newLines = extractFindingIdLines(nextContent);
   const view = await toFindingView(validated.data, newLines, repoDir, git);

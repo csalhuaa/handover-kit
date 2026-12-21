@@ -476,7 +476,7 @@ export function patchNotesResponse(options: {
     return { status: 400, body: { error: ui.notesInvalidBody(details) } satisfies ApiError };
   }
 
-  const newEtag = writeYamlAtomic(filePath, doc.toString());
+  const newEtag = writeYamlAtomic(filePath, doc.toString({ lineWidth: 0 }));
 
   let updatedRow: DependencyRow | TableRow | EndpointRow | null = null;
   if (kind === 'dependencies') {

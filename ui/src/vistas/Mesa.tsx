@@ -91,6 +91,7 @@ export function Mesa() {
                 {state.seal.deliveredCommit ? <span>Commit entregado <code>{corto(state.seal.deliveredCommit)}</code></span> : <span>Todavía no hay commit entregado</span>}
                 {state.seal.sameCodeTree === true && <span class="ok">El código no cambió desde entonces</span>}
                 {state.seal.sameCodeTree === false && <span class="deriva">El código cambió después del commit entregado{state.seal.head ? <> (ahora <code>{corto(state.seal.head)}</code>)</> : null}</span>}
+                {state.seal.blocking > 0 && <span class="deriva">{state.seal.blocking} {state.seal.blocking === 1 ? 'impediría' : 'impedirían'} la versión final</span>}
                 {state.seal.dirty && <span class="deriva">Hay cambios sin confirmar fuera de docs/handover</span>}
                 <span>Revisado {hace(state.seal.checkedAt, ahora)}</span>
               </div>

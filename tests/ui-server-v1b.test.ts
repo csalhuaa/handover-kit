@@ -339,6 +339,33 @@ describe('handover ui v1b endpoints', () => {
     expect(savedYaml).toContain('Corregido y validado');
   });
 
+  it('PATCH /api/findings does not rewrap long lines or flow maps elsewhere in findings.yaml', async () => {
+    const { repoDir, packageDir } = createFixtureRepo();
+    const srv = await bootServer(packageDir, repoDir);
+    const cookie = `handover_ui=${srv.token}`;
+    const origin = `http://127.0.0.1:${srv.port}`;
+    const largo = 'texto muy largo '.repeat(20).trim();
+    const yamlInicial = `- id: H-001
+  title: "${largo}"
+  severity: medium
+  where: "${largo}"
+  found: { date: 2026-12-10, by: "${largo}" }
+  status: open
+  note: "${largo}"
+`;
+    const findingsPath = path.join(packageDir, 'findings.yaml');
+    fs.writeFileSync(findingsPath, yamlInicial, 'utf8');
+    const etag = createHash('sha256').update(yamlInicial, 'utf8').digest('hex');
+    const res = await rawRequest(srv.port, {
+      method: 'PATCH',
+      path: '/api/findings/H-001',
+      headers: { Cookie: cookie, Origin: origin, 'If-Match': `"${etag}"` },
+      body: JSON.stringify({ status: 'accepted' }),
+    });
+    expect(res.status).toBe(200);
+    expect(fs.readFileSync(findingsPath, 'utf8')).toBe(yamlInicial.replace('status: open', 'status: accepted'));
+  });
+
   it('serves GET /api/results with matchesDelivery and failures capped at 50', async () => {
     const { repoDir, packageDir, deliveredCommit, laterCommit } = createFixtureRepo();
     const resultsDir = path.join(packageDir, 'results');

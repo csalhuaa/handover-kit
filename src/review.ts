@@ -133,7 +133,7 @@ function parseReviewDoc(raw: string, locale: Locale): { doc: YAML.Document; item
 function writeDocAtomic(filePath: string, doc: YAML.Document): string {
   const dir = path.dirname(filePath);
   fs.mkdirSync(dir, { recursive: true });
-  const content = doc.toString();
+  const content = doc.toString({ lineWidth: 0 });
   const tmpPath = path.join(dir, `.review.${process.pid}.${randomBytes(6).toString('hex')}.tmp`);
   try {
     fs.writeFileSync(tmpPath, content, 'utf8');

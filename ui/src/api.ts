@@ -1,8 +1,33 @@
-import type { ApiError, InboxResponse, StateResponse, FileSnippet, NewReviewRequest, ReviewItem, ActionStart } from '../../src/ui/contract';
+import type {
+  ActionStart,
+  ApiError,
+  DataPage,
+  DependencyRow,
+  DocumentView,
+  EndpointRow,
+  EvidenceResponse,
+  FileSnippet,
+  FindingUpdate,
+  FindingView,
+  FindingsResponse,
+  InboxResponse,
+  NewReviewRequest,
+  NotesKind,
+  NotesUpdate,
+  ResultsResponse,
+  ReviewItem,
+  StateResponse,
+  TableRow,
+} from '../../src/ui/contract';
 
 /** Error de la API con un mensaje que ya dice qué pasó y qué hacer. */
 export class ApiFailure extends Error {
-  constructor(message: string, readonly status: number) {
+  constructor(
+    message: string,
+    readonly status: number,
+    /** En un 409: el contenido y el etag actuales del archivo. */
+    readonly actual?: { current?: unknown; etag?: string },
+  ) {
     super(message);
   }
 }
@@ -18,15 +43,43 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     throw new ApiFailure('La sesión caducó. Abre de nuevo la dirección que imprimió `handover ui` en la terminal.', 401);
   }
   if (!res.ok) {
-    let detalle = '';
+    let cuerpo: ApiError | null = null;
     try {
-      detalle = ((await res.json()) as ApiError).error;
+      cuerpo = (await res.json()) as ApiError;
     } catch {
       /* sin cuerpo JSON */
     }
-    throw new ApiFailure(detalle || `El servidor respondió ${res.status}. Vuelve a intentarlo.`, res.status);
+    throw new ApiFailure(cuerpo?.error || `El servidor respondió ${res.status}. Vuelve a intentarlo.`, res.status, cuerpo ? { current: cuerpo.current, etag: cuerpo.etag } : undefined);
   }
   return (await res.json()) as T;
+}
+
+const sinComillas = (etag: string | null): string | null => (etag ? etag.replace(/^W\//, '').replace(/^"|"$/g, '') : null);
+
+/** PATCH con If-Match; devuelve el cuerpo y el etag nuevo del archivo. */
+async function patchConEtag<T>(path: string, etag: string | null, cuerpo: unknown): Promise<{ cuerpo: T; etag: string | null }> {
+  let res: Response;
+  try {
+    res = await fetch(path, {
+      method: 'PATCH',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', 'If-Match': etag ? `"${etag}"` : '*' },
+      body: JSON.stringify(cuerpo),
+    });
+  } catch {
+    throw new ApiFailure('No se pudo hablar con handover. Revisa que `handover ui` siga abierto en la terminal.', 0);
+  }
+  if (res.status === 401) throw new ApiFailure('La sesión caducó. Abre de nuevo la dirección que imprimió `handover ui` en la terminal.', 401);
+  if (!res.ok) {
+    let c: ApiError | null = null;
+    try {
+      c = (await res.json()) as ApiError;
+    } catch {
+      /* sin cuerpo JSON */
+    }
+    throw new ApiFailure(c?.error || `El servidor respondió ${res.status}. Vuelve a intentarlo.`, res.status, c ? { current: c.current, etag: c.etag } : undefined);
+  }
+  return { cuerpo: (await res.json()) as T, etag: sinComillas(res.headers.get('ETag')) };
 }
 
 export const getState = (): Promise<StateResponse> => request('/api/state');
@@ -44,3 +97,30 @@ export function postReview(body: NewReviewRequest): Promise<ReviewItem> {
 export function postAction(name: string, args: string[]): Promise<ActionStart> {
   return request('/api/actions', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, args }) });
 }
+
+export const getFindings = (): Promise<FindingsResponse> => request('/api/findings');
+export const getResults = (): Promise<ResultsResponse> => request('/api/results');
+export const getEvidence = (): Promise<EvidenceResponse> => request('/api/evidence');
+export const getDocument = (tipo: string): Promise<DocumentView> => request(`/api/documents/${encodeURIComponent(tipo)}`);
+
+export const patchFinding = (id: string, etag: string | null, cambios: FindingUpdate) =>
+  patchConEtag<FindingView>(`/api/findings/${encodeURIComponent(id)}`, etag, cambios);
+
+export interface FiltroDatos {
+  q: string;
+  attention: boolean;
+  page: number;
+}
+
+export function getData(kind: 'dependencies', f: FiltroDatos): Promise<DataPage<DependencyRow>>;
+export function getData(kind: 'schema', f: FiltroDatos): Promise<DataPage<TableRow>>;
+export function getData(kind: 'api', f: FiltroDatos): Promise<DataPage<EndpointRow>>;
+export function getData(kind: NotesKind, f: FiltroDatos): Promise<DataPage<DependencyRow | TableRow | EndpointRow>> {
+  const q = new URLSearchParams({ page: String(f.page) });
+  if (f.q.trim()) q.set('q', f.q.trim());
+  if (f.attention) q.set('attention', '1');
+  return request(`/api/data/${kind}?${q}`);
+}
+
+export const patchNotes = (kind: NotesKind, etag: string | null, cambio: NotesUpdate) =>
+  patchConEtag<unknown>(`/api/notes/${kind}`, etag, cambio);

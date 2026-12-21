@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'preact/hooks';
 
-export type Vista = 'mesa' | 'bandeja' | 'hallazgos' | 'datos' | 'evidencia' | 'acta';
-const VISTAS: readonly Vista[] = ['mesa', 'bandeja', 'hallazgos', 'datos', 'evidencia', 'acta'];
+export type Vista = 'mesa' | 'bandeja' | 'hallazgos' | 'datos' | 'evidencia' | 'acta' | 'expediente';
+const VISTAS: readonly Vista[] = ['mesa', 'bandeja', 'hallazgos', 'datos', 'evidencia', 'acta', 'expediente'];
 
 export interface Ruta {
   vista: Vista;

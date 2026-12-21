@@ -37,3 +37,18 @@ export function fechaSello(iso: string): string {
 
 /** El archivo sin el prefijo `documents/`, para que quepa en el margen. */
 export const rutaCorta = (file: string): string => file.replace(/^documents\//, '');
+
+/** «14 dic 2026» a partir de «2026-12-14», sin corrimientos de zona horaria. */
+export function fechaDia(texto: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(texto);
+  if (!m) return texto;
+  return `${Number(m[3])} ${MESES[Number(m[2]) - 1] ?? m[2]} ${m[1]}`;
+}
+
+/** 1250 ms como «1,3 s»; 95000 ms como «1 min 35 s». */
+export function duracion(ms: number): string {
+  if (ms < 1000) return `${Math.round(ms)} ms`;
+  const s = ms / 1000;
+  if (s < 60) return `${s.toLocaleString('es', { maximumFractionDigits: 1 })} s`;
+  return `${Math.floor(s / 60)} min ${Math.round(s % 60)} s`;
+}

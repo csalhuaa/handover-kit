@@ -266,21 +266,168 @@ describe('interfaz web: bandeja y otras secciones', () => {
     await ctx.close();
   });
 
-  it('el enlace de un folio abre la bandeja filtrada', async () => {
+  it('el enlace de un folio abre el expediente de ese documento', async () => {
     const { page, ctx } = await abrir(1440);
     await esperarMesa(page);
-    await page.locator('.folios a', { hasText: 'Pruebas de aceptación' }).click();
-    await page.getByLabel('Documento').waitFor();
-    expect(await page.getByLabel('Documento').inputValue()).toBe('pruebas-aceptacion');
-    expect(page.url()).toContain('#/bandeja?doc=pruebas-aceptacion');
+    await page.locator('.folios a', { hasText: 'Manual de usuario' }).click();
+    await page.getByRole('heading', { level: 1, name: 'Manual de usuario' }).waitFor();
+    expect(page.url()).toContain('#/expediente?doc=manual-usuario');
+    expect(await page.locator('.folios a[aria-current="page"]').textContent()).toContain('Manual de usuario');
     await ctx.close();
   });
 
-  it('las secciones sin construir lo dicen con honestidad', async () => {
-    const { page, ctx } = await abrir(1440, '#/evidencia');
+  it('la mesa dice cuántos errores impedirían la versión final', async () => {
+    const { page, ctx } = await abrir(1440);
+    await esperarMesa(page);
+    await page.getByText('3 impedirían la versión final').waitFor();
+    await ctx.close();
+  });
+
+  it('la sección de aceptación y acta sigue diciéndolo con honestidad', async () => {
+    const { page, ctx } = await abrir(1440, '#/acta');
     await page.getByText('Disponible en la siguiente versión.').waitFor();
-    expect(await page.getByRole('heading', { level: 1 }).textContent()).toBe('Evidencia visual');
-    expect(await page.locator('.nav-otros a[aria-current="page"]').textContent()).toContain('Evidencia visual');
+    expect(await page.getByRole('heading', { level: 1 }).textContent()).toBe('Aceptación y acta');
+    await ctx.close();
+  });
+});
+
+describe('interfaz web: hallazgos y pruebas', () => {
+  it('ordena por gravedad, muestra la corrección y las pruebas con su procedencia', async () => {
+    const { page, ctx } = await abrir(1440, '#/hallazgos');
+    await page.locator('.fila[role="option"]').first().waitFor();
+    const ids = await page.locator('[aria-label="Hallazgos"] .id').allTextContents();
+    expect(ids).toEqual(['H-001', 'H-002', 'H-004', 'H-003', 'H-005', 'H-006']);
+    await page.getByText('Corregido en 4f2a1c9, incluido en la entrega').waitFor();
+    await page.getByText('Corregido en b7c3e19, no está en la entrega').waitFor();
+    await page.getByText('1128 de 1128 pasaron').waitFor();
+    await page.getByText('Ejecutada por el kit').waitFor();
+    await page.getByText('Importada a mano').waitFor();
+    await ctx.close();
+  });
+
+  it('edita un hallazgo con If-Match y el commit mal escrito muestra el mensaje del servidor', async () => {
+    const { page, ctx } = await abrir(1440, '#/hallazgos');
+    await page.locator('.fila[role="option"]').first().waitFor();
+    await page.locator('[aria-label="Hallazgos"] .fila', { hasText: 'H-003' }).click();
+    await page.getByLabel('Commit de la corrección').fill('zzz');
+    await page.getByRole('button', { name: 'Guardar cambios' }).click();
+    await page.getByText('no es un hash de commit válido').waitFor();
+    expect(await page.getByLabel('Commit de la corrección').inputValue()).toBe('zzz');
+    await page.getByLabel('Commit de la corrección').fill('abc1234');
+    await page.getByLabel('Estado').selectOption('fixed');
+    const peticion = page.waitForRequest((r) => r.method() === 'PATCH');
+    await page.getByRole('button', { name: 'Guardar cambios' }).click();
+    const req = await peticion;
+    expect(req.headers()['if-match']).toBeTruthy();
+    expect(JSON.parse(req.postData() ?? '{}')).toEqual({ status: 'fixed', fixCommit: 'abc1234' });
+    await page.getByText('Cambios guardados en findings.yaml.').waitFor();
+    await ctx.close();
+  });
+
+  it('un 409 conserva lo escrito y ofrece cargar la versión actual', async () => {
+    const { page, ctx } = await abrir(1440, '#/hallazgos');
+    await page.locator('.fila[role="option"]').first().waitFor();
+    await page.route('**/api/findings/*', (ruta) =>
+      ruta.request().method() === 'PATCH' ? ruta.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: 'findings.yaml cambió', etag: 'otro' }) }) : ruta.continue(),
+    );
+    await page.getByLabel('Nota', { exact: true }).fill('Mi nota a medias');
+    await page.getByRole('button', { name: 'Guardar cambios' }).click();
+    await page.getByText('findings.yaml cambió mientras editabas.').waitFor();
+    expect(await page.getByLabel('Nota', { exact: true }).inputValue()).toBe('Mi nota a medias');
+    await page.getByRole('button', { name: 'Cargar la versión actual y descartar mis cambios' }).click();
+    expect(await page.getByLabel('Nota', { exact: true }).inputValue()).toBe('');
+    await ctx.close();
+  });
+});
+
+describe('interfaz web: evidencia visual', () => {
+  it('por defecto muestra solo lo que requiere atención y se puede ver todo', async () => {
+    const { page, ctx } = await abrir(1440, '#/evidencia');
+    await page.locator('.miniatura').first().waitFor();
+    expect(await page.locator('.miniatura').count()).toBe(5);
+    await page.getByRole('button', { name: /^Todas/ }).click();
+    await page.waitForFunction(() => document.querySelectorAll('.miniatura').length === 10);
+    await ctx.close();
+  });
+
+  it('un diagrama desactualizado ofrece «Regenerar diagramas» y una captura, el comando para copiar', async () => {
+    const { page, ctx } = await abrir(1440, '#/evidencia');
+    await page.locator('.miniatura').first().waitFor();
+    await page.locator('.miniatura', { hasText: 'despliegue.svg' }).click();
+    const boton = page.locator('.margen').getByRole('button', { name: 'Regenerar diagramas' });
+    const peticion = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/api/actions'));
+    await boton.click();
+    expect(JSON.parse((await peticion).postData() ?? '{}')).toEqual({ name: 'diagrams', args: [] });
+    await page.locator('.margen .log').filter({ hasText: 'Documento generado.' }).waitFor();
+    await page.locator('.miniatura', { hasText: 'buscar-ruta.png' }).click();
+    await page.locator('.margen').getByText('handover recapture --only buscar-ruta').waitFor();
+    await ctx.close();
+  });
+
+  it('cuando nada requiere atención lo dice y ofrece ver todas', async () => {
+    const { page, ctx } = await abrir(1440, '#/evidencia');
+    await page.route('**/api/evidence', (ruta) => ruta.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ items: [{ kind: 'capture', document: 'manual-usuario', file: 'documents/manual-usuario/captures/a.png', url: '/api/asset?path=a.png', state: 'fresh', source: 'a', orphan: false, missingRecipe: false, width: 10, height: 10 }] }) }));
+    await page.reload();
+    await page.getByText('Ninguna imagen requiere atención').waitFor();
+    await page.getByRole('button', { name: 'Ver las 1 imágenes' }).waitFor();
+    await ctx.close();
+  });
+});
+
+describe('interfaz web: datos y licencias', () => {
+  it('muestra las tres secciones, filtra por atención y busca', async () => {
+    const { page, ctx } = await abrir(1440, '#/datos');
+    await page.locator('.fila-dato[role="option"]').first().waitFor();
+    for (const t of ['Dependencias', 'Esquema', 'API']) await page.getByRole('heading', { level: 2, name: new RegExp(`^${t}`) }).waitFor();
+    expect(await page.locator('[aria-label="Dependencias"] .fila').count()).toBe(4);
+    await page.getByRole('button', { name: 'Todas', exact: true }).click();
+    await page.waitForFunction(() => document.querySelectorAll('[aria-label="Dependencias"] .fila').length === 38);
+    await page.getByLabel('Buscar por nombre').fill('fastify');
+    await page.waitForFunction(() => document.querySelectorAll('[aria-label="Dependencias"] .fila').length === 1);
+    await ctx.close();
+  });
+
+  it('una licencia NOASSERTION explica cómo registrarla y el propósito se guarda con If-Match', async () => {
+    const { page, ctx } = await abrir(1440, '#/datos');
+    await page.locator('.fila-dato[role="option"]').first().waitFor();
+    await page.locator('[aria-label="Dependencias"] .fila', { hasText: '@arequipa/geoid' }).click();
+    await page.getByText('bajo licenses', { exact: false }).waitFor();
+    await page.locator('[aria-label="Dependencias"] .fila', { hasText: 'maplibre-gl' }).click();
+    await page.getByLabel('Propósito').fill('Dibuja el mapa de rutas.');
+    const peticion = page.waitForRequest((r) => r.method() === 'PATCH');
+    await page.getByRole('button', { name: 'Guardar', exact: true }).click();
+    const req = await peticion;
+    expect(req.headers()['if-match']).toBeTruthy();
+    expect(JSON.parse(req.postData() ?? '{}')).toEqual({ key: 'maplibre-gl@4.7.1', field: 'purpose', value: 'Dibuja el mapa de rutas.' });
+    await page.getByText('Quedó en notes/dependencies.yaml').waitFor();
+    await ctx.close();
+  });
+});
+
+describe('interfaz web: expediente', () => {
+  it('muestra el documento resuelto, el índice y el lint, y un aviso lleva al pasaje', async () => {
+    const { page, ctx } = await abrir(1440, '#/expediente?doc=manual-usuario');
+    await page.locator('.documento h2').first().waitFor();
+    await page.getByRole('link', { name: 'Abrir el PDF' }).waitFor();
+    expect(await page.locator('.margen .indice-doc button').count()).toBeGreaterThan(3);
+    expect(await page.locator('.documento figure.table-block table').count()).toBe(1);
+    await page.locator('.margen .avisos button', { hasText: 'marcador' }).click();
+    await page.locator('.documento .resaltado').waitFor();
+    expect(await page.locator('.documento .resaltado').textContent()).toContain('[por confirmar]');
+    await page.locator('.margen .indice-doc button', { hasText: 'Rutas guardadas' }).click();
+    expect(await page.locator('.documento .resaltado').textContent()).toBe('Rutas guardadas');
+    await ctx.close();
+  });
+});
+
+describe('interfaz web: pantallas nuevas en 1024 px', () => {
+  it.each([['hallazgos'], ['datos'], ['evidencia'], ['expediente?doc=manual-usuario']])('%s no se desborda y la anotación va bajo la fila', async (vista) => {
+    const { page, ctx } = await abrir(1024, `#/${vista}`, 800);
+    await page.locator('.fila[role="option"], .miniatura, .documento h2').first().waitFor();
+    await page.waitForTimeout(300);
+    const { ancho, visible } = await sinDesborde(page);
+    expect(ancho).toBeLessThanOrEqual(visible);
+    expect(await page.locator('.margen').isVisible()).toBe(false);
     await ctx.close();
   });
 });

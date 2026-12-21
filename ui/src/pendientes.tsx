@@ -252,7 +252,7 @@ export function Nota({ item }: { item: InboxItem }) {
   );
 }
 
-function KitBoton({ item }: { item: InboxItem }) {
+export function KitBoton({ item }: { item: InboxItem }) {
   const { recargar } = useDatos();
   const e = useEjecucion(item.id);
   const corriendo = e?.estado === 'corriendo';

@@ -9,7 +9,7 @@
     "state": "observations",
     "errors": 0,
     "warnings": 25,
-    "blocking": 0,
+    "blocking": 3,
     "deliveredCommit": "55dc362b70e0c4a1d9e83f7a6b2c14d05e9f8a31",
     "head": "55dc362b70e0c4a1d9e83f7a6b2c14d05e9f8a31",
     "sameCodeTree": true,
@@ -98,10 +98,10 @@
   ],
   "counts": {
     "inbox": 25,
-    "findingsOpen": 0,
-    "findings": 0,
-    "results": 0,
-    "dependencies": 436,
-    "evidence": 24
+    "findingsOpen": 3,
+    "findings": 6,
+    "results": 3,
+    "dependencies": 38,
+    "evidence": 10
   }
 }

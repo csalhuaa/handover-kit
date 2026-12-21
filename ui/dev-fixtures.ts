@@ -1,13 +1,18 @@
 import { createHash } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Plugin } from 'vite';
-import type { ActionEvent, ActionStart, ApiError, NewReviewRequest, ReviewItem } from '../src/ui/contract';
+import type { ActionEvent, ActionStart, ApiError, FindingUpdate, FindingView, FindingsResponse, NewReviewRequest, NotesKind, NotesUpdate, ReviewItem } from '../src/ui/contract';
+import { notasIniciales, pagina } from './fixtures/datos';
+import { documento, imagenDeEjemplo } from './fixtures/documentos';
+import { evidence } from './fixtures/evidencia';
+import { findings, results } from './fixtures/hallazgos';
 import { freshState, inbox, snippet } from './fixtures/index';
 
 type Next = () => void;
 
-function json(res: ServerResponse, status: number, body: unknown): void {
+function json(res: ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}): void {
   res.statusCode = status;
+  for (const [k, v] of Object.entries(headers)) res.setHeader(k, v);
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.end(JSON.stringify(body));
 }
@@ -27,6 +32,13 @@ function sse(res: ServerResponse): (msg: unknown) => void {
 }
 
 let reviews = 0;
+let hallazgos: FindingView[] = structuredClone(findings.findings);
+let etagHallazgos = findings.etag ?? 'e0';
+let version = 0;
+const notas = notasIniciales();
+const tipos: NotesKind[] = ['dependencies', 'schema', 'api'];
+
+const sinComillas = (v: string | string[] | undefined): string => String(Array.isArray(v) ? v[0] : v ?? '').replace(/^"|"$/g, '');
 const runs = new Map<string, string>();
 
 async function handle(req: IncomingMessage, res: ServerResponse, next: Next): Promise<void> {
@@ -43,6 +55,69 @@ async function handle(req: IncomingMessage, res: ServerResponse, next: Next): Pr
     const context = Number(url.searchParams.get('context') ?? '3');
     const s = snippet(path, line, context, (t) => createHash('sha256').update(t).digest('hex'));
     return s ? json(res, 200, s) : json(res, 404, { error: `No se encontró ${path}` } satisfies ApiError);
+  }
+  if (method === 'GET' && p === '/api/findings') {
+    return json(res, 200, { findings: hallazgos, etag: etagHallazgos } satisfies FindingsResponse, { ETag: `"${etagHallazgos}"` });
+  }
+  const hallazgo = /^\/api\/findings\/([^/]+)$/.exec(p);
+  if (method === 'PATCH' && hallazgo) {
+    const id = decodeURIComponent(hallazgo[1]);
+    const idx = hallazgos.findIndex((f) => f.id === id);
+    if (idx < 0) return json(res, 404, { error: `No existe el hallazgo ${id}.` } satisfies ApiError);
+    const cambios = JSON.parse((await readBody(req)) || '{}') as FindingUpdate;
+    if (sinComillas(req.headers['if-match']) !== etagHallazgos) {
+      return json(res, 409, { error: 'findings.yaml cambió desde que lo abriste.', current: hallazgos, etag: etagHallazgos } satisfies ApiError, { ETag: `"${etagHallazgos}"` });
+    }
+    if (cambios.fixCommit && !/^[0-9a-f]{7,40}$/i.test(cambios.fixCommit)) {
+      return json(res, 400, { error: `fix.commit "${cambios.fixCommit}" no es un hash de commit válido. Usa entre 7 y 40 caracteres hexadecimales.` } satisfies ApiError);
+    }
+    const actual = hallazgos[idx];
+    const nuevo: FindingView = {
+      ...actual,
+      ...(cambios.status !== undefined ? { status: cambios.status } : {}),
+      ...(cambios.note !== undefined ? { note: cambios.note } : {}),
+      ...(cambios.fixCommit !== undefined ? { fixCommit: cambios.fixCommit, fixIncluded: cambios.fixCommit ? true : null } : {}),
+    };
+    hallazgos = hallazgos.map((f, i) => (i === idx ? nuevo : f));
+    etagHallazgos = `e${++version}`;
+    return json(res, 200, nuevo, { ETag: `"${etagHallazgos}"` });
+  }
+  if (method === 'GET' && p === '/api/results') return json(res, 200, results);
+  if (method === 'GET' && p === '/api/evidence') return json(res, 200, evidence);
+  if (method === 'GET' && p === '/api/asset') {
+    const ruta = url.searchParams.get('path') ?? '';
+    if (ruta.endsWith('.pdf')) {
+      res.writeHead(200, { 'Content-Type': 'application/pdf' });
+      return void res.end('%PDF-1.1\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 0 obj<</Type/Pages/Count 0/Kids[]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF');
+    }
+    const img = imagenDeEjemplo(ruta);
+    res.writeHead(200, { 'Content-Type': img.tipo });
+    return void res.end(img.cuerpo);
+  }
+  const dato = /^\/api\/data\/([^/]+)$/.exec(p);
+  if (method === 'GET' && dato) {
+    const kind = dato[1] as NotesKind;
+    if (!tipos.includes(kind)) return json(res, 404, { error: 'No encontrado.' } satisfies ApiError);
+    const q = url.searchParams.get('q') ?? '';
+    const atencion = ['1', 'true'].includes(url.searchParams.get('attention') ?? '');
+    return json(res, 200, pagina(kind, q, atencion, Number(url.searchParams.get('page') ?? '1'), notas));
+  }
+  const nota = /^\/api\/notes\/([^/]+)$/.exec(p);
+  if (method === 'PATCH' && nota) {
+    const kind = nota[1] as NotesKind;
+    if (!tipos.includes(kind)) return json(res, 404, { error: 'No encontrado.' } satisfies ApiError);
+    const cambio = JSON.parse((await readBody(req)) || '{}') as NotesUpdate;
+    if (sinComillas(req.headers['if-match']) !== notas.etag) {
+      return json(res, 409, { error: `notes/${kind}.yaml cambió desde que lo abriste.`, etag: notas.etag } satisfies ApiError);
+    }
+    notas.textos[kind][cambio.key] = cambio.value?.trim() ? cambio.value : null;
+    notas.etag = `n${++version}`;
+    return json(res, 200, { key: cambio.key, field: cambio.field, value: cambio.value }, { ETag: `"${notas.etag}"` });
+  }
+  const doc = /^\/api\/documents\/([^/]+)$/.exec(p);
+  if (method === 'GET' && doc) {
+    const d = documento(decodeURIComponent(doc[1]), freshState());
+    return d ? json(res, 200, d) : json(res, 404, { error: `No existe el documento ${doc[1]}.` } satisfies ApiError);
   }
   if (method === 'POST' && p === '/api/review') {
     const body = JSON.parse((await readBody(req)) || '{}') as NewReviewRequest;
