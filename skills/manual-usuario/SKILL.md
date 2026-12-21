@@ -13,7 +13,7 @@ The person asking reviews and approves. You do the work: explore, capture, write
 
 - The `handover` CLI (handover-kit) and `playwright-cli` installed.
 - The application running, with test data and one test account per role.
-- Credentials only in environment variables, never in files.
+- Credentials only in environment variables, never in files. Never type them with tools that echo the value (`playwright-cli fill` prints it): log in through recipes that read the environment variables.
 
 ## 1. Set up and interview (short, before touching anything)
 
@@ -24,6 +24,7 @@ The person asking reviews and approves. You do the work: explore, capture, write
    - What is the application URL, and which roles have test accounts?
    - Are there test data that look real, or must you create them?
    - What does the manual not cover? For example, installation or external systems.
+   - **Scope of clients:** web, mobile app, or both. If the delivery includes a mobile app, the manual covers it or says explicitly in 1.2 that it is out of scope. Note the roles that exist in only one client.
    - What document code and version should it carry, and who approves it?
 3. Fill in the cover of `manual.md` (document code, version, date, audience, prepared by, approved by, status: replace every `<...>`) and `docs/handover/handover.yaml` (shared delivery data lives in its `delivery:` section; fill it once for the whole package): organization, author, `brand` (logo and primary color, if the client has them), `app.baseUrl`, `app.roles`.
 4. Tell the user which environment variables to set for each role. Do not ask them to paste passwords into the chat.
@@ -46,7 +47,9 @@ Map every task to the template chapters (see `docs/handover/documents/manual-usu
 - **Chapter 4:** the core business workflow, if there is one.
 - **Chapter 5:** tasks specific to each role. Do not repeat what chapters 3 and 4 already cover; reference them.
 
-Show the plan to the user as a table: chapter, task, roles, main screen. Wait for approval before writing.
+Show the plan to the user as a table: chapter, task, roles, main screen. Wait for approval before writing. When you run autonomously and cannot wait, write the plan in your summary and mark each open decision `[por confirmar]` instead of stopping.
+
+Also plan the recommended chapters the template offers as optional sections: how to read the documents the system generates (PDFs), actions that cannot be undone, what the system does not do, and a «Quiero… / Vaya a…» quick table.
 
 ## 4. Explore and capture, task by task
 
@@ -75,11 +78,15 @@ For each task in the plan:
    ```
 
    - `clip` only accepts `{ locator, padding? }`. It never takes coordinates or a plain string.
+   - `timeout` (ms) on a shot or recipe raises the wait for slow screens; `maskColor` sets the color of the `mask` boxes.
+   - **SPAs without routes:** use `path: '/'` and navigate inside `before` with shared helpers in `captures/_app.mjs` (`irA`, `abrir`…). Files in `captures/` not ending in `.capture.mjs` are helpers, not recipes, and recipes can import them. Iterate on one recipe with `handover recapture --only <nombre>`.
+   - **One-shot state** (a dialog that exists only before an irreversible action): restore a seed dataset before each recapture, or document that capture as manual by listing the image in `captures/static.txt`.
+   - Each capture runs in a fresh browser context; `sessionStorage` is restored, and a role fails if the login produced no session.
    - Recreate the state of the screen in `before(page)` (open a modal, pick a tab, fill a field) with stable Playwright locators (`getByRole`, `getByLabel`, `getByText`).
    - Login: `captures/_login.capture.mjs` exports `async function login(page, { user, password })`, and the CLI passes it the credentials from the role's environment variables. If the app has no login, leave out `role` and this file.
    - Images that do not come from the app, such as diagrams, logos or a generated PDF, go in `captures/static.txt`.
 5. **Defects of the product:** if something does not work as the code or the interface promises, do not document it as correct. Record it in `docs/handover/findings.yaml` (`id: H-001`, `title`, `severity`, `where`, `found`, `status: open`) and tell the user. When it is fixed, set `status: fixed` and `fix: { ref, commit }`. Never copy findings into the text by hand: other documents cite them with `[[HALLAZGOS]]`. In real deliveries, documenting has found defects that had to be fixed before handing over.
-6. **Data in screenshots:** fictitious only. Cover anything sensitive (ID numbers, emails, tokens) with `mask`. Say in chapter 1 that the screenshots use test data.
+6. **Data in screenshots:** fictitious only. Cover anything sensitive (ID numbers, emails, tokens) with `mask`. Say in 1.5 that the numbers in the screenshots are sample data.
 
 ## 5. Writing
 
@@ -118,6 +125,8 @@ Markdown format accepted by `handover build`:
 - **Variables** from the manifest: `{{product.name}}`, `{{product.version}}`, `{{doc.code}}`, `{{approver.name}}`, `{{docs.manual-despliegue.code}}`… Use them instead of writing names, versions or codes by hand.
 - **The cover** is generated from the manifest if you do not write `**Clave:** valor` lines.
 
+A read-only task (look something up, no change to data) is marked with the line `Tipo: consulta` right after its heading and only has «Pasos» and «Resultado». Never invent a «Si algo falla» you did not see fail. `#####` headings are not supported. To point to a procedure of another document use `{{ref:<tipo>#<ancla>}}` (renders "apartado n.n del <título>").
+
 Writing rules:
 
 - Address the reader formally (usted), unless the client asks for "tú". Use the imperative: "Haga clic", "Elija", "Escriba".
@@ -131,6 +140,7 @@ Writing rules:
 - Every table has `Tabla: <título>` on the line before it.
 - Callouts: `> **Nota:**` (useful), `> **Importante:**` (to avoid errors or data loss), `> **Atención:**` (risk), `> **Consejo:**` (a shortcut). Use them sparingly.
 - Cross-references by number ("sección 4.2", "tabla 13") are fine. After any reordering, check them with `handover lint --refs`.
+- Include, when they apply, the optional sections of the template: «Cómo leer los documentos que genera el sistema», «Acciones que no se pueden deshacer», «Lo que el sistema no hace» and the «Quiero… / Vaya a…» table. Delete the ones that do not.
 - Chapter 8 collects problems and messages in tables. Chapter 10 defines every term the reader might not know.
 
 ## 6. Check and deliver

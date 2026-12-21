@@ -113,9 +113,20 @@ Tabla: Verificación de controles de seguridad y requisitos no funcionales
 | <Bloqueo por intentos fallidos, gestión de sesiones o recuperación de contraseña> | <Prueba de integración o manual> | <Referencia al Anexo A> | <Estado> |
 | <Rendimiento, trabajo offline, idempotencia o generación de documentos, según aplique> | <Prueba específica ejecutada> | <Referencia al Anexo A> | <Estado> |
 
-### 4.4 Evaluación de la finalización de pruebas
+### 4.4 Despliegue y operación
 
-<!-- guía: Compare lo logrado con los criterios de finalización acordados (cobertura de módulos y roles, casos críticos ejecutados, ausencia de bloqueantes). Evidencia necesaria: secciones 4.1 a 4.3 y hallazgos abiertos. No declare un criterio como cumplido sin que la evidencia de este informe lo respalde. -->
+<!-- guía: Resuma la verificación de los procedimientos del manual de despliegue ({{docs.manual-despliegue.code}}): una fila por procedimiento realmente ejecutado sobre una copia desechable del commit entregado. Evidencia: comando y línea clave de la salida. Lo que no se ejecutó se marca [por confirmar]; si el manual de despliegue no forma parte del paquete, elimine esta sección y renumere. -->
+
+Tabla: Verificación de procedimientos de despliegue y operación
+| Procedimiento | Resultado | Evidencia |
+|---|---|---|
+| <Ej.: validación de variables obligatorias con la plantilla sin completar> | <Verificado / Con desviación / [por confirmar]> | <Comando ejecutado y línea clave de la salida> |
+| <Ej.: primer despliegue siguiendo el manual al pie de la letra> | <Verificado / Con desviación / [por confirmar]> | <Comando y resultado; servicios *healthy*, migraciones con código 0> |
+| <Ej.: respaldo y restauración de datos> | <Verificado / Con desviación / [por confirmar]> | <Dato modificado, restaurado y comprobado> |
+
+### 4.5 Evaluación de la finalización de pruebas
+
+<!-- guía: Compare lo logrado con los criterios de finalización acordados (cobertura de módulos y roles, casos críticos ejecutados, ausencia de bloqueantes). Evidencia necesaria: secciones 4.1 a 4.4 y hallazgos abiertos. No declare un criterio como cumplido sin que la evidencia de este informe lo respalde. -->
 
 Tabla: Criterios de finalización de pruebas
 | Criterio de finalización | Resultado | Evidencia |
@@ -135,7 +146,7 @@ Tabla: Factores que afectaron el avance de las pruebas
 
 ## 6. Hallazgos e incidentes abiertos
 
-<!-- guía: No reescriba ni copie manualmente la lista de defectos: la fuente única es findings.yaml. Use [[HALLAZGOS estado=todos]] y documente únicamente el análisis de impacto operativo de los hallazgos abiertos sin inventar identificadores inexistentes en findings.yaml. -->
+<!-- guía: No reescriba ni copie manualmente la lista de defectos: la fuente única es findings.yaml. Use [[HALLAZGOS estado=todos]] y documente únicamente el análisis de impacto operativo de los hallazgos abiertos sin inventar identificadores inexistentes en findings.yaml. Un hallazgo confirmado ejecutando el procedimiento lleva `verified: { date, method }` en findings.yaml. -->
 
 Durante la verificación se registraron **{{findings.total}}** hallazgo(s) en `findings.yaml`: **{{findings.fixed}}** corregido(s) y **{{findings.open}}** abierto(s).
 

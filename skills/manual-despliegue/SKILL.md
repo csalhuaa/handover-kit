@@ -19,7 +19,9 @@ This skill is part of the delivery package (skill `entrega`). The shared data (p
 
 Work on a clean clone of the delivered commit (`git worktree` or a fresh clone; never the user's working copy), with its own compose project name (`docker compose -p <producto>-verificacion …`).
 
-- **Never touch other containers, volumes or networks** on the machine. Check ports before starting and, if one is taken, use a compose override outside the tracked files and record the deviation. Clean up only what you created, at the end (`down -v` on your project, the override, the `.env`, the temporary backups).
+- **Never touch other containers, volumes or networks** on the machine. Before `up`, check `container_name` and published ports in every compose file: fixed names and ports break isolation and can collide with the user's containers. Always use `-p <producto>-verificacion`, and remap ports with an auto-loaded `docker-compose.override.yml` using `ports: !override`, kept out of the repo; record the deviation. Clean up only what you created, at the end: `down -v` on your project only, the override, the `.env`, the temporary backups, and the images and external networks you created. Never prune.
+- **Start with the env template filling ONLY the required variables** and leave the optional ones as shipped: that is how real defects appear (a default that breaks, a variable the code needs but the template does not mention).
+- **Windows:** clone with `core.autocrlf=false` (otherwise scripts get CRLF and fail in containers); in Git Bash set `MSYS_NO_PATHCONV=1` for `docker exec` so paths are not rewritten.
 - **Build from a complete checkout.** A partial or sparse clone can break image builds that copy every workspace `package.json`; that is a problem of your copy, not of the manual. Do not record it as a defect.
 - **Generate throwaway secrets** (for example `openssl rand -hex 32`) and never print them in reports or documents.
 
@@ -34,6 +36,7 @@ Check, at least, and keep the evidence (command and key output line) for the ver
 | Health checks | Every check the manual gives returns what it says. If the system has no real health endpoint and the check relies on, say, a 404 from the framework, document it as such and record a low-severity finding. |
 | Backup **and restore** | Make a backup with the documented script; change data (a row, a stored file); restore; prove the data is back. A backup procedure without a tested restore is not verified. |
 | Update and rollback | Deploy, then redeploy the same or a previous commit as documented, if it takes a few minutes. |
+| Local TLS and presigned URLs | Use `*.localhost` domains. If the reverse proxy issues certificates from its internal CA, trust it in Node clients with `NODE_EXTRA_CA_CERTS`, and use `curl --resolve` or `--connect-to` to reach the names. Test an upload end to end: request the presigned URL, `PUT` the file, then `GET` it back. |
 | Scripts run on the operator's machine | Line endings (a `.sh` checked out on Windows with CRLF fails), required tools (`openssl`, `mc`, `psql` inside or outside the containers). |
 
 **Without Docker you can still verify:**
@@ -43,7 +46,7 @@ Check, at least, and keep the evidence (command and key output line) for the ver
 - `bash -n <script>` on every shell script.
 - `git ls-files --eol` to find scripts with CRLF line endings.
 
-Deployment risks are often found just by reading the compose files and scripts (migrations that are not automated, a service without a healthcheck): record them as findings in `findings.yaml`. Everything you did not execute stays `[por confirmar]`.
+Deployment risks are often found just by reading the compose files and scripts (migrations that are not automated, a service without a healthcheck): record them as findings in `findings.yaml`. Everything you did not execute stays `[por confirmar]`. When you confirm a defect by running it, record it with `verified: { date, method }` (date and the command or procedure that reproduced it).
 
 **Cannot be verified locally**, write `[por confirmar]` with what is missing to verify it: DNS, public TLS certificates, the PaaS user interface, external storage such as S3 or R2, host cron jobs, firewalls, email delivery. When the user gives you access to the real environment, verify these there and remove the marker.
 

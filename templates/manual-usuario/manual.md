@@ -31,6 +31,10 @@ El manual parte de una visión general del sistema y las tareas comunes a todos 
 
 ### 1.5 Convenciones de este manual
 
+<!-- guía: si la entrega incluye una aplicación móvil, el manual la cubre o la sección 1.2 dice expresamente que queda fuera de alcance. Indique los roles que existen en un solo cliente (web o móvil). -->
+
+- Las capturas de pantalla usan datos de prueba: las cifras, nombres y fechas que aparecen en ellas son ejemplos y no corresponden a información real.
+
 - Los botones, pestañas, campos y opciones de pantalla aparecen entre comillas angulares, por ejemplo: «Guardar».
 - Las rutas de navegación se muestran separadas por flechas, por ejemplo: Inicio → Configuración → Usuarios.
 - Los valores literales, comandos o códigos se muestran en formato de código, por ejemplo: `CTRL+S`.
@@ -76,7 +80,15 @@ Tabla: Roles y responsabilidades principales
 
 Solicite la creación de su cuenta al administrador del sistema o a la mesa de ayuda de su organización. Al recibir sus credenciales iniciales, cambie la contraseña en el primer ingreso.
 
-### 2.5 Partes de la pantalla
+<!-- opcional: tabla de acceso rápido; una fila por tarea frecuente, con el apartado exacto -->
+### 2.5 Quiero… / Vaya a…
+
+Tabla: Acceso rápido a las tareas frecuentes
+| Quiero… | Vaya a… |
+|---|---|
+| <Ej.: registrar un nuevo caso> | <Apartado con el procedimiento> |
+
+### 2.6 Partes de la pantalla
 
 Describa la barra superior, el menú lateral de navegación, el área principal de trabajo y la zona de notificaciones.
 
@@ -125,6 +137,26 @@ Documente aquí las tareas exclusivas del rol Administrador, sin repetir las tar
 Describa las reglas que el sistema exige automáticamente (por ejemplo, campos obligatorios, estados permitidos o límites de archivo).
 
 <!-- opcional: obligatorio si el sistema tiene más de un rol -->
+<!-- opcional: incluya esta sección si el sistema genera PDF, correos u otros documentos; explique cada campo y cómo verificar su autenticidad. Use la línea «Tipo: consulta» bajo el título de un procedimiento que solo consulta datos (lleva solo Pasos y Resultado, sin «Si algo falla» inventado). -->
+### 6.2 Cómo leer los documentos que genera el sistema
+
+Describa cada documento generado (por ejemplo, un PDF): qué contiene, qué significa cada sección o campo y cómo comprobar que es auténtico.
+
+<!-- opcional: incluya esta sección si hay acciones que no se pueden revertir (anular, cerrar, eliminar, enviar); liste cada una y qué hacer antes de ejecutarla -->
+### 6.3 Acciones que no se pueden deshacer
+
+> **Atención:** Estas acciones no se pueden revertir una vez confirmadas.
+
+Tabla: Acciones irreversibles
+| Acción | Qué ocurre | Qué verificar antes |
+|---|---|---|
+| <Ej.: cerrar un expediente> | <Efecto permanente> | <Comprobación previa> |
+
+<!-- opcional: incluya esta sección para evitar falsas expectativas; solo lo que realmente no hace el sistema, verificado con el código y la aplicación -->
+### 6.4 Lo que el sistema no hace
+
+- <Ej.: no envía notificaciones por correo; las alertas solo se ven dentro de la aplicación.>
+
 ## 7. Permisos por rol
 
 Tabla: Matriz de permisos por rol

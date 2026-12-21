@@ -267,6 +267,29 @@ undocumented:
 
 `groups` fija el orden de las tablas y los diagramas por área; `tables.<tabla>.columns.<columna>` y `description` explican el significado; lo no listado queda como "Sin descripción" salvo que figure en `undocumented`.
 
+## Capturas (recapture)
+
+Cada captura del manual de usuario tiene una receta de Playwright en `documents/manual-usuario/captures/`; `handover recapture` las vuelve a tomar en la siguiente versión.
+
+```yaml
+# docs/handover/handover.yaml
+app:
+  baseUrl: http://localhost:3000
+  viewport: { width: 1366, height: 800 }
+  roles:
+    - { id: supervisor, name: Supervisor, userEnv: APP_SUP_USER, passwordEnv: APP_SUP_PASS }
+```
+
+- **Credenciales:** solo en las variables de entorno que nombran `userEnv` y `passwordEnv`; nunca en archivos ni escritas con herramientas que repitan el valor.
+- **`captures/_login.capture.mjs`:** exporta `async function login(page, { user, password })`; el comando la ejecuta con las credenciales del rol. Es un ejemplo que hay que adaptar a la pantalla de acceso real. Sin acceso (aplicación sin login), se omite `role`.
+- **Receta** (`captures/<área>.capture.mjs`, `export default { role, shots: [...] }`): cada captura admite `name`, `path`, `before(page)`, `clip` (`{ locator, padding? }`), `mask` (lista de selectores a cubrir), `maskColor`, `timeout` (ms), `fullPage` y `waitMs`.
+- **Estado de la sesión:** cada captura usa un contexto de navegador nuevo; se restaura `sessionStorage` y, si el acceso no produjo sesión, el rol falla.
+- **Auxiliares:** los archivos de `captures/` que no terminan en `.capture.mjs` (por ejemplo `_app.mjs`) no son recetas y las recetas pueden importarlos (`irA`, `abrir`…). En aplicaciones de una sola página sin rutas, use `path: '/'` y navegue en `before`.
+- **`--only <nombre>`:** vuelve a tomar solo esa receta o captura.
+- **`captures/static.txt`:** imágenes que no salen de la aplicación (diagramas, logos, capturas manuales de estados irrepetibles), un nombre de archivo por línea.
+
+Otras opciones del formato Markdown: un procedimiento de solo lectura se marca con la línea `Tipo: consulta` justo bajo el título y solo lleva pasos y resultado; `{{ref:<tipo>#<ancla>}}` cita otro documento del paquete y se muestra como «apartado n.n del <título>»; un hallazgo de `findings.yaml` confirmado por ejecución lleva `verified: { date, method }`. No se admiten títulos `#####`.
+
 ## Skills
 
 | Skill | Qué cubre |

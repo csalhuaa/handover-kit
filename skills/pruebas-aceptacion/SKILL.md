@@ -13,7 +13,7 @@ It is a recommended document of the package (skill `entrega`). Write it after th
 
 | Source | How it enters the document |
 |---|---|
-| User manual (skill `manual-usuario`) | Each task of the manual is a candidate case. The manual gives steps, labels, expected results and the anchor to cite. Cite it with `{{docs.manual-usuario.code}}` and `{{docs.manual-usuario.version}}`. |
+| User manual (skill `manual-usuario`) | Each task of the manual is a candidate case. The manual gives steps, labels, expected results and the anchor to cite. Cite the document with `{{docs.manual-usuario.code}}` and `{{docs.manual-usuario.version}}`, and each procedure with `{{ref:manual-usuario#<ancla>}}` (renders "apartado n.n del <título>"). |
 | Roles and permissions | The role × action matrix of the manual gives the permission cases (allowed action and blocked action). |
 | `findings.yaml` | Known open findings, cited with `[[HALLAZGOS estado=abierto]]` and `{{findings.open}}`. Never copied by hand. |
 | `handover.yaml` | Environments (`[[ENTORNOS]]`), client representative, provider, parties for signature (`[[PARTES]]`), related documents (`[[DOCUMENTOS]]`). |
@@ -26,7 +26,7 @@ It is a recommended document of the package (skill `entrega`). Write it after th
 3. **Environment and participants (2):** the environment comes from `delivery.environments`. Name the roles each tester evaluates; leave names as `[por confirmar]` until the client designates them. Credentials are never written in the document: say how they are delivered.
 4. **Entry and exit criteria (3):** keep the template criteria and adjust to the project. Define which cases are critical (main business flow, data integrity, permissions per role). Do not weaken the blocking criteria without the user's decision.
 5. **Test design (4):** list the features to test and the test conditions (valid data, invalid data, denied permission, states). Each feature traces to an anchor of the manual or to an agreed requirement, and to at least one case.
-6. **Test cases (5):** one group per role or module. For each case: sequential id (`PA-001`...), objective, priority (critical or normal), traceability (feature `CP-xx` and manual anchor), preconditions and input data, exact steps, expected result.
+6. **Test cases (5):** one group per role or module. For each case: sequential id (`PA-001`...), objective, priority (critical or normal), traceability (feature `CP-xx` and `{{ref:manual-usuario#<ancla>}}`), preconditions and input data, exact steps, expected result.
    - Steps and labels are copied from the manual, which was verified in the running application. If the manual and the application disagree, record a finding in `findings.yaml`; do not write the case on the wrong behavior.
    - Include for each role the permission case: the authorized action works and the restricted one is blocked.
    - Test data are fictitious. Never write real data or credentials.

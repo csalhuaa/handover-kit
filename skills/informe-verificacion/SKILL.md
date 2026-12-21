@@ -15,8 +15,8 @@ It is part of the delivery package (skill `entrega`). Write it after the user ma
 |---|---|
 | Automated test suites | `handover test <nombre> --report <archivo> -- <comando...>` (runs the suite itself, tied to the delivered commit; preferred) or `handover results import <nombre> <archivo>` from the delivered commit, with no uncommitted changes. Cited with `[[PRUEBAS]]` and `{{results.<nombre>.*}}`. Never write test counts by hand. |
 | Manual verification by role | The tour of the application made for the user manual: each role, each main flow, the result. |
-| Deployment and operation | The table of verified procedures in the deployment manual (skill `manual-despliegue`): what was run, what deviated, what is pending. |
-| Findings | `findings.yaml`, cited with `[[HALLAZGOS estado=todos]]` and `{{findings.*}}`. |
+| Deployment and operation | The table of verified procedures in the deployment manual (skill `manual-despliegue`): what was run, what deviated, what is pending. It goes into section 4.4 of the template as a procedure / result / evidence table. |
+| Findings | `findings.yaml`, cited with `[[HALLAZGOS estado=todos]]` and `{{findings.*}}`. A finding confirmed by execution carries `verified: { date, method }`. |
 
 If a suite cannot be run on the delivered commit, say so and why. Do not import results from another commit: `handover check` rejects them.
 
@@ -29,7 +29,7 @@ The template follows the information items of a test completion report in ISO/IE
 | Scope and test basis | 1 (version, scope, test basis, exclusions) |
 | Summary of testing performed | 2 (environment, strategy, grading criteria) |
 | Deviations from the plan | 3 |
-| Test measures and completion evaluation (coverage, security, non-functional) | 4, with `[[PRUEBAS]]` and `{{results.*}}` |
+| Test measures and completion evaluation (coverage, security, non-functional, deployment) | 4, with `[[PRUEBAS]]` and `{{results.*}}` |
 | Factors that blocked or limited progress | 5 |
 | Open incidents | 6, with `[[HALLAZGOS estado=todos]]` |
 | Residual risks and what was not verified | 7 |
@@ -42,7 +42,7 @@ The template follows the information items of a test completion report in ISO/IE
 1. `handover new informe-verificacion`, then fill the chapters in order. Delete a chapter only if it truly does not apply, and renumber the references.
 2. **Test basis (1.3):** list only documents that exist (the user manual, the agreed scope or requirements). Expected behavior comes from them, not from what the code happens to do.
 3. **Deviations (3):** compare what was agreed or planned with what was really run: tests added, skipped, changed environment, data or criteria. If there were none, write "Ninguna". Never invent a plan that was not agreed.
-4. **Measures and completion (4):** counts only from `[[PRUEBAS]]` or `{{results.<nombre>.*}}`. The coverage table by module and role comes from the inventory made for the user manual, not from a list of features in a proposal: one row per module, flow or role, with how it was verified (automated, manual, both, not verified) and the result. In 4.4, mark each completion criterion as met, partial or not met, citing the evidence; do not mark one as met without evidence in the report.
+4. **Measures and completion (4):** counts only from `[[PRUEBAS]]` or `{{results.<nombre>.*}}`. The coverage table by module and role comes from the inventory made for the user manual, not from a list of features in a proposal: one row per module, flow or role, with how it was verified (automated, manual, both, not verified) and the result. In 4.4 (deployment and operation), one row per procedure of the deployment manual: procedure, result (verified, deviates, `[por confirmar]`) and evidence (command and key output line); never mark as verified what was not run. In 4.5, mark each completion criterion as met, partial or not met, citing the evidence; do not mark one as met without evidence in the report.
 5. **Blocking factors (5):** what slowed or limited the verification, with real causes. "Ninguno" is a valid answer.
 6. **Open incidents (6):** the list comes from `findings.yaml`; write only the impact analysis of the open ones, with identifiers that exist.
 7. **Residual risks and what was not verified (7):** list it explicitly, with the reason (no access to production, no real data, mobile app out of scope, external service), the risk, and how and when it will be closed. It is not a weakness of the report, it is what lets the client decide.
