@@ -42,7 +42,8 @@
     "build": "tsup",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
-    "prepack": "pnpm build",
+    "prepare": "tsup",
+    "prepack": "tsup",
     "prepublishOnly": "pnpm typecheck && pnpm test"
   },
   "dependencies": {
