@@ -77,6 +77,15 @@ Repetitive repository facts (environment variables, compose services, scripts, m
 5. **Verify before you trust.** Open the source for a sample of the extracted facts: at least the 5 most important ones (for example the main service, the database variables, the migration command, the ports exposed to the public, the last migration) and **every `[por confirmar]` one** (`handover extract facts` lists them with their reasons). Resolve each uncertain one in the text of the document. If an extracted fact does not match the source (wrong value, missing variable, wrong file), do not silently correct the document: report it to the user as a **kit defect** with the file, the line and what the source says, and fix the document text.
 6. A heuristic fact (variables read in code, `(heurístico)`) only says that a literal read exists; confirm it is real configuration before documenting it. Re-run `handover extract facts` (or `handover sync`) after the code changes; `handover check` reports facts from another commit than the delivery.
 
+## Answers and comments from the person (review.yaml)
+
+The person can answer pending questions and leave comments in the local interface (`handover ui`); they are stored in `docs/handover/review.yaml`.
+
+1. **Before editing a document**, run `handover review list --open`. Each open item has a target (`file:line`), the question and the person's reply.
+2. Apply the reply in the document text (resolve the `[por confirmar]` it answers, everywhere it applies). If the targeted text changed since the note was written (`outdated`), re-read the passage before applying it.
+3. Close it with `handover review resolve <id> --note "<what changed, file>"`. `handover check` warns about open items, and `check --final` fails on them.
+4. Never edit review.yaml by hand except through these commands, and never answer on the person's behalf.
+
 ## 3. Order of work
 
 This order comes from real deliveries. Changing it produces documents that contradict each other.

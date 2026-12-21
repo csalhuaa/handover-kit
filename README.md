@@ -224,6 +224,21 @@ El extractor **lista lo que está escrito literalmente y nunca infiere significa
 
 `handover context` no sustituye a leer el código: es el punto de partida compartido (producto, pistas de stack por archivos presentes, servicios, número de variables/migraciones/endpoints/tablas/dependencias, resultados de pruebas, hallazgos abiertos, estado de los documentos y lista de hechos por confirmar) para que cada agente que redacta un documento no vuelva a explorar el repositorio.
 
+## Interfaz local (handover ui)
+
+`handover ui` abre en el navegador una vista del paquete, servida solo en tu máquina (`127.0.0.1`, con un token de sesión):
+
+- **Mesa de entrega:** el sello con el commit entregado y el estado (listo, con observaciones o bloqueado, con las mismas reglas que `handover check`), lo que falta agrupado por responsable (tú, el agente o el kit) y el estado de cada folio.
+- **Bandeja:** todos los pendientes con su `archivo:línea` y el fragmento del documento. Respondes en el margen y la respuesta queda en `docs/handover/review.yaml`; los pasos mecánicos (recompilar, sincronizar, diagramas) se ejecutan con un botón y muestran su salida en vivo.
+- Se actualiza sola cuando el agente o tú cambian archivos.
+
+El agente consulta las respuestas con `handover review list --open` y las cierra con `handover review resolve <id> --note "…"`. La interfaz nunca muestra valores de secretos, no lee fuera del repositorio ni sirve archivos `.env`, y solo edita `handover.yaml`, `findings.yaml`, `notes/*.yaml` y `review.yaml`.
+
+```bash
+handover ui            # abre el navegador
+handover ui --no-open  # solo imprime la dirección
+```
+
 ## Estructura
 
 ```text
