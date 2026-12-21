@@ -1,0 +1,29 @@
+// Init script de Gradle para generar un SBOM CycloneDX SIN modificar los archivos de build del proyecto.
+// Uso (desde la raiz del proyecto Gradle):
+//   ./gradlew --init-script <ruta>/cyclonedx-init.gradle cyclonedxBom
+// Salida: build/reports/cyclonedx/bom.json (y bom.xml) en el proyecto raiz.
+// Requiere Gradle 8.4+ y Java 8+ (plugin org.cyclonedx.bom 3.x, esquema CycloneDX 1.6).
+import org.cyclonedx.gradle.CyclonedxPlugin
+
+initscript {
+    repositories {
+        gradlePluginPortal()
+    }
+    dependencies {
+        classpath 'org.cyclonedx.bom:org.cyclonedx.bom.gradle.plugin:3.6.1'
+    }
+}
+
+rootProject {
+    apply plugin: CyclonedxPlugin
+}
+
+// Marca como "test" (propiedad cdx:maven:package:test) las dependencias que solo llegan por configuraciones de
+// prueba (p. ej. testImplementation, androidTestImplementation), para que handover las clasifique como dev.
+allprojects {
+    tasks.configureEach { task ->
+        if (task.name == 'cyclonedxDirectBom') {
+            task.testConfigs = ['(?i).*test.*']
+        }
+    }
+}

@@ -2,11 +2,12 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { API_REL_PATH, extractApi, loadApiData } from './api.js';
-import { extractDependencies, loadDependenciesData, mostlyUnlicensed, DEPENDENCIES_REL_PATH } from './dependencies.js';
+import { DependenciesError, extractDependencies, loadDependenciesData, mostlyUnlicensed, DEPENDENCIES_REL_PATH } from './dependencies.js';
 import { readGitInfo, sameCodeTree, type GitInfo } from './git.js';
 import { getStrings } from './i18n.js';
 import type { LoadedPackage } from './manifest.js';
-import { loadAllResults } from './results.js';
+import { loadAllResults, runCommand } from './results.js';
+import { detectSbomRecommendations, formatSbomRecommendations } from './sbom-hints.js';
 import { extractSchema, loadSchemaData, resolveSchemaEngine, SCHEMA_REL_PATH } from './schema.js';
 
 export const SYNC_EXTRACTORS = ['dependencies', 'schema', 'api'] as const;
@@ -263,13 +264,37 @@ export async function runSync(options: SyncOptions): Promise<number> {
   if (selected('dependencies')) {
     const hasData = fs.existsSync(path.join(packageDir, DEPENDENCIES_REL_PATH));
     const lock = existingFile(repoDir, ['pnpm-lock.yaml', 'package-lock.json', 'yarn.lock']);
-    if (!manifest.dependencies && !hasData && !lock) {
+    const sbomCfg = manifest.dependencies?.sbom;
+    const sbomFiles = sbomCfg === undefined ? [] : Array.isArray(sbomCfg) ? sbomCfg : [sbomCfg];
+    const sbomCmdCfg = manifest.dependencies?.sbomCommand;
+    const sbomCmd = sbomCmdCfg === undefined ? undefined : Array.isArray(sbomCmdCfg) ? sbomCmdCfg : [sbomCmdCfg];
+    const dStrings = getStrings(locale).dependencies;
+    const recs = !lock && sbomFiles.length === 0 && !hasData ? detectSbomRecommendations(repoDir) : [];
+    if (!lock && sbomFiles.length === 0 && !hasData && recs.length > 0) {
+      report('suggestion', 'dependencies', t.suggestSbom(formatSbomRecommendations(recs, locale)));
+    } else if (!manifest.dependencies && !hasData && !lock) {
       report('skipped', 'dependencies', t.reason.noLockfile);
     } else {
       await handle(
         'dependencies',
         staleReason(() => loadDependenciesData(packageDir, locale)),
-        () => {
+        async () => {
+          if (sbomCmd && sbomFiles.length === 0) {
+            throw new DependenciesError('dependencies.sbomCommand requires dependencies.sbom (the path of the file it writes).');
+          }
+          if (sbomCmd) {
+            const shown = sbomCmd.length === 1 ? sbomCmd[0] : sbomCmd.join(' ');
+            options.log(`dependencies: ${shown}`);
+            const run = await runCommand(sbomCmd, repoDir);
+            if (run.error || run.exitCode !== 0) {
+              throw new DependenciesError(
+                dStrings.sbomCommandFailed(shown, run.error ? run.error.message : `exit ${run.exitCode}`),
+              );
+            }
+          }
+          for (const f of sbomFiles) {
+            if (!fs.existsSync(path.resolve(repoDir, f))) throw new DependenciesError(dStrings.sbomFileMissing(f));
+          }
           const res = extractDependencies({
             packageDir,
             repoDir,
@@ -277,7 +302,9 @@ export async function runSync(options: SyncOptions): Promise<number> {
             productName: manifest.delivery.product.name,
             productVersion: manifest.delivery.product.version,
             excludeWorkspaces: manifest.dependencies?.exclude,
+            sbomFiles,
           });
+          if (res.sbomWithoutGraph.length > 0) options.warn(dStrings.sbomNoGraphNotice(res.sbomWithoutGraph));
           if (res.summary.nodeModulesMissing && mostlyUnlicensed(res.data)) {
             options.warn(getStrings(locale).check.depsInstallHint);
           }

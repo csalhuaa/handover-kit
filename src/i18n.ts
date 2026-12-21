@@ -129,6 +129,11 @@ export interface DependenciesStrings {
   nodeModulesMissingNotice: string;
   excludedWorkspacesNotice: (workspaces: string[]) => string;
   unknownLicensesNotice: (licenses: string[]) => string;
+  sbomImported: (files: string[], tools: string[]) => string;
+  sbomNoGraphNotice: (files: string[]) => string;
+  sbomCommandFailed: (command: string, details: string) => string;
+  sbomFileMissing: (file: string) => string;
+  noSourceHint: string;
 }
 
 export interface SchemaStrings {
@@ -423,6 +428,7 @@ export interface SyncStrings {
   suggestApi: (file: string, snippet: string) => string;
   noSchemaDetected: string;
   noApiDetected: string;
+  suggestSbom: (hints: string[]) => string;
   skippedRef: (ref: string) => string;
   staleResult: (name: string, resultCommit: string, deliveredCommit: string, command: string) => string;
   summary: (extracted: number, upToDate: number, skipped: number, suggestions: number, failed: number, wouldRun: number) => string;
@@ -702,6 +708,15 @@ const STRINGS: Record<Locale, I18nStrings> = {
         `Aviso: workspaces excluidos: ${workspaces.join(', ')}.`,
       unknownLicensesNotice: (licenses) =>
         `Aviso: se encontraron cadenas de licencia no reconocidas como SPDX estándar (se conservaron tal cual): ${licenses.join(', ')}.`,
+      sbomImported: (files, tools) =>
+        `SBOM importado: ${files.join(', ')}${tools.length > 0 ? ` (generado con ${tools.join('; ')})` : ''}.`,
+      sbomNoGraphNotice: (files) =>
+        `Aviso: ${files.join(', ')} no trae grafo de dependencias; todos los paquetes se marcaron como directos. Regenérelo con un generador que lo incluya (CycloneDX con "dependencies" o SPDX con relaciones DEPENDS_ON).`,
+      sbomCommandFailed: (command, details) => `El comando de SBOM falló (${command}): ${details}`,
+      sbomFileMissing: (file) =>
+        `No existe el SBOM ${file} (dependencies.sbom). Genérelo (dependencies.sbomCommand) o corrija la ruta.`,
+      noSourceHint:
+        'No hay lockfile de Node ni SBOM. Para otros ecosistemas (Gradle, Maven, Python, Go...) genere un SBOM y use `handover extract dependencies --from <archivo>` o configure dependencies.sbom en handover.yaml.',
     },
     schema: {
       dockerMissing:
@@ -1090,6 +1105,8 @@ const STRINGS: Record<Locale, I18nStrings> = {
         `se detectó ${file}. Para extraer la API agregue a handover.yaml:\n${snippet.replace(/^/gm, '      ')}`,
       noSchemaDetected: 'schema: no se detectaron migraciones (configure schema: si aplica)',
       noApiDetected: 'api: no se detectó OpenAPI (configure api: si aplica)',
+      suggestSbom: (hints) =>
+        `dependencias: no hay lockfile de Node pero se detectó otro ecosistema. Genere un SBOM:\n${hints.map((h) => `  ${h}`).join('\n')}`,
       skippedRef: (r) => `Aviso: referencia externa omitida en la API: ${r}`,
       staleResult: (n, rc, dc, cmd) =>
         `Resultado desactualizado: results/${n}.json es del commit ${rc} y la entrega es ${dc}. Vuelva a ejecutar las pruebas e importe: ${cmd}`,
@@ -1142,7 +1159,7 @@ const STRINGS: Record<Locale, I18nStrings> = {
       resultsRequiresManifest:
         'El comando "results import" requiere handover.yaml. Ejecute "handover migrate" primero.',
       extractMissingSubcommand:
-        'Uso: handover extract dependencies [--dir docs/handover] [--spdx <archivo>] [--cyclonedx <archivo>] | handover extract schema [--dir docs/handover] | handover extract api [--from <archivo|url>] [--dir docs/handover]',
+        'Uso: handover extract dependencies [--from <sbom.json>] [--dir docs/handover] [--spdx <archivo>] [--cyclonedx <archivo>] | handover extract schema [--dir docs/handover] | handover extract api [--from <archivo|url>] [--dir docs/handover]',
       extractRequiresManifest:
         'El comando "extract" requiere handover.yaml. Ejecute "handover migrate" primero.',
       setCommitRequiresManifest:
@@ -1438,6 +1455,15 @@ Comandos:
         `Notice: excluded workspaces: ${workspaces.join(', ')}.`,
       unknownLicensesNotice: (licenses) =>
         `Notice: found non-standard SPDX license strings (kept as written): ${licenses.join(', ')}.`,
+      sbomImported: (files, tools) =>
+        `SBOM imported: ${files.join(', ')}${tools.length > 0 ? ` (generated with ${tools.join('; ')})` : ''}.`,
+      sbomNoGraphNotice: (files) =>
+        `Warning: ${files.join(', ')} has no dependency graph; every package was marked as direct. Regenerate it with a generator that includes it (CycloneDX "dependencies" or SPDX DEPENDS_ON relationships).`,
+      sbomCommandFailed: (command, details) => `The SBOM command failed (${command}): ${details}`,
+      sbomFileMissing: (file) =>
+        `SBOM ${file} (dependencies.sbom) does not exist. Generate it (dependencies.sbomCommand) or fix the path.`,
+      noSourceHint:
+        'No Node lockfile or SBOM found. For other ecosystems (Gradle, Maven, Python, Go...) generate an SBOM and use `handover extract dependencies --from <file>` or set dependencies.sbom in handover.yaml.',
     },
     schema: {
       dockerMissing:
@@ -1826,6 +1852,8 @@ Comandos:
         `detected ${file}. To extract the API add to handover.yaml:\n${snippet.replace(/^/gm, '      ')}`,
       noSchemaDetected: 'schema: no migrations detected (configure schema: if applicable)',
       noApiDetected: 'api: no OpenAPI detected (configure api: if applicable)',
+      suggestSbom: (hints) =>
+        `dependencies: no Node lockfile but another ecosystem was detected. Generate an SBOM:\n${hints.map((h) => `  ${h}`).join('\n')}`,
       skippedRef: (r) => `Warning: external reference skipped in the API: ${r}`,
       staleResult: (n, rc, dc, cmd) =>
         `Stale result: results/${n}.json is from commit ${rc} and the delivery is ${dc}. Re-run the tests and import: ${cmd}`,
@@ -1878,7 +1906,7 @@ Comandos:
       resultsRequiresManifest:
         'The "results import" command requires handover.yaml. Run "handover migrate" first.',
       extractMissingSubcommand:
-        'Usage: handover extract dependencies [--dir docs/handover] [--spdx <file>] [--cyclonedx <file>] | handover extract schema [--dir docs/handover] | handover extract api [--from <file|url>] [--dir docs/handover]',
+        'Usage: handover extract dependencies [--from <sbom.json>] [--dir docs/handover] [--spdx <file>] [--cyclonedx <file>] | handover extract schema [--dir docs/handover] | handover extract api [--from <file|url>] [--dir docs/handover]',
       extractRequiresManifest:
         'The "extract" command requires handover.yaml. Run "handover migrate" first.',
       setCommitRequiresManifest:

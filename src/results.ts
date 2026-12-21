@@ -685,7 +685,7 @@ export function buildSpawnPlan(
   };
 }
 
-function runCommand(command: string[], cwd: string): Promise<{ exitCode: number | null; error?: Error }> {
+export function runCommand(command: string[], cwd: string): Promise<{ exitCode: number | null; error?: Error }> {
   return new Promise((resolve) => {
     // A single argument is a complete shell command line ("pnpm build && pnpm test"), run by the shell on purpose.
     // Several arguments are an argv: never go through a shell, so $VAR, backticks and ; & | stay literal.

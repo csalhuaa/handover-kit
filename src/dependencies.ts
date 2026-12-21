@@ -7,6 +7,7 @@ import type { Locale } from './config.js';
 import { GitRepoError, readGitInfo } from './git.js';
 import { getStrings } from './i18n.js';
 import { DEFAULT_ATTENTION_LICENSES } from './manifest.js';
+import { parseSbomFile, SbomError, type ParsedSbom } from './sbom.js';
 
 export const DATA_DIRNAME = 'data';
 export const DEPENDENCIES_FILENAME = 'dependencies.json';
@@ -16,7 +17,7 @@ export const DEPENDENCIES_NOTES_FILENAME = 'dependencies.yaml';
 export const DEPENDENCIES_NOTES_REL_PATH = `${NOTES_DIRNAME}/${DEPENDENCIES_NOTES_FILENAME}`;
 export const TOOL_VERSION = '2.0.0';
 
-export const LICENSE_SOURCES = ['package.json', 'license-file', 'none'] as const;
+export const LICENSE_SOURCES = ['package.json', 'license-file', 'sbom', 'none'] as const;
 export type LicenseSource = (typeof LICENSE_SOURCES)[number];
 
 export const dataContractBaseSchema = z.object({
@@ -35,6 +36,10 @@ export const dependencyEntrySchema = z.object({
   dev: z.boolean(),
   workspaces: z.array(z.string()),
   declaredAs: z.record(z.string(), z.enum(['prod', 'dev'])).optional(),
+  /** Package ecosystem (purl type: maven, pypi, golang, npm...). Absent means npm (lockfile entries). */
+  ecosystem: z.string().min(1).optional(),
+  /** Package URL as given by the SBOM. */
+  purl: z.string().min(1).optional(),
   optional: z.boolean().optional(),
   installed: z.boolean().optional(),
   license: z.string().min(1),
@@ -46,7 +51,18 @@ export type DependencyEntry = z.infer<typeof dependencyEntrySchema>;
 export const dependenciesDataSchema = dataContractBaseSchema.extend({
   extractor: z.literal('dependencies'),
   source: z.object({
-    lockfiles: z.array(z.string()),
+    lockfiles: z.array(z.string()).default([]),
+    /** SBOM files the data was imported from (method `sbom`). */
+    sbom: z
+      .array(
+        z.object({
+          file: z.string(),
+          format: z.enum(['cyclonedx', 'spdx']),
+          specVersion: z.string().optional(),
+          tool: z.string().optional(),
+        }),
+      )
+      .optional(),
   }),
   excludedWorkspaces: z.array(z.string()).optional(),
   packages: z.array(dependencyEntrySchema),
@@ -151,9 +167,18 @@ const LICENSE_NORMALIZATION_MAP: Record<string, string> = {
   'apache v2': 'Apache-2.0',
   'apache2': 'Apache-2.0',
   'apache license 2.0': 'Apache-2.0',
+  'apache license 2': 'Apache-2.0',
   'apache license, version 2.0': 'Apache-2.0',
   'apache software license 2.0': 'Apache-2.0',
   'apache software license, version 2.0': 'Apache-2.0',
+  'the apache software license, version 2.0': 'Apache-2.0',
+  'the apache license, version 2.0': 'Apache-2.0',
+  'the apache license 2.0': 'Apache-2.0',
+  'the 3-clause bsd license': 'BSD-3-Clause',
+  'eclipse public license - v 1.0': 'EPL-1.0',
+  'eclipse public license v1.0': 'EPL-1.0',
+  'eclipse public license - v 2.0': 'EPL-2.0',
+  'eclipse public license v2.0': 'EPL-2.0',
   'asl 2.0': 'Apache-2.0',
   'asl-2.0': 'Apache-2.0',
   'apache 1.1': 'Apache-1.1',
@@ -1269,7 +1294,7 @@ function hasAnyNodeModules(repoDir: string, workspaces: Set<string>): boolean {
   return false;
 }
 
-function detectLockfile(repoDir: string): { kind: 'pnpm' | 'npm' | 'yarn'; file: string } {
+function findLockfile(repoDir: string): { kind: 'pnpm' | 'npm' | 'yarn'; file: string } | null {
   const candidates: Array<{ kind: 'pnpm' | 'npm' | 'yarn'; file: string }> = [
     { kind: 'pnpm', file: 'pnpm-lock.yaml' },
     { kind: 'npm', file: 'package-lock.json' },
@@ -1280,9 +1305,7 @@ function detectLockfile(repoDir: string): { kind: 'pnpm' | 'npm' | 'yarn'; file:
       return c;
     }
   }
-  throw new DependenciesError(
-    `No supported lockfile found in ${repoDir} (expected pnpm-lock.yaml, package-lock.json, or yarn.lock).`,
-  );
+  return null;
 }
 
 interface AggregatedPackage {
@@ -1453,6 +1476,8 @@ function traverseGraph(graph: ParsedLockfileGraph): {
 
 /** True when more than half of the production packages have an undetermined license. */
 export function mostlyUnlicensed(data: DependenciesData): boolean {
+  // The "install the dependencies" hint only makes sense for lockfile data, not for an imported SBOM.
+  if ((data.source.sbom?.length ?? 0) > 0 && data.source.lockfiles.length === 0) return false;
   const prod = data.packages.filter((p) => !p.dev && !isSkippedOptional(p));
   if (prod.length === 0) return false;
   return prod.filter((p) => p.license === 'NOASSERTION').length > prod.length / 2;
@@ -1500,6 +1525,10 @@ export function summarizeDependencies(
     unknownLicenses: [...unknownSet].sort(),
     nodeModulesMissing,
   };
+}
+
+function purlOf(pkg: Pick<DependencyEntry, 'name' | 'version' | 'purl'>): string {
+  return pkg.purl ?? buildPurl(pkg.name, pkg.version);
 }
 
 function buildPurl(name: string, version: string): string {
@@ -1554,7 +1583,7 @@ export function generateSpdxDocument(
         {
           referenceCategory: 'PACKAGE-MANAGER',
           referenceType: 'purl',
-          referenceLocator: buildPurl(pkg.name, pkg.version),
+          referenceLocator: purlOf(pkg),
         },
       ],
     });
@@ -1588,7 +1617,7 @@ export function generateCycloneDxDocument(
   options: { name: string; version?: string } = { name: 'software' },
 ): Record<string, unknown> {
   const components = data.packages.map((pkg) => {
-    const purl = buildPurl(pkg.name, pkg.version);
+    const purl = purlOf(pkg);
     const component: Record<string, unknown> = {
       type: 'library',
       'bom-ref': purl,
@@ -1637,6 +1666,8 @@ export interface ExtractDependenciesOptions {
   productName?: string;
   productVersion?: string;
   excludeWorkspaces?: string[];
+  /** SBOM files to import (CycloneDX / SPDX JSON); relative paths resolve against repoDir. Merged with any Node lockfile. */
+  sbomFiles?: string[];
 }
 
 export interface ExtractDependenciesResult {
@@ -1645,6 +1676,8 @@ export interface ExtractDependenciesResult {
   summary: DependenciesSummary;
   spdxOutPath?: string;
   cyclonedxOutPath?: string;
+  /** SBOMs imported without a dependency graph (every package was marked as direct). */
+  sbomWithoutGraph: string[];
 }
 
 export function extractDependencies(
@@ -1669,69 +1702,136 @@ export function extractDependencies(
   }
 
   const excludePatterns = options.excludeWorkspaces ?? [];
-  const detected = detectLockfile(resolvedRepo);
-  const graph =
-    detected.kind === 'pnpm'
-      ? parsePnpmLockfile(resolvedRepo, detected.file, excludePatterns)
-      : detected.kind === 'npm'
-        ? parseNpmLockfile(resolvedRepo, detected.file, excludePatterns)
-        : parseYarnLockfile(resolvedRepo, detected.file, excludePatterns);
+  const sbomPaths = (options.sbomFiles ?? []).map((f) => path.resolve(resolvedRepo, f));
+  const detected = findLockfile(resolvedRepo);
+  if (!detected && sbomPaths.length === 0) {
+    throw new DependenciesError(
+      `No supported lockfile found in ${resolvedRepo} (expected pnpm-lock.yaml, package-lock.json, or yarn.lock) and no SBOM configured (dependencies.sbom or --from <sbom.json>).`,
+    );
+  }
 
-  const { packages: aggregated, allWorkspaces } = traverseGraph(graph);
-  const nodeModulesMissing = !hasAnyNodeModules(resolvedRepo, allWorkspaces);
-  const pnpmIndex =
-    detected.kind === 'pnpm' && !nodeModulesMissing
-      ? buildPnpmStoreIndex(resolvedRepo)
-      : new Map<string, string>();
+  const parsedSboms: Array<{ file: string; sbom: ParsedSbom }> = [];
+  for (const abs of sbomPaths) {
+    try {
+      parsedSboms.push({ file: abs, sbom: parseSbomFile(abs) });
+    } catch (err) {
+      if (err instanceof SbomError) throw new DependenciesError(err.message);
+      throw err;
+    }
+  }
 
-  const entries: DependencyEntry[] = aggregated.map((pkg) => {
-    const workspaces = [...pkg.workspaces].sort();
-    const declaredKeys = Object.keys(pkg.declaredAs).sort();
-    const declaredAs =
-      declaredKeys.length > 0
-        ? Object.fromEntries(declaredKeys.map((k) => [k, pkg.declaredAs[k]]))
-        : undefined;
-    if (nodeModulesMissing) {
+  let entries: DependencyEntry[] = [];
+  let graph: ParsedLockfileGraph | null = null;
+  let nodeModulesMissing = false;
+  if (detected) {
+    graph =
+      detected.kind === 'pnpm'
+        ? parsePnpmLockfile(resolvedRepo, detected.file, excludePatterns)
+        : detected.kind === 'npm'
+          ? parseNpmLockfile(resolvedRepo, detected.file, excludePatterns)
+          : parseYarnLockfile(resolvedRepo, detected.file, excludePatterns);
+
+    const { packages: aggregated, allWorkspaces } = traverseGraph(graph);
+    nodeModulesMissing = !hasAnyNodeModules(resolvedRepo, allWorkspaces);
+    const pnpmIndex =
+      detected.kind === 'pnpm' && !nodeModulesMissing
+        ? buildPnpmStoreIndex(resolvedRepo)
+        : new Map<string, string>();
+
+    entries = aggregated.map((pkg) => {
+      const workspaces = [...pkg.workspaces].sort();
+      const declaredKeys = Object.keys(pkg.declaredAs).sort();
+      const declaredAs =
+        declaredKeys.length > 0
+          ? Object.fromEntries(declaredKeys.map((k) => [k, pkg.declaredAs[k]]))
+          : undefined;
+      // With an SBOM alongside, mark the Node packages explicitly so the ecosystems stay distinguishable.
+      const eco = parsedSboms.length > 0 ? { ecosystem: 'npm' } : {};
+      if (nodeModulesMissing) {
+        return {
+          name: pkg.name,
+          version: pkg.version,
+          direct: pkg.direct,
+          dev: pkg.dev,
+          workspaces,
+          ...eco,
+          ...(declaredAs ? { declaredAs } : {}),
+          ...(pkg.optional ? { optional: true } : {}),
+          license: 'NOASSERTION',
+          licenseSource: 'none' as const,
+        };
+      }
+      const pkgDir = findInstalledPackageDir(
+        resolvedRepo,
+        pkg.name,
+        pkg.version,
+        workspaces,
+        pnpmIndex,
+        pkg.lockfilePath,
+      );
+      const installed = pkgDir !== null;
+      const { license, licenseSource } = readPackageLicense(pkgDir);
       return {
         name: pkg.name,
         version: pkg.version,
         direct: pkg.direct,
         dev: pkg.dev,
         workspaces,
+        ...eco,
         ...(declaredAs ? { declaredAs } : {}),
         ...(pkg.optional ? { optional: true } : {}),
-        license: 'NOASSERTION',
-        licenseSource: 'none' as const,
+        ...(pkg.optional && !installed ? { installed: false } : {}),
+        license,
+        licenseSource,
       };
+    });
+  }
+
+  // Merge the SBOM packages; the lockfile entry wins on a duplicate unless it has no license.
+  const sbomSources: NonNullable<DependenciesData['source']['sbom']> = [];
+  const sbomWithoutGraph: string[] = [];
+  if (parsedSboms.length > 0) {
+    const index = new Map<string, DependencyEntry>();
+    const keyOf = (e: DependencyEntry): string => `${e.ecosystem ?? 'npm'}|${e.name}|${e.version}`;
+    for (const e of entries) index.set(keyOf(e), e);
+    for (const { file, sbom } of parsedSboms) {
+      const rel = path.relative(resolvedRepo, file).replace(/\\/g, '/');
+      const shown = rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? rel : path.basename(file);
+      sbomSources.push({
+        file: shown,
+        format: sbom.format,
+        specVersion: sbom.specVersion,
+        ...(sbom.tool ? { tool: sbom.tool } : {}),
+      });
+      if (!sbom.hasGraph) sbomWithoutGraph.push(shown);
+      for (const e of sbom.packages) {
+        const k = keyOf(e);
+        const prev = index.get(k);
+        if (!prev) {
+          index.set(k, e);
+          entries.push(e);
+        } else if (prev.license === 'NOASSERTION' && e.license !== 'NOASSERTION') {
+          prev.license = e.license;
+          prev.licenseSource = e.licenseSource;
+        }
+      }
     }
-    const pkgDir = findInstalledPackageDir(
-      resolvedRepo,
-      pkg.name,
-      pkg.version,
-      workspaces,
-      pnpmIndex,
-      pkg.lockfilePath,
-    );
-    const installed = pkgDir !== null;
-    const { license, licenseSource } = readPackageLicense(pkgDir);
-    return {
-      name: pkg.name,
-      version: pkg.version,
-      direct: pkg.direct,
-      dev: pkg.dev,
-      workspaces,
-      ...(declaredAs ? { declaredAs } : {}),
-      ...(pkg.optional ? { optional: true } : {}),
-      ...(pkg.optional && !installed ? { installed: false } : {}),
-      license,
-      licenseSource,
-    };
-  });
+    entries.sort((a, b) => {
+      const ea = a.ecosystem ?? 'npm';
+      const eb = b.ecosystem ?? 'npm';
+      if (ea !== eb) return ea < eb ? -1 : 1;
+      if (a.name !== b.name) return a.name < b.name ? -1 : 1;
+      return a.version < b.version ? -1 : a.version > b.version ? 1 : 0;
+    });
+  }
 
   const data: DependenciesData = {
     extractor: 'dependencies',
-    source: { lockfiles: [graph.lockfile] },
-    ...(graph.excludedWorkspaces.length > 0 ? { excludedWorkspaces: graph.excludedWorkspaces } : {}),
+    source: {
+      lockfiles: graph ? [graph.lockfile] : [],
+      ...(sbomSources.length > 0 ? { sbom: sbomSources } : {}),
+    },
+    ...(graph && graph.excludedWorkspaces.length > 0 ? { excludedWorkspaces: graph.excludedWorkspaces } : {}),
     commit: git.commit,
     dirty: git.dirty,
     ...(git.dirtyFiles && git.dirtyFiles.length > 0 ? { dirtyFiles: git.dirtyFiles } : {}),
@@ -1764,7 +1864,7 @@ export function extractDependencies(
   }
 
   const summary = summarizeDependencies(data, nodeModulesMissing);
-  return { outPath, data, summary, spdxOutPath, cyclonedxOutPath };
+  return { outPath, data, summary, spdxOutPath, cyclonedxOutPath, sbomWithoutGraph };
 }
 
 export function loadDependenciesData(

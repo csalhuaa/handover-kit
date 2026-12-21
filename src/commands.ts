@@ -2062,16 +2062,49 @@ export async function runExtract(args: string[], deps: CliDeps = {}): Promise<nu
   const dStrings = getStrings(pkg.config.locale).dependencies;
   const repoRel = pkg.manifest.delivery.source?.repo ?? '../..';
   const repoDir = path.resolve(configDir, repoRel);
-  const res = extractDependencies({
-    packageDir: configDir,
-    repoDir,
-    locale: pkg.config.locale,
-    spdxPath: spdx,
-    cyclonedxPath: cyclonedx,
-    productName: pkg.manifest.delivery.product.name,
-    productVersion: pkg.manifest.delivery.product.version,
-    excludeWorkspaces: pkg.manifest.dependencies?.exclude,
-  });
+  const cfgSbom = pkg.manifest.dependencies?.sbom;
+  const cfgSbomList = cfgSbom === undefined ? [] : Array.isArray(cfgSbom) ? cfgSbom : [cfgSbom];
+  // --from is relative to the current directory; dependencies.sbom is relative to the repository.
+  const sbomFiles = from ? [path.resolve(from)] : cfgSbomList.map((f) => path.resolve(repoDir, f));
+  const missingSbom = sbomFiles.find((f) => !fs.existsSync(f));
+  if (missingSbom) {
+    io.error(
+      from
+        ? getStrings(pkg.config.locale).dependencies.sbomFileMissing(from).replace(' (dependencies.sbom)', '')
+        : getStrings(pkg.config.locale).dependencies.sbomFileMissing(path.relative(repoDir, missingSbom)),
+    );
+    return 1;
+  }
+  let res: ReturnType<typeof extractDependencies>;
+  try {
+    res = extractDependencies({
+      packageDir: configDir,
+      repoDir,
+      locale: pkg.config.locale,
+      spdxPath: spdx,
+      cyclonedxPath: cyclonedx,
+      productName: pkg.manifest.delivery.product.name,
+      productVersion: pkg.manifest.delivery.product.version,
+      excludeWorkspaces: pkg.manifest.dependencies?.exclude,
+      sbomFiles,
+    });
+  } catch (err) {
+    io.error(err instanceof Error ? err.message : String(err));
+    if (sbomFiles.length === 0) io.error(dStrings.noSourceHint);
+    return 1;
+  }
+
+  if (res.data.source.sbom && res.data.source.sbom.length > 0) {
+    io.log(
+      dStrings.sbomImported(
+        res.data.source.sbom.map((s) => s.file),
+        res.data.source.sbom.map((s) => s.tool).filter((x): x is string => !!x),
+      ),
+    );
+  }
+  if (res.sbomWithoutGraph.length > 0) {
+    io.warn(dStrings.sbomNoGraphNotice(res.sbomWithoutGraph));
+  }
 
   if (res.summary.excludedWorkspaces.length > 0) {
     io.warn(dStrings.excludedWorkspacesNotice(res.summary.excludedWorkspaces));

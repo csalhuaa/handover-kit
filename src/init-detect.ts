@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import YAML from 'yaml';
+import { detectSbomRecommendations } from './sbom-hints.js';
 
 export interface RepoFacts {
   productName?: string;
@@ -122,6 +123,16 @@ function detectHints(repoDir: string): string[] {
     ['composer.lock', 'composer'],
   ].find(([f]) => has(f));
   if (lock) hints.push(`${lock[0]} presente (gestor ${lock[1]}; extract dependencies)`);
+
+  // Non-Node ecosystems: dependencies come from an SBOM; point to the generator, the output and the yaml key.
+  if (!['pnpm-lock.yaml', 'package-lock.json', 'yarn.lock'].some(has)) {
+    for (const rec of detectSbomRecommendations(repoDir)) {
+      const gen = rec.commands[rec.commands.length - 1].replace(/\s+#.*$/, '');
+      hints.push(
+        `${rec.detected[0]} presente (${rec.ecosystem}; dependencias vía SBOM: ejecute \`${gen}\` y configure dependencies.sbom: ${rec.output})`,
+      );
+    }
+  }
 
   const openapi = [
     'openapi.yaml',

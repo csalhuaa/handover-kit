@@ -215,6 +215,10 @@ export const DEFAULT_ATTENTION_LICENSES = [
 export const dependenciesConfigSchema = z.object({
   attention: z.array(z.string().min(1)).default([...DEFAULT_ATTENTION_LICENSES]),
   exclude: z.array(z.string().min(1)).default([]),
+  /** SBOM (CycloneDX or SPDX JSON) to import, relative to the repository; one path or several. Merged with any Node lockfile. */
+  sbom: z.union([z.string().min(1), z.array(z.string().min(1)).min(1)]).optional(),
+  /** Command that regenerates the SBOM; `handover sync` runs it in the repository first. One string = shell line; a list = argv (no shell). */
+  sbomCommand: z.union([z.string().min(1), z.array(z.string().min(1)).min(1)]).optional(),
 });
 
 export const schemaConfigSchema = z.object({
