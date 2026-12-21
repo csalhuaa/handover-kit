@@ -42,7 +42,7 @@ Tabla: Componentes incluidos en la versión
 
 ## 3. Cambios de esta versión
 
-<!-- guía: Organice los cambios siguiendo Keep a Changelog en cinco categorías en español: Agregado, Cambiado, Corregido, Eliminado y Seguridad. Obtenga cada elemento desde `git log <prev>..{{source.commit}}` y los PR fusionados; incluya la referencia exacta (PR #N o commit corto). Redacte cada entrada desde la perspectiva del usuario u operador. Si una categoría no aplica, escriba «Sin cambios en esta versión». -->
+<!-- guía: La lista literal de commits de la versión está en la sección 3.6 ([[CAMBIOS]]); úsela como materia prima y no la copie. Organice los cambios siguiendo Keep a Changelog en cinco categorías en español: Agregado, Cambiado, Corregido, Eliminado y Seguridad. Obtenga cada elemento desde `git log <prev>..{{source.commit}}` y los PR fusionados; incluya la referencia exacta (PR #N o commit corto). Redacte cada entrada desde la perspectiva del usuario u operador. Si una categoría no aplica, escriba «Sin cambios en esta versión». -->
 
 ### 3.1 Agregado
 
@@ -63,6 +63,12 @@ Tabla: Componentes incluidos en la versión
 ### 3.5 Seguridad
 
 - <Mejora de autenticación, autorización, rotación de secretos o actualización de dependencias por vulnerabilidades; si no aplica, escriba «Sin cambios en esta versión» (PR #<N>, commit <hash corto>).>
+
+### 3.6 Lista de commits de la versión (referencia)
+
+<!-- guía: [[CAMBIOS]] es la lista LITERAL de commits entre `delivery.previousCommit` (o la última etiqueta) y {{source.commit}}, agrupada por tipo de Conventional Commits; los mensajes que no siguen el convenio van en «otros» sin modificar. NO es el resumen para el cliente: las secciones 3.1 a 3.5 las redacta usted a partir de esta lista, leyendo el código de los cambios relevantes. Filtre con `[[CAMBIOS tipos=feat,fix]]` o elimine esta lista si el cliente no necesita el detalle. Si el bloque está vacío, falta `delivery.previousCommit` en handover.yaml y no hay etiqueta anterior. -->
+
+[[CAMBIOS]]
 
 ## 4. Hallazgos corregidos y problemas conocidos
 

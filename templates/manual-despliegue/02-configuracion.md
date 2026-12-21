@@ -6,10 +6,14 @@
 
 ### 4.1 Variables del servidor y servicios
 
-Tabla: Variables de configuración de servicios
-| Variable | Propósito | Ejemplo ficticio | Secreto | Dónde se usa |
-|---|---|---|---|---|
-| <Nombre exacto de la variable; contrastar con `.env.example` y validación de configuración del repositorio> | <Qué controla y si es obligatoria u opcional, con su valor por defecto si aplica> | <Valor ficticio o método de generación; no use valores reales> | <Sí / No> | <Archivo o servicio, p. ej., panel de despliegue, `api`, `worker`, `migrate`> |
+<!-- guía: [[VARIABLES]] inserta la lista literal extraída de `.env.example`, docker-compose y (opcionalmente) del código; NO la transcriba a mano. Filtros: `[[VARIABLES servicio=api]]`, `[[VARIABLES requeridas]]`, `origen=si` (archivo:línea), `codigo=si` (variables leídas solo en código, heurístico). Las celdas con el marcador de ambigüedad son datos ambiguos: verifíquelos en el código y explíquelos o corríjalos en el texto. Después de la tabla, explique el SIGNIFICADO de las variables cuyo propósito no sea obvio por su nombre (el bloque no infiere significado). Los valores de variables que parecen secretos nunca se extraen. -->
+
+[[VARIABLES]]
+
+Tabla: Propósito y custodia de las variables no evidentes
+| Variable | Propósito | Secreto | Quién la define |
+|---|---|---|---|
+| <Variable de la tabla anterior cuyo propósito no es evidente por su nombre; no repita las evidentes> | <Qué controla y qué ocurre si falta o es incorrecta> | <Sí / No> | <Panel de despliegue, equipo de infraestructura u otro responsable> |
 
 ### 4.2 Variables de clientes y scripts de operación
 

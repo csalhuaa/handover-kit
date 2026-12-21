@@ -13,7 +13,7 @@ It is a recommended document of the package (skill `entrega`), useful when the d
 
 | Source | How it enters the document |
 |---|---|
-| Git history | `git log <previous>..<delivery.source.commit>` where `<previous>` is the previous delivered tag or commit. Merged PRs (`gh pr list --state merged`) give titles and numbers. |
+| Git history | `[[CAMBIOS]]` is the **raw, literal list** of commits between `delivery.previousCommit` (set it in `handover.yaml`; the last tag is used otherwise) and `delivery.source.commit`, grouped by Conventional Commit type, with PR numbers parsed from the subjects; non-conventional subjects go under «otros» untouched. Merged PRs (`gh pr list --state merged`) give titles and numbers. |
 | `findings.yaml` | Fixed findings (`[[HALLAZGOS estado=corregido]]`) and open ones as known problems (`[[HALLAZGOS estado=abierto]]`), with `{{findings.*}}`. Never copied by hand. |
 | Manifests and migrations | Component versions (`package.json` and similar), new migrations, new environment variables (diff of the example env file) for the update notes. |
 | `handover.yaml` | `{{product.version}}`, `{{source.commit}}`, `{{source.branch}}`, `{{dates.delivery}}`, contacts and related documents. |
@@ -21,8 +21,8 @@ It is a recommended document of the package (skill `entrega`), useful when the d
 ## Write
 
 1. `handover new notas-version`.
-2. **Find the comparison point.** Ask which was the previous delivered version if it is not a tag (`git tag --sort=-creatordate`). If this is the first delivery, say "Entrega inicial" in the comparison reference and summarize the milestones up to the delivered commit instead of a diff. Never guess the previous commit.
-3. **Read the history** (`git log --no-merges --oneline <previous>..<commit>`, then the PRs). Discard what is internal: refactors, CI, formatting, tests, dependency bumps without effect. Keep what the user or operator can notice.
+2. **Find the comparison point.** Ask which was the previous delivered version if it is not a tag (`git tag --sort=-creatordate`) and write it in `delivery.previousCommit` of `handover.yaml`, then `handover extract facts` (or `handover sync --force`). If this is the first delivery, say "Entrega inicial" in the comparison reference and summarize the milestones up to the delivered commit instead of a diff. Never guess the previous commit: when the range cannot be delimited `[[CAMBIOS]]` is empty and `handover lint` says why.
+3. **Read the list** (`[[CAMBIOS]]` in section 3.6, or `handover context` for the counts) and the PRs behind the relevant entries. **`[[CAMBIOS]]` is the raw list; the human summary is yours:** the block never decides what matters to the client. Discard what is internal: refactors, CI, formatting, tests, dependency bumps without effect. Keep what the user or operator can notice, and read the code or the PR of every entry you describe: a commit subject can be wrong or vague. Merge commits are not listed (their PR commits are). Trim the list in 3.6 with `[[CAMBIOS tipos=feat,fix]]` or remove it if the client does not need the detail.
 4. **Group the changes.** The template headings map to the usual groups:
    - **Nuevas funciones** → «Agregado» (3.1)
    - **Mejoras** → «Cambiado» (3.2)

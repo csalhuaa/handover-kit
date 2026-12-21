@@ -77,7 +77,7 @@ Copia la carpeta `skills/` dentro del directorio de skills de tu agente. Cada sk
    handover new acta-entrega
    ```
 
-3. **Sincroniza los datos verificables** desde el commit entregado. `sync` vuelve a extraer solo lo que falta o cambió (dependencias, esquema, API), sugiere la configuración de lo que detecta sin configurar (con el fragmento exacto de `handover.yaml`), omite el esquema con aviso solo si has elegido `schema.engine: docker` y Docker no está disponible, y avisa de los resultados de pruebas de otro commit:
+3. **Sincroniza los datos verificables** desde el commit entregado. `sync` vuelve a extraer solo lo que falta o cambió (dependencias, esquema, API y los [hechos del repositorio](#hechos-del-repositorio-y-contexto-para-agentes)), sugiere la configuración de lo que detecta sin configurar (con el fragmento exacto de `handover.yaml`), omite el esquema con aviso solo si has elegido `schema.engine: docker` y Docker no está disponible, y avisa de los resultados de pruebas de otro commit:
 
    ```bash
    handover sync              # --dry-run para ver qué haría, --force para re-extraer, --only/--skip para elegir
@@ -85,7 +85,7 @@ Copia la carpeta `skills/` dentro del directorio de skills de tu agente. Cada sk
 
    Si tras fijar el commit entregas otro posterior (por ejemplo un arreglo fuera de `docs/handover`), `handover set-commit [<ref>]` (por defecto `HEAD`) actualiza `delivery.source.commit` conservando los comentarios del manifiesto, se niega si hay cambios sin confirmar fuera del paquete y lista los datos y resultados que quedaron desactualizados. `handover --version` muestra, en una compilación local, el commit y la fecha de compilación para distinguir una instalación obsoleta.
 
-   Los comandos `handover extract dependencies|schema|api` siguen disponibles como uso avanzado (por ejemplo para exportar SBOM con `--spdx` y `--cyclonedx`, o `extract api --from openapi.yaml`).
+   Los comandos `handover extract dependencies|schema|api|facts` siguen disponibles como uso avanzado (por ejemplo para exportar SBOM con `--spdx` y `--cyclonedx`, o `extract api --from openapi.yaml`).
 
 4. **Importa los resultados de pruebas** del commit entregado (JUnit XML, Vitest JSON, Jest JSON o Playwright JSON). Las pruebas deben ejecutarse sobre el commit entregado: el comando registra el commit actual del repositorio y lo muestra al terminar. Si los resultados se produjeron en otro checkout, atribúyelos explícitamente con `--commit <sha>`:
 
@@ -177,10 +177,47 @@ tools:                          # rutas de herramientas externas (opcional; HAND
   drawio: C:/Program Files/draw.io/draw.io.exe
   soffice: C:/Program Files/LibreOffice/program/soffice.exe
 api: { openapi: openapi.yaml, basePath: /api }   # archivo (relativo al repositorio) o URL
+facts:                          # opcional: extracción de hechos del repositorio (data/facts.json)
+  codeEnv: true                 # lectura heurística de process.env.X, os.getenv... en el código (defecto: true)
+  migrations: [infra/db]        # carpetas de migraciones adicionales (relativas al repositorio)
+  exclude: [vendor, examples]   # prefijos de ruta que nunca se escanean
 pdf: { engine: auto }           # auto | word | libreoffice | docker | none (image: imagen para docker)
 ```
 
 Rutas: `api.openapi`, `dependencies.sbom`, `schema.database`, `schema.sql` y `schema.room` son relativas al **repositorio** (`tools.*` se resuelve respecto a `docs/handover/` si es relativa); `brand.logo` y `brand.referenceDoc` son relativas a **`docs/handover/`**. Con `brand.referenceDoc` se heredan estilos, tamaño de página y márgenes del documento de referencia, pero el color de los encabezados de tabla sale de `brand.tableHeaderColor` o, si no se indica, del color del estilo `Heading1` de la plantilla (y en último término de `brand.primaryColor`).
+
+## Hechos del repositorio y contexto para agentes
+
+Muchos datos de una entrega son listas repetitivas que el agente tendría que volver a descubrir en cada documento (variables de entorno, servicios de compose, migraciones, scripts, commits desde la entrega anterior). El kit las extrae **una vez**, de forma literal y con procedencia, y las inserta en los documentos con bloques:
+
+```bash
+handover extract facts     # escribe data/facts.json y lista los hechos ambiguos (o lo hace handover sync)
+handover context           # resumen compacto (< 150 líneas) para agentes; también en data/context.md
+handover context --refresh # vuelve a extraer los hechos antes
+```
+
+| Bloque | Qué inserta | Filtros |
+|---|---|---|
+| `[[VARIABLES]]` | Variable, servicio, requerida, valor por defecto, valor de ejemplo | `servicio=api`, `requeridas`, `origen=si`, `codigo=si` (variables leídas solo en código, marcadas «heurístico») |
+| `[[SERVICIOS]]` | Servicios de docker compose: imagen o build, puertos, volúmenes, `depends_on` (con condición), healthcheck, reinicio y usuario | `origen=si` |
+| `[[MIGRACIONES]]` | Archivos de migración por carpeta, con su número literal y orden | `origen=si` |
+| `[[SCRIPTS]]` | Scripts de todos los `package.json` (workspaces), objetivos de Makefile, justfile y Taskfile | `tipo=npm\|make\|just\|task`, `origen=si` |
+| `[[CAMBIOS]]` | Commits entre `delivery.previousCommit` (o la última etiqueta) y `delivery.source.commit`, agrupados por tipo de Conventional Commits; los mensajes sin convenio van a «otros» sin modificar; los merge commits no se listan | `tipos=feat,fix,perf,security,refactor,docs,chore,other` |
+
+`origen=si` añade una columna con `archivo:línea`. La entrega anterior se declara en `delivery.previousCommit` de `handover.yaml`; sin ella se usa la última etiqueta anterior al commit entregado, y si no hay ninguna `[[CAMBIOS]]` queda vacío con un aviso (no se adivina el rango).
+
+### Reglas de rigor
+
+El extractor **lista lo que está escrito literalmente y nunca infiere significado**; el significado, el porqué y los procedimientos los redacta el agente alrededor de las tablas.
+
+- **Procedencia:** cada hecho lleva `archivo:línea`.
+- **Ambigüedad explícita:** un hecho se marca `uncertain` con su razón cuando una variable está definida en varios sitios con valores distintos (incluidos `.env.example` frente a `.env.production.example`), cuando su valor se interpola o se calcula en tiempo de ejecución (`${A}-${B}`, `A: ${B:-x}`), cuando un servicio usa `extends`, está en un perfil, `include`, o se define en varios archivos compose del mismo directorio, o cuando hay números de migración duplicados (los pares `.up.sql`/`.down.sql` no cuentan) o no se puede delimitar el rango de cambios. Los bloques muestran esas celdas como `[por confirmar]` y `handover lint` avisa con la razón; nunca se muestra un valor seguro. `${X:-d}` escrito para la propia variable `X` sí registra `d` como valor por defecto (es lo que dice el texto); el valor de otra variable construido con ella queda ambiguo.
+- **Secretos:** nunca se guardan valores de variables cuyo nombre contenga `PASS`, `SECRET`, `TOKEN`, `KEY`, `PRIVATE`, `CREDENTIAL`, `PWD` o `SALT`, ni de valores con forma de clave, token o URL con credenciales; solo se guarda si hay valor por defecto/ejemplo («valor oculto»). Los comandos de scripts y CI se redactan con el mismo criterio (mejor esfuerzo: revise `data/facts.json` antes de publicarlo). Los archivos `.env` reales nunca se leen, solo los `*.example`, `*.sample` y `*.template`.
+- **Heurística marcada:** las lecturas en código (`process.env.X`, `os.environ[...]`, `os.getenv`, `System.getenv`, `Environment.GetEnvironmentVariable`, `${X}` de Spring) solo prueban que existe una lectura literal; aparecen con `codigo=si` y se marcan «heurístico». Se desactivan con `facts.codeEnv: false`.
+- **Atado al commit:** como los demás datos extraídos, `facts.json` guarda el commit del que sale; `handover check` avisa si falta (`facts-missing`), si se extrajo con cambios sin confirmar o de otro commit que el entregado (la comparación ignora los commits que solo tocan `docs/handover`), y cuántos hechos ambiguos hay (`facts-uncertain`). Cambiar `delivery.previousCommit` no cambia el commit: use `handover sync --force --only facts`.
+- **El agente verifica:** las skills `entrega`, `manual-despliegue`, `manual-tecnico` y `notas-version` obligan a contrastar con el código una muestra de los hechos extraídos (al menos los 5 más importantes y todos los ambiguos) y a informar de las discrepancias como defectos del kit.
+
+`handover context` no sustituye a leer el código: es el punto de partida compartido (producto, pistas de stack por archivos presentes, servicios, número de variables/migraciones/endpoints/tablas/dependencias, resultados de pruebas, hallazgos abiertos, estado de los documentos y lista de hechos por confirmar) para que cada agente que redacta un documento no vuelva a explorar el repositorio.
 
 ## Estructura
 
@@ -189,7 +226,7 @@ docs/handover/
 ├── handover.yaml          # marca, app, datos de la entrega, lista de documentos
 ├── findings.yaml          # hallazgos (defectos encontrados durante la entrega)
 ├── results/               # resultados de pruebas importados, con su commit
-├── data/                  # datos extraídos (dependencies.json, schema.json, api.json)
+├── data/                  # datos extraídos (dependencies.json, schema.json, api.json, facts.json, context.md)
 └── documents/
     └── manual-usuario/    # uno o varios .md (00-portada.md, 01-…), assets/, captures/, dist/
 ```
@@ -224,7 +261,7 @@ Esto agrega a `handover.yaml` la entrada `{ type: personalizado, id: plan-capaci
 - **Avisos:** `> **Nota|Importante|Atención|Consejo:** …`.
 - **Bloques de código:** entre tres comillas invertidas (```). Un asterisco literal se escribe `\*`.
 - **Variables:** `{{product.name}}`, `{{source.commit}}`, `{{doc.code}}`, `{{docs.<tipo>.version}}`, `{{results.<nombre>.passed}}`, `{{findings.open}}`.
-- **Bloques:** `[[ENTREGABLES]]`, `[[DOCUMENTOS]]`, `[[HALLAZGOS estado=abierto|corregido|todos]]`, `[[PRUEBAS]]`, `[[CONTACTOS]]`, `[[ENTORNOS]]`, `[[PARTES]]`, `[[DEPENDENCIAS resumen|directas|licencias=A,B]]` (opcional: `dev=si`), `[[ESQUEMA resumen|tablas|tabla=<nombre>|relaciones|diagrama|funciones]]`, `[[ENDPOINTS resumen|etiqueta=<nombre>]]` (o sin argumentos).
+- **Bloques:** `[[ENTREGABLES]]`, `[[DOCUMENTOS]]`, `[[HALLAZGOS estado=abierto|corregido|todos]]`, `[[PRUEBAS]]`, `[[CONTACTOS]]`, `[[ENTORNOS]]`, `[[PARTES]]`, `[[DEPENDENCIAS resumen|directas|licencias=A,B]]` (opcional: `dev=si`), `[[ESQUEMA resumen|tablas|tabla=<nombre>|relaciones|diagrama|funciones]]`, `[[ENDPOINTS resumen|etiqueta=<nombre>]]` (o sin argumentos), y los de hechos del repositorio `[[VARIABLES]]`, `[[SERVICIOS]]`, `[[MIGRACIONES]]`, `[[SCRIPTS]]` y `[[CAMBIOS]]` (ver [Hechos del repositorio](#hechos-del-repositorio-y-contexto-para-agentes)).
 
 ### Formato del cliente (plantilla Word)
 
@@ -400,6 +437,7 @@ El kit no depende del lenguaje del proyecto entregado (Kotlin, Python, Node, Jav
 | Documentos, formato y PDF | Cualquier proyecto | Independiente del lenguaje |
 | Pruebas | Cualquier runner que produzca **JUnit XML** (`handover test` / `results import`) | JUnit, pytest, Vitest, Gradle, Maven, dotnet… |
 | API | **OpenAPI** (archivo o URL) de cualquier lenguaje | `api.openapi` |
+| Hechos del repositorio | Variables (`.env.example`, docker compose, lecturas en código), servicios compose, scripts (package.json, Makefile, justfile, Taskfile), migraciones (Prisma, Flyway, Alembic, Rails, `migrations/`…), CI (GitHub Actions, GitLab CI) y commits | `handover extract facts`, `handover sync` |
 | Dependencias | Node: lockfile (`pnpm-lock.yaml`, `package-lock.json`, `yarn.lock`) de forma nativa. **Cualquier otro ecosistema** (Gradle/Android, Maven, Python, Go, .NET, Rust…) mediante un SBOM **CycloneDX o SPDX** en JSON | `dependencies.sbom`, `dependencies.sbomCommand` o `handover extract dependencies --from <archivo>`; el generador depende del ecosistema, `handover init` y `handover sync` sugieren el comando |
 | Esquema de datos | **PostgreSQL** (`pglite`, `docker` o `url`), **SQLite** (`database` archivo, `sql` archivos o `room` Android Room) y **MySQL** (`url`/`urlEnv` o contenedor `docker` con `migrate`) | `schema.engine: sqlite` o `mysql`; imagen MySQL por defecto `mysql:8` |
 | Capturas | **Web** con Playwright; **Android** con `adb` (emulador o dispositivo) | `platform: 'android'` en la receta; no hay iOS |

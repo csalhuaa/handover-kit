@@ -49,6 +49,10 @@ Está dirigido al personal técnico responsable de administrar los servidores, l
 
 ### 2.1 Componentes y puertos
 
+<!-- guía: [[SERVICIOS]] inserta los servicios de docker compose (imagen o build, puertos, volúmenes, dependencias, healthcheck, reinicio) tal como están escritos; NO los transcriba a mano. Una celda marcada como ambigua indica extends, varios archivos compose, perfiles o valores interpolados: verifíquelos en el archivo indicado con `origen=si`. La tabla siguiente explica la función de cada componente (lo que el extractor no puede saber). -->
+
+[[SERVICIOS]]
+
 Tabla: Componentes del sistema
 | Componente | Tecnología y versión | Puerto interno / público | Función principal | Usuarios o servicios que lo consumen |
 |---|---|---|---|---|

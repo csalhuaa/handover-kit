@@ -30,6 +30,7 @@ import {
   summarizeFindings,
   type Finding,
 } from './findings.js';
+import { reportFacts, runContext, runFactsExtraction } from './facts-cli.js';
 import { getStrings } from './i18n.js';
 import { resolveRef, staleArtifacts, writeDeliveredCommit } from './set-commit.js';
 import { readGitInfo } from './git.js';
@@ -2024,7 +2025,7 @@ export async function runExtract(args: string[], deps: CliDeps = {}): Promise<nu
   const locale = detectLocaleFromDir(configDir);
   const cli = getStrings(locale).cli;
 
-  if (subcommand !== 'dependencies' && subcommand !== 'schema' && subcommand !== 'api') {
+  if (subcommand !== 'dependencies' && subcommand !== 'schema' && subcommand !== 'api' && subcommand !== 'facts') {
     io.error(cli.extractMissingSubcommand);
     return 1;
   }
@@ -2033,6 +2034,16 @@ export async function runExtract(args: string[], deps: CliDeps = {}): Promise<nu
   if (pkg.mode !== 'manifest' || !pkg.manifest) {
     io.error(getStrings(pkg.config.locale).cli.extractRequiresManifest);
     return 1;
+  }
+
+  if (subcommand === 'facts') {
+    try {
+      reportFacts(io, pkg, runFactsExtraction(pkg));
+      return 0;
+    } catch (err) {
+      io.error(err instanceof Error ? err.message : String(err));
+      return 1;
+    }
   }
 
   if (subcommand === 'api') {
@@ -2312,6 +2323,7 @@ export async function runCheck(args: string[], deps: CliDeps = {}): Promise<numb
     'dependencies',
     'schema',
     'api',
+    'facts',
     ...pkg.documents.map((d) => d.type),
   ];
   const displayedResult = verbose
@@ -2432,6 +2444,8 @@ export async function runCli(argv: string[], deps: CliDeps = {}): Promise<number
         return await runTest(rest, deps);
       case 'extract':
         return await runExtract(rest, deps);
+      case 'context':
+        return await runContext(rest, io);
       case 'sync':
         return await runSync(rest, deps);
       case 'set-commit':
