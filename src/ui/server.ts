@@ -10,9 +10,13 @@ import { loadReviewFile } from '../review.js';
 import { kitRoot } from '../sbom-hints.js';
 import type { ApiError, ReviewItem } from './contract.js';
 import { ActionApiError, createActionRunner } from './api/actions.js';
+import { resolvePackageAsset, SVG_CSP_VALUE } from './api/asset.js';
 import { createEventHub } from './api/events.js';
+import { buildEvidenceResponse } from './api/evidence.js';
 import { FileApiError, parseFileQuery, readRepoFileSnippet } from './api/file.js';
+import { getFindingsResponse, patchFindingResponse } from './api/findings.js';
 import { buildInboxFromCheck } from './api/inbox.js';
+import { getResultsResponse } from './api/results.js';
 import { getReviewResponse, patchReviewResponse, postReviewResponse } from './api/review.js';
 import { buildStateResponse } from './api/state.js';
 
@@ -551,6 +555,91 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServerH
             result.body,
             result.etag ? { ETag: `"${result.etag}"` } : undefined,
           );
+          return;
+        }
+
+        if (pathname === '/api/findings' && method === 'GET') {
+          const pkg = loadFreshPackage(packageDir);
+          const result = await getFindingsResponse(pkg, repoDir);
+          sendJson(
+            res,
+            result.status,
+            result.body,
+            result.etag ? { ETag: `"${result.etag}"` } : undefined,
+          );
+          return;
+        }
+
+        const findingPatchMatch = /^\/api\/findings\/([^/]+)$/.exec(pathname);
+        if (findingPatchMatch && method === 'PATCH') {
+          const pkg = loadFreshPackage(packageDir);
+          let id: string;
+          try {
+            id = decodeURIComponent(findingPatchMatch[1]);
+          } catch {
+            sendError(res, 400, getStrings(pkg.config.locale).ui.invalidQuery('id'));
+            return;
+          }
+          let payload: unknown;
+          try {
+            payload = await readJsonBody(req, pkg.config.locale);
+          } catch (err) {
+            if (err instanceof BodyError) {
+              sendError(res, err.status, err.message);
+              return;
+            }
+            throw err;
+          }
+          const ifMatch = req.headers['if-match'];
+          const result = await patchFindingResponse({
+            pkg,
+            repoDir,
+            id,
+            payload,
+            ifMatchHeader: Array.isArray(ifMatch) ? ifMatch[0] : ifMatch,
+          });
+          if (result.status === 200) {
+            eventsHub.emitChanged(['findings', 'state', 'inbox']);
+          }
+          sendJson(
+            res,
+            result.status,
+            result.body,
+            result.etag ? { ETag: `"${result.etag}"` } : undefined,
+          );
+          return;
+        }
+
+        if (pathname === '/api/results' && method === 'GET') {
+          const pkg = loadFreshPackage(packageDir);
+          const result = getResultsResponse(pkg, repoDir);
+          sendJson(res, result.status, result.body);
+          return;
+        }
+
+        if (pathname === '/api/asset' && method === 'GET') {
+          const asset = resolvePackageAsset(packageDir, searchParams.get('path'));
+          if (!asset) {
+            sendError(res, 404, uiStrings.notFound);
+            return;
+          }
+          setSecurityHeaders(res, true);
+          if (asset.isSvg) {
+            res.setHeader('Content-Security-Policy', SVG_CSP_VALUE);
+          }
+          res.writeHead(200, {
+            'Content-Type': asset.contentType,
+            'Content-Disposition': 'inline',
+            'Content-Length': asset.size,
+          });
+          fs.createReadStream(asset.realPath).pipe(res);
+          return;
+        }
+
+        if (pathname === '/api/evidence' && method === 'GET') {
+          const pkg = loadFreshPackage(packageDir);
+          const evidence = await buildEvidenceResponse(pkg);
+          sendJson(res, 200, evidence);
           return;
         }
 

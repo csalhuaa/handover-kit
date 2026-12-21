@@ -19,7 +19,12 @@ export function mapPathToAreas(relPath: string): ChangeArea[] {
   if (lower === 'review.yaml') return ['review', 'inbox'];
   if (lower === 'findings.yaml') return ['findings', 'state'];
   if (lower === 'handover.yaml' || lower.startsWith('notes/')) return ['state', 'inbox'];
-  if (lower.startsWith('documents/')) return ['state', 'inbox'];
+  if (lower.startsWith('documents/')) {
+    if (/^documents\/[^/]+\/(?:assets|diagramas|captures)(?:\/|$)/.test(lower)) {
+      return ['evidence', 'state', 'inbox'];
+    }
+    return ['state', 'inbox'];
+  }
   if (lower.startsWith('results/')) return ['results', 'state'];
   if (lower.startsWith('data/')) return ['data', 'state'];
   return ['state'];
