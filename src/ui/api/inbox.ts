@@ -136,9 +136,29 @@ function truncateAroundMarker(text: string, marker: string | null, maxLen: numbe
   if (idx === -1 || idx + marker.length <= maxLen - 1) {
     return truncateText(text, maxLen);
   }
+  // Start at the beginning of the sentence or clause that holds the marker, not mid-word.
+  const before = text.slice(0, idx);
+  const boundary = Math.max(before.lastIndexOf('. '), before.lastIndexOf('; '), before.lastIndexOf(', '));
+  const sentenceStart = boundary >= 0 ? boundary + 2 : 0;
+  if (idx + marker.length - sentenceStart <= maxLen - 2) {
+    const clause = text.slice(sentenceStart);
+    const prefixDots = sentenceStart > 0 ? '…' : '';
+    return clause.length <= maxLen - prefixDots.length
+      ? `${prefixDots}${clause}`
+      : `${prefixDots}${clause.slice(0, maxLen - prefixDots.length - 1).trimEnd()}…`;
+  }
   const budget = Math.max(1, maxLen - 2);
-  const start = Math.max(0, Math.min(text.length - budget, Math.floor(idx - (budget - marker.length) / 2)));
-  const end = Math.min(text.length, start + budget);
+  let start = Math.max(0, Math.min(text.length - budget, Math.floor(idx - (budget - marker.length) / 2)));
+  // Never start or end mid-word.
+  if (start > 0) {
+    const space = text.indexOf(' ', start);
+    if (space !== -1 && space < idx) start = space + 1;
+  }
+  let end = Math.min(text.length, start + budget);
+  if (end < text.length) {
+    const space = text.lastIndexOf(' ', end);
+    if (space > idx + marker.length) end = space;
+  }
   const prefix = start > 0 ? '…' : '';
   const suffix = end < text.length ? '…' : '';
   return `${prefix}${text.slice(start, end).trim()}${suffix}`;

@@ -111,7 +111,8 @@ function readRawReview(pkgDir: string): { exists: boolean; raw: string; etag: st
 function parseReviewDoc(raw: string, locale: Locale): { doc: YAML.Document; items: ReviewItem[] } {
   const ui = getStrings(locale).ui;
   if (!raw.trim()) {
-    const doc = YAML.parseDocument('items: []\n');
+    // Block style: review.yaml is read in diffs and by people, never as `items: [ { … } ]`.
+    const doc = YAML.parseDocument('items:\n');
     return { doc, items: [] };
   }
   const doc = YAML.parseDocument(raw);
@@ -262,6 +263,8 @@ export function addReviewItem(options: {
   const existingSeq = doc.get('items', true);
   if (!isSeq(existingSeq)) {
     doc.set('items', new YAMLSeq());
+  } else if (existingSeq.items.length === 0) {
+    existingSeq.flow = false;
   }
   doc.addIn(['items'], doc.createNode(newItem));
 
