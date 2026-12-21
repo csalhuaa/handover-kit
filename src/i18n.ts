@@ -527,6 +527,8 @@ export interface DiagramsStrings {
   renderFailed: (name: string, tool: string, detail: string) => string;
   staleUsed: (name: string, detail: string) => string;
   sourceMissing: (name: string) => string;
+  invalidXml: (name: string, line: number, column: number, detail: string) => string;
+  blankImage: (name: string) => string;
   buildFailed: (count: number) => string;
   rendered: (name: string) => string;
   cached: (name: string) => string;
@@ -1229,6 +1231,10 @@ const STRINGS: Record<Locale, I18nStrings> = {
       staleUsed: (name, detail) =>
         `El diagrama "${name}" cambió pero no se pudo volver a generar; se usa la imagen anterior, que puede estar desactualizada.\n${detail}`,
       sourceMissing: (name) => `No existe el diagrama fuente "${name}".`,
+      invalidXml: (name, line, column, detail) =>
+        `El diagrama "${name}" no es XML válido (línea ${line}, columna ${column}): ${detail}. No se generó la imagen y se conserva la anterior.`,
+      blankImage: (name) =>
+        `El diagrama "${name}" se generó prácticamente en blanco (prácticamente todos los píxeles son del mismo color): revise su contenido. No se reemplazó la imagen anterior.`,
       buildFailed: (count) => `Compilación abortada: ${count} diagrama(s) sin imagen.`,
       rendered: (name) => `generado  ${name}`,
       cached: (name) => `vigente   ${name}`,
@@ -1535,7 +1541,7 @@ Comandos:
   lint [<tipo>] [--dir docs/handover] [--refs] [--verbose]  Valida documento(s), variables, imágenes y estructura
   build [<tipo>] [--all] [--dir docs/handover] [--out <ruta>] [--no-pdf]
                                                             Compila documento(s) a Word (.docx) y PDF
-  diagrams [--dir docs/handover] [--force] [--prune]          Genera las imágenes de los diagramas (.mmd/.drawio) desactualizados
+  diagrams [tipo] [--dir docs/handover] [--force] [--prune]   Genera las imágenes de los diagramas (.mmd/.drawio) desactualizados (de un solo documento si se indica el tipo)
   recapture [<tipo>] [--dir docs/handover] [--only <glob>] [--role <id>] [--headed] [--dump]
                                                             Ejecuta las recetas de captura
   results import <nombre> <archivo> [--commit <sha>] [--dir docs/handover]
@@ -2123,6 +2129,10 @@ Comandos:
       staleUsed: (name, detail) =>
         `Diagram "${name}" changed but could not be re-rendered; the previous image is used and may be out of date.\n${detail}`,
       sourceMissing: (name) => `Diagram source "${name}" does not exist.`,
+      invalidXml: (name, line, column, detail) =>
+        `Diagram "${name}" is not valid XML (line ${line}, column ${column}): ${detail}. No image was generated and the previous one is kept.`,
+      blankImage: (name) =>
+        `Diagram "${name}" rendered essentially blank (nearly all pixels are the same colour): check its content. The previous image was not replaced.`,
       buildFailed: (count) => `Build aborted: ${count} diagram(s) without an image.`,
       rendered: (name) => `rendered  ${name}`,
       cached: (name) => `current   ${name}`,
@@ -2429,7 +2439,7 @@ Commands:
   lint [<type>] [--dir docs/handover] [--refs] [--verbose]  Validate document(s), variables, images, and structure
   build [<type>] [--all] [--dir docs/handover] [--out <path>] [--no-pdf]
                                                             Compile document(s) to Word (.docx) and PDF
-  diagrams [--dir docs/handover] [--force] [--prune]          Render the images of outdated diagrams (.mmd/.drawio)
+  diagrams [type] [--dir docs/handover] [--force] [--prune]   Render the images of outdated diagrams (.mmd/.drawio) (one document only when a type is given)
   recapture [<type>] [--dir docs/handover] [--only <glob>] [--role <id>] [--headed] [--dump]
                                                             Run Playwright capture recipes
   results import <name> <file> [--commit <sha>] [--dir docs/handover]

@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { PNG } from 'pngjs';
 import { afterEach, describe, expect, it } from 'vitest';
 import { runCli, type CliIo } from '../src/commands.js';
 import {
@@ -12,6 +13,7 @@ import {
   hashDiagramSource,
   type DiagramRenderers,
 } from '../src/diagrams/index.js';
+import { checkXmlWellFormed } from '../src/diagrams/validate.js';
 import { attrType, buildErSource, planErDiagrams } from '../src/diagrams/er.js';
 import { allowIdentifierBreaks } from '../src/manual/render-docx.js';
 import { findDrawioBinary } from '../src/diagrams/render.js';
@@ -594,5 +596,123 @@ describe('diagrams in build, check and the diagrams command', () => {
     // URLs and dates are copied from the document: no hidden characters in them.
     expect(allowIdentifierBreaks('https://res.example.com/a')).toBe('https://res.example.com/a');
     expect(allowIdentifierBreaks('18/12/2026')).toBe('18/12/2026');
+  });
+});
+
+function pngOf(width: number, height: number, paint?: (x: number, y: number) => boolean): Buffer {
+  const png = new PNG({ width, height });
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const i = (y * width + x) * 4;
+      const ink = paint?.(x, y) ?? false;
+      png.data[i] = png.data[i + 1] = png.data[i + 2] = ink ? 20 : 255;
+      png.data[i + 3] = 255;
+    }
+  }
+  return PNG.sync.write(png);
+}
+
+function rendererWriting(buf: Buffer, calls: string[] = []): DiagramRenderers {
+  return {
+    mermaid: async (_s, out) => {
+      calls.push('mermaid');
+      fs.writeFileSync(out, buf);
+    },
+    drawio: async (_s, out) => {
+      calls.push('drawio');
+      fs.writeFileSync(out, buf);
+    },
+  };
+}
+
+describe('handover diagrams <tipo>', () => {
+  it('renders only the diagrams of that document type', async () => {
+    const { pkgDir, docDir } = makePackage(DOC);
+    fs.writeFileSync(path.join(pkgDir, 'handover.yaml'), `${MANIFEST}  - { type: manual-despliegue, version: "1.0", status: draft }\n`, 'utf8');
+    const otherDir = path.join(pkgDir, 'documents', 'manual-despliegue');
+    fs.mkdirSync(path.join(otherDir, 'diagramas'), { recursive: true });
+    fs.writeFileSync(path.join(otherDir, 'manual.md'), '# Despliegue\n\n## 1. A\n\n![x](diagramas/otro.mmd)\n', 'utf8');
+    fs.writeFileSync(path.join(otherDir, 'diagramas', 'otro.mmd'), 'flowchart LR\n  X-->Y\n');
+    fs.writeFileSync(path.join(docDir, 'diagramas', 'flujo.mmd'), 'flowchart LR\n  A-->B\n');
+
+    const io = captureIo();
+    expect(await runCli(['diagrams', 'manual-despliegue', '--dir', pkgDir], { io: io.io, diagrams: fakeRenderers([]) })).toBe(0);
+    expect(io.logs.join('\n')).toContain('1 generado(s)');
+    expect(fs.existsSync(path.join(otherDir, 'diagramas', 'otro.mmd.png'))).toBe(true);
+    expect(fs.existsSync(path.join(docDir, 'diagramas', 'flujo.mmd.png'))).toBe(false);
+  });
+
+  it('rejects a type that is not in the manifest', async () => {
+    const { pkgDir } = makePackage(DOC);
+    const io = captureIo();
+    expect(await runCli(['diagrams', 'inexistente', '--dir', pkgDir], { io: io.io, diagrams: fakeRenderers([]) })).toBe(1);
+    expect(io.errors.join('\n')).toContain('inexistente');
+  });
+});
+
+describe('diagram validation before and after rendering', () => {
+  it('rejects a .drawio with an unescaped <br> in value, with line and column, and keeps the existing PNG', async () => {
+    const dir = makeTempDir();
+    const src = path.join(dir, 'arq.drawio');
+    fs.writeFileSync(src, '<mxfile/>');
+    const good = rendererWriting(pngOf(80, 60, (x, y) => x % 7 === 0 || y % 5 === 0));
+    expect((await ensureDiagrams([src], { locale: 'es', renderers: good }))[0].status).toBe('rendered');
+    const before = fs.readFileSync(diagramPngPath(src));
+
+    fs.writeFileSync(src, '<mxfile>\n  <diagram>\n    <mxCell value="Linea 1<br>Linea 2" id="2"/>\n  </diagram>\n</mxfile>\n');
+    const calls: string[] = [];
+    const out = await ensureDiagrams([src], { locale: 'es', renderers: rendererWriting(pngOf(80, 60), calls) });
+    expect(out[0].status).toBe('stale-used');
+    expect(out[0].message).toContain('línea 3, columna');
+    expect(out[0].message).toContain('value');
+    expect(calls).toEqual([]);
+    expect(fs.readFileSync(diagramPngPath(src)).equals(before)).toBe(true);
+
+    const en = await ensureDiagrams([src], { locale: 'en', renderers: good });
+    expect(en[0].message).toContain('line 3, column');
+  });
+
+  it('reports the problem through the CLI (exit code 1)', async () => {
+    const { pkgDir, docDir } = makePackage(DOC.replace('flujo.mmd', 'arq.drawio'));
+    fs.writeFileSync(path.join(docDir, 'diagramas', 'arq.drawio'), '<mxfile><a value="x<br>y"/></mxfile>');
+    const io = captureIo();
+    expect(await runCli(['diagrams', '--dir', pkgDir], { io: io.io, diagrams: fakeRenderers([]) })).toBe(1);
+    expect(io.errors.join('\n')).toContain('arq.drawio');
+    expect(io.logs.join('\n')).toContain('1 con problemas');
+    expect(fs.existsSync(path.join(docDir, 'diagramas', 'arq.drawio.png'))).toBe(false);
+  });
+
+  it('accepts well-formed XML with entities and CDATA', async () => {
+    const dir = makeTempDir();
+    const src = path.join(dir, 'ok.drawio');
+    fs.writeFileSync(src, '<?xml version="1.0"?><mxfile host="x"><diagram name="a &amp; b">Zm9v<![CDATA[<raw>]]></diagram><!-- c --><x v="1&lt;br&gt;2" /></mxfile>'.replace('</mxfile>', '</mxfile>'));
+    expect(checkXmlWellFormed(fs.readFileSync(src, 'utf8'))).toBeNull();
+    expect(checkXmlWellFormed('<a><b></a>')?.message).toContain('</b>');
+    expect(checkXmlWellFormed('<a x=1/>')?.message).toContain('comillas');
+    expect(checkXmlWellFormed('<a>&nbsp;</a>')?.message).toContain('entidad');
+    expect(checkXmlWellFormed('<a/><b/>')?.message).toContain('raíz');
+  });
+
+  it('flags an essentially blank output PNG as a problem and does not overwrite the previous image', async () => {
+    const dir = makeTempDir();
+    const src = path.join(dir, 'flow.mmd');
+    fs.writeFileSync(src, 'flowchart LR\n  A-->B\n');
+    const good = pngOf(120, 80, (x, y) => (x + y) % 3 === 0);
+    await ensureDiagrams([src], { locale: 'es', renderers: rendererWriting(good) });
+    const before = fs.readFileSync(diagramPngPath(src));
+
+    fs.writeFileSync(src, 'flowchart LR\n  A-->C\n');
+    const out = await ensureDiagrams([src], { locale: 'es', renderers: rendererWriting(pngOf(120, 80)) });
+    expect(out[0].status).toBe('stale-used');
+    expect(out[0].message).toContain('en blanco');
+    expect(fs.readFileSync(diagramPngPath(src)).equals(before)).toBe(true);
+    expect(diagramState(src)).toBe('stale');
+
+    const fresh = path.join(dir, 'new.mmd');
+    fs.writeFileSync(fresh, 'flowchart LR\n  N-->M\n');
+    const failed = await ensureDiagrams([fresh], { locale: 'en', renderers: rendererWriting(pngOf(120, 80)) });
+    expect(failed[0].status).toBe('failed');
+    expect(failed[0].message).toContain('blank');
+    expect(fs.existsSync(diagramPngPath(fresh))).toBe(false);
   });
 });
