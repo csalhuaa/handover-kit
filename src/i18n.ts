@@ -330,6 +330,7 @@ export interface CheckStrings {
   findingFixNotInDelivery: (id: string, fixCommit: string, deliveredShort: string) => string;
   blockerFindingOpen: (id: string, title: string) => string;
   docDirMissing: (type: string, relDir: string) => string;
+  documentMissingSource: (type: string, relDir: string, status: string) => string;
   docNotBuilt: (type: string, outFile: string) => string;
   pdfMissing: (type: string, pdfFile: string) => string;
   docStale: (type: string, outFile: string, newerSource: string) => string;
@@ -1068,6 +1069,8 @@ const STRINGS: Record<Locale, I18nStrings> = {
         `Hallazgo bloqueante abierto: ${id} — "${title}". Corríjalo y actualice su estado y fix.commit en findings.yaml.`,
       docDirMissing: (type, relDir) =>
         `No existe el directorio del documento "${type}" (${relDir}). Ejecute "handover new ${type}" o quítelo de handover.yaml.`,
+      documentMissingSource: (type, relDir, status) =>
+        `El documento "${type}" está en handover.yaml (estado ${status}) pero no tiene fuente (${relDir}/manual.md o capítulos): [[ENTREGABLES]] y {{docs.${type}.*}} lo mostrarán igualmente como si existiera. Créelo con "handover new ${type}" o quítelo de handover.yaml.`,
       pdfMissing: (type, pdfFile) =>
         `Falta el PDF del documento "${type}" (${pdfFile}). Ejecute "handover build ${type}"; si no hay motor PDF, instale LibreOffice o Word, o active pdf.engine: docker en handover.yaml (o use pdf.engine: none si la entrega no incluye PDF).`,
       docNotBuilt: (type, outFile) =>
@@ -1966,6 +1969,8 @@ Comandos:
         `Open blocker finding: ${id} — "${title}". Resolve it and update its status and fix.commit in findings.yaml.`,
       docDirMissing: (type, relDir) =>
         `Document directory for "${type}" is missing (${relDir}). Run "handover new ${type}" or remove it from handover.yaml.`,
+      documentMissingSource: (type, relDir, status) =>
+        `Document "${type}" is listed in handover.yaml (status ${status}) but has no source (${relDir}/manual.md or chapters): [[DELIVERABLES]] and {{docs.${type}.*}} will still show it as if it existed. Create it with "handover new ${type}" or remove it from handover.yaml.`,
       pdfMissing: (type, pdfFile) =>
         `The PDF for document "${type}" is missing (${pdfFile}). Run "handover build ${type}"; if no PDF engine is available, install LibreOffice or Word, or set pdf.engine: docker in handover.yaml (or pdf.engine: none if the delivery has no PDF).`,
       docNotBuilt: (type, outFile) =>

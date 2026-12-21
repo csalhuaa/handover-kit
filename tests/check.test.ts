@@ -481,6 +481,10 @@ describe('handover check', () => {
       ),
     ).toBe(true);
     expect(beforeIssues.some((i) => i.code === 'doc-dir-missing' && i.area === 'acta-entrega')).toBe(true);
+    const missingSource = beforeIssues.filter((i) => i.code === 'document-missing-source');
+    expect(missingSource).toHaveLength(1);
+    expect(missingSource[0]).toMatchObject({ level: 'warning', area: 'acta-entrega' });
+    expect((missingSource[0] as { message: string }).message).toContain('{{docs.acta-entrega.*}}');
 
     // Create acta-entrega and build both
     const aeDir = path.join(pkgDir, 'documents', 'acta-entrega');

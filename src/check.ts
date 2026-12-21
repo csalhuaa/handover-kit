@@ -1459,6 +1459,13 @@ export async function checkPackage(options: CheckPackageOptions): Promise<CheckR
         file: doc.relDir,
         message: cStrings.docDirMissing(doc.type, doc.relDir),
       });
+      issues.push({
+        code: 'document-missing-source',
+        level: 'warning',
+        area: doc.type,
+        file: doc.relDir,
+        message: cStrings.documentMissingSource(doc.type, doc.relDir, doc.status),
+      });
       continue;
     }
 
@@ -1518,6 +1525,15 @@ export async function checkPackage(options: CheckPackageOptions): Promise<CheckR
     }
 
     if (!source || !prepared) {
+      if (!source) {
+        issues.push({
+          code: 'document-missing-source',
+          level: 'warning',
+          area: doc.type,
+          file: doc.relDir,
+          message: cStrings.documentMissingSource(doc.type, doc.relDir, doc.status),
+        });
+      }
       issues.push({
         code: 'doc-source-missing',
         level: 'error',
