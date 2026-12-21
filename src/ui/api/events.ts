@@ -18,7 +18,8 @@ export function mapPathToAreas(relPath: string): ChangeArea[] {
   const lower = norm.toLowerCase();
   if (lower === 'review.yaml') return ['review', 'inbox'];
   if (lower === 'findings.yaml') return ['findings', 'state'];
-  if (lower === 'handover.yaml' || lower.startsWith('notes/')) return ['state', 'inbox'];
+  if (lower === 'handover.yaml') return ['state', 'inbox'];
+  if (lower.startsWith('notes/')) return ['data', 'state', 'inbox'];
   if (lower.startsWith('documents/')) {
     if (/^documents\/[^/]+\/(?:assets|diagramas|captures)(?:\/|$)/.test(lower)) {
       return ['evidence', 'state', 'inbox'];

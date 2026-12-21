@@ -617,6 +617,10 @@ export interface UiStrings {
   findingsConflict: string;
   findingsNotFound: (id: string) => string;
   findingsInvalidBody: (details: string) => string;
+  notesConflict: (file: string) => string;
+  notesInvalidBody: (details: string) => string;
+  notesUnknownKey: (key: string) => string;
+  documentNotFound: (type: string) => string;
   actionBusy: string;
   actionInvalid: (detail: string) => string;
   actionMissingCli: string;
@@ -1285,6 +1289,10 @@ const STRINGS: Record<Locale, I18nStrings> = {
       findingsConflict: 'findings.yaml cambió desde que lo leíste. Recarga y vuelve a intentarlo.',
       findingsNotFound: (id) => `No existe el hallazgo "${id}" en findings.yaml.`,
       findingsInvalidBody: (details) => `Datos de hallazgo inválidos: ${details}`,
+      notesConflict: (file) => `${file} cambió desde que lo leíste. Recarga y vuelve a intentarlo.`,
+      notesInvalidBody: (details) => `Datos de notas inválidos: ${details}`,
+      notesUnknownKey: (key) => `La clave "${key}" no existe en los datos extraídos.`,
+      documentNotFound: (type) => `Documento "${type}" no encontrado en el paquete.`,
       actionBusy: 'Ya hay una acción ejecutándose. Espera a que termine.',
       actionInvalid: (detail) => `Acción no permitida: ${detail}`,
       actionMissingCli: 'No se encontró dist/cli.js. Ejecute "pnpm build" para compilar el CLI.',
@@ -2179,6 +2187,10 @@ Comandos:
       findingsConflict: 'findings.yaml changed since you read it. Reload and try again.',
       findingsNotFound: (id) => `Finding "${id}" was not found in findings.yaml.`,
       findingsInvalidBody: (details) => `Invalid finding payload: ${details}`,
+      notesConflict: (file) => `${file} changed since you read it. Reload and try again.`,
+      notesInvalidBody: (details) => `Invalid notes payload: ${details}`,
+      notesUnknownKey: (key) => `Key "${key}" does not exist in extracted data.`,
+      documentNotFound: (type) => `Document "${type}" was not found in the package.`,
       actionBusy: 'Another action is already running. Wait for it to finish.',
       actionInvalid: (detail) => `Action not allowed: ${detail}`,
       actionMissingCli: 'Could not find dist/cli.js. Run "pnpm build" to build the CLI.',
