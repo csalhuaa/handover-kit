@@ -177,8 +177,8 @@ export function renderFactsBlock(
     const rows = facts.migrations.map((m: MigrationFact) => {
       const order = (perDir.get(m.dir) ?? 0) + 1;
       perDir.set(m.dir, order);
-      const row = [String(order), cell(m, 'number', m.number ?? '—'), m.name, m.dir];
-      if (withOrigin) row.push(originOf(m.file, m.line));
+      const row = [String(order), cell(m, 'number', m.number ?? '—'), m.name, m.dir, m.down ? s.yes : s.no];
+      if (withOrigin) row.push([originOf(m.file, m.line), ...(m.down ? [`down: ${m.down}`] : [])].join('\n'));
       noteUncertain(`${m.dir}/${m.name}`, m);
       return row;
     });

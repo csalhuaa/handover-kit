@@ -99,7 +99,7 @@ const es: FactsStrings = {
     headers: {
       variables: ['Variable', 'Servicio', 'Requerida', 'Valor por defecto', 'Valor de ejemplo'],
       services: ['Servicio', 'Imagen / build', 'Puertos (host:contenedor)', 'Volúmenes', 'Depende de', 'Healthcheck', 'Reinicio / usuario'],
-      migrations: ['Orden', 'Número', 'Migración', 'Directorio'],
+      migrations: ['Orden', 'Número', 'Migración', 'Directorio', 'Reversión'],
       scripts: ['Script', 'Comando', 'Ámbito'],
       changes: ['Tipo', 'Cambio', 'Commit', 'Referencias'],
       origin: 'Origen',
@@ -188,7 +188,7 @@ const en: FactsStrings = {
     headers: {
       variables: ['Variable', 'Service', 'Required', 'Default value', 'Example value'],
       services: ['Service', 'Image / build', 'Ports (host:container)', 'Volumes', 'Depends on', 'Healthcheck', 'Restart / user'],
-      migrations: ['Order', 'Number', 'Migration', 'Directory'],
+      migrations: ['Order', 'Number', 'Migration', 'Directory', 'Rollback'],
       scripts: ['Script', 'Command', 'Scope'],
       changes: ['Type', 'Change', 'Commit', 'References'],
       origin: 'Source',

@@ -96,6 +96,8 @@ export const migrationFactSchema = provenanceSchema.extend({
   /** Number or version taken literally from the file name; null when the name carries none. */
   number: z.string().nullable(),
   name: z.string(),
+  /** Path of the matching `.down` file when the migration is an up/down pair. */
+  down: z.string().optional(),
   ...uncertaintyShape,
 });
 export type MigrationFact = z.infer<typeof migrationFactSchema>;

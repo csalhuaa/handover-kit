@@ -410,11 +410,39 @@ describe('facts: scripts, migrations, CI', () => {
     expect(dup.every((x) => x.uncertain && x.uncertainFields.includes('number'))).toBe(true);
     expect(m.find((x) => x.name === '002_add.sql')!.uncertain).toBe(false);
     expect(m.filter((x) => x.dir === 'infra/migrations').some((x) => x.uncertain)).toBe(false);
+    // up/down pairs are ONE migration each (the up file, with its down path)
+    const infra = m.filter((x) => x.dir === 'infra/migrations');
+    expect(infra.map((x) => x.name)).toEqual(['001_a.up.sql', '002_b.up.sql']);
+    expect(infra[0]).toMatchObject({ file: 'infra/migrations/001_a.up.sql', down: 'infra/migrations/001_a.down.sql' });
+    expect(infra[1].down).toBeUndefined();
     expect(m.filter((x) => x.dir === 'migrations').map((x) => x.name)).toEqual(['001_init.sql', '001_other.sql', '002_add.sql']);
     expect(m.filter((x) => x.dir === 'db/migration').map((x) => x.number)).toEqual(['V1', 'V1.1']);
     const prisma = m.filter((x) => x.dir === 'prisma/migrations');
     expect(prisma).toHaveLength(1);
     expect(prisma[0].name).toBe('20240101000000_init');
+  });
+
+  it('a lone .down is its own uncertain migration; duplicate numbers are reported once per migration', () => {
+    const { repoDir, pkgDir } = makeRepo({
+      ...FIXTURE,
+      'db/migrations/001_a.up.sql': '',
+      'db/migrations/001_a.down.sql': '',
+      'db/migrations/002_x.up.sql': '',
+      'db/migrations/002_x.down.sql': '',
+      'db/migrations/002_y.up.sql': '',
+      'db/migrations/002_y.down.sql': '',
+      'db/migrations/003_lone.down.sql': '',
+    });
+    const m = facts(repoDir, pkgDir).migrations.filter((x) => x.dir === 'db/migrations');
+    expect(m.map((x) => x.name)).toEqual(['001_a.up.sql', '002_x.up.sql', '002_y.up.sql', '003_lone.down.sql']);
+    expect(m.filter((x) => x.reasons.some((r) => r.includes('se repite'))).map((x) => x.name)).toEqual(['002_x.up.sql', '002_y.up.sql']);
+    const lone = m[3];
+    expect(lone.uncertain).toBe(true);
+    expect(lone.reasons.join(' ')).toContain('sin su .up');
+    const res = renderFactsBlock('MIGRACIONES', undefined, facts(repoDir, pkgDir), 'es', '[[MIGRACIONES]]')!;
+    if (!res.ok) throw new Error(res.error);
+    expect(res.table.headers.at(-1)).toBe('Reversión');
+    expect(res.table.rows.find((r) => r[2] === '001_a.up.sql')!.at(-1)).toBe('Sí');
   });
 
   it('reads GitHub Actions jobs and step names, redacting run lines', () => {

@@ -75,13 +75,30 @@ export function collectMigrations(files: string[], extraDirs: string[] = []): Mi
     const key = `${f.dir}\0${f.name}`;
     if (!unique.has(key)) unique.set(key, f);
   }
-  const list = [...unique.values()];
+  // golang-migrate style pairs (001_x.up.sql + 001_x.down.sql) are ONE migration: the up file, with its down file.
+  const PAIR_RE = /^(.*)\.(up|down)\.([A-Za-z]+)$/i;
+  const ups = new Map<string, MigrationFact>();
+  for (const f of unique.values()) {
+    const m = PAIR_RE.exec(f.name);
+    if (m && m[2].toLowerCase() === 'up') ups.set(`${f.dir}\0${m[1]}\0${m[3].toLowerCase()}`, f);
+  }
+  const list: MigrationFact[] = [];
+  for (const f of unique.values()) {
+    const m = PAIR_RE.exec(f.name);
+    if (m && m[2].toLowerCase() === 'down') {
+      const up = ups.get(`${f.dir}\0${m[1]}\0${m[3].toLowerCase()}`);
+      if (up) {
+        up.down = f.file;
+        continue;
+      }
+      markUncertain(f, 'migracion de reversion (.down) sin su .up en la misma carpeta', ['name']);
+    }
+    list.push(f);
+  }
   const groups = new Map<string, MigrationFact[]>();
   for (const f of list) {
-    // golang-migrate style pairs (001_x.up.sql / 001_x.down.sql) share the number by design.
-    const direction = /\.(up|down)\.[A-Za-z]+$/i.exec(f.name)?.[1].toLowerCase() ?? '';
-    const key = `${f.dir}\0${direction}\0${f.number ?? ''}`;
     if (f.number === null) continue;
+    const key = `${f.dir}\0${f.number}`;
     groups.set(key, [...(groups.get(key) ?? []), f]);
   }
   for (const group of groups.values()) {
