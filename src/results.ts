@@ -5,6 +5,7 @@ import { z } from 'zod';
 import type { Locale } from './config.js';
 import { GitRepoError, readGitInfo as readRepoGitInfo } from './git.js';
 import { getStrings } from './i18n.js';
+import { trackProcess } from './proc.js';
 
 export const RESULTS_DIRNAME = 'results';
 export const RESULT_FORMATS = ['junit', 'vitest', 'jest', 'playwright'] as const;
@@ -804,8 +805,16 @@ export function runCommand(command: string[], cwd: string): Promise<{ exitCode: 
               windowsVerbatimArguments: plan.verbatim,
             });
           })();
-    child.on('error', (error) => resolve({ exitCode: null, error }));
-    child.on('close', (code) => resolve({ exitCode: code }));
+    // Tracked: if handover is interrupted, the command's whole tree is stopped with it.
+    const untrack = trackProcess(child.pid);
+    child.on('error', (error) => {
+      untrack();
+      resolve({ exitCode: null, error });
+    });
+    child.on('close', (code) => {
+      untrack();
+      resolve({ exitCode: code });
+    });
   });
 }
 

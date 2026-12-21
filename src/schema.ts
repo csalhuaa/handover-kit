@@ -12,6 +12,7 @@ import { getStrings } from './i18n.js';
 import { SchemaError } from './schema-error.js';
 import { MYSQL_CATALOG_QUERIES, mysqlTablesFromRows, type MysqlCatalogRows } from './schema-mysql.js';
 import { readRoom, readSqliteFile, readSqliteSql, type SqliteCatalog } from './schema-sqlite.js';
+import { killProcessTree, onProcessExit, trackProcess } from './proc.js';
 
 export { SchemaError };
 
@@ -267,7 +268,12 @@ function startContainer(image: string, locale: Locale): DbTarget {
   } catch (err) {
     throw new SchemaError(s.containerFailed(name, redact(errorText(err), password)));
   }
+  // Also removed if the CLI is interrupted (only this run's own container, by its unique name).
+  const unhook = onProcessExit(() => {
+    spawnSync('docker', ['rm', '-f', name], { stdio: 'ignore', windowsHide: true, timeout: 20_000 });
+  });
   const cleanup = () => {
+    unhook();
     try {
       run('docker', ['rm', '-f', name], { timeoutMs: 60_000 });
     } catch {
@@ -401,13 +407,17 @@ async function runMigration(
     };
     child.stdout.on('data', collect);
     child.stderr.on('data', collect);
-    const timer = setTimeout(() => child.kill(), 600_000);
+    const untrack = trackProcess(child.pid);
+    // The command runs through a shell: kill the whole tree, not just the shell.
+    const timer = setTimeout(() => child.pid && killProcessTree(child.pid), 600_000);
     child.on('error', (err) => {
       clearTimeout(timer);
+      untrack();
       resolve({ status: -1, out: `${out}\n${err.message}` });
     });
     child.on('close', (code) => {
       clearTimeout(timer);
+      untrack();
       resolve({ status: code, out });
     });
   });
@@ -545,7 +555,12 @@ async function startMysqlContainer(image: string, locale: Locale): Promise<Mysql
   } catch (err) {
     throw new SchemaError(s.containerFailed(name, redact(errorText(err), password)));
   }
+  // Also removed if the CLI is interrupted (only this run's own container, by its unique name).
+  const unhook = onProcessExit(() => {
+    spawnSync('docker', ['rm', '-f', name], { stdio: 'ignore', windowsHide: true, timeout: 20_000 });
+  });
   const cleanup = () => {
+    unhook();
     try {
       run('docker', ['rm', '-f', name], { timeoutMs: 60_000 });
     } catch {

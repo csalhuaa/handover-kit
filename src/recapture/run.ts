@@ -8,6 +8,8 @@ import type { Locale } from '../config.js';
 import { getStrings } from '../i18n.js';
 import {
   createAndroidSession,
+  isAdbServerRunning,
+  stopAdbServer,
   DEFAULT_ANDROID_TIMEOUT_MS,
   getAdbOrThrow,
   parseBounds,
@@ -688,6 +690,8 @@ export async function runRecapture(options: RecaptureOptions): Promise<Recapture
 
   if (androidShotsByRole.size > 0 && app.android) {
     const resolvedAdb = getAdbOrThrow(app.android.adb, { env: options.adbEnv });
+    // adb starts a background server on first use; stop it afterwards only if this run started it.
+    const adbWasRunning = options.adbExecutor ? true : await isAdbServerRunning();
     const sleep = options.sleep ?? defaultSleep;
     const androidSession = createAndroidSession({
       adbPath: resolvedAdb.path,
@@ -785,6 +789,7 @@ export async function runRecapture(options: RecaptureOptions): Promise<Recapture
       }
     } finally {
       await androidSession.teardown();
+      if (!adbWasRunning) await stopAdbServer(resolvedAdb.path);
     }
   }
 
@@ -811,6 +816,11 @@ export async function dumpAndroidScreen(options: DumpAndroidOptions): Promise<Ui
     executor: options.adbExecutor,
     sleep: options.sleep,
   });
-  await session.prepare();
-  return session.device.dump();
+  const adbWasRunning = options.adbExecutor ? true : await isAdbServerRunning();
+  try {
+    await session.prepare();
+    return await session.device.dump();
+  } finally {
+    if (!adbWasRunning) await stopAdbServer(resolvedAdb.path);
+  }
 }

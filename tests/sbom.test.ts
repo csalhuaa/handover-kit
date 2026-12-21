@@ -389,10 +389,10 @@ describe('handover sync with dependencies.sbom', () => {
 
 describe('resolveSbomCommand', () => {
   it('replaces {kit} in every argument and picks the platform Gradle wrapper', () => {
-    const argv = ['gradlew', '--init-script', '{kit}/scripts/cyclonedx-init.gradle', 'cyclonedxBom'];
+    const argv = ['gradlew', '--no-daemon', '--init-script', '{kit}/scripts/cyclonedx-init.gradle', 'cyclonedxBom'];
     const win = resolveSbomCommand(argv, 'C:/proj', 'win32', 'D:\\kit');
     expect(win[0]).toBe(path.join('C:/proj', 'gradlew.bat'));
-    expect(win[2]).toBe('D:/kit/scripts/cyclonedx-init.gradle');
+    expect(win[3]).toBe('D:/kit/scripts/cyclonedx-init.gradle');
     const nix = resolveSbomCommand(['./gradlew', '{kit}/x'], '/p', 'linux', '/opt/kit');
     expect(nix).toEqual(['./gradlew', '/opt/kit/x']);
     // Single string = shell line: only {kit} is replaced, the wrapper is not touched.
@@ -404,7 +404,7 @@ describe('resolveSbomCommand', () => {
   it('suggests the portable argv with {kit} and the gradlew placeholder', () => {
     const { repoDir } = initRepo({ 'build.gradle.kts': '', gradlew: '' });
     const rec = detectSbomRecommendations(repoDir).find((r) => r.ecosystem.startsWith('Gradle'))!;
-    expect(rec.sbomCommand).toEqual(['gradlew', '--init-script', '{kit}/scripts/cyclonedx-init.gradle', 'cyclonedxBom']);
+    expect(rec.sbomCommand).toEqual(['gradlew', '--no-daemon', '--init-script', '{kit}/scripts/cyclonedx-init.gradle', 'cyclonedxBom']);
     expect(formatSbomRecommendations([rec], 'en').join('\n')).toContain('"{kit}/scripts/cyclonedx-init.gradle"');
   });
 });

@@ -107,8 +107,9 @@ export function detectSbomRecommendations(repoDir: string): SbomRecommendation[]
     recs.push({
       ecosystem: 'Gradle (Kotlin/Java/Android)',
       detected: gradle,
-      commands: [`${wrapper} --init-script "${initScript}" cyclonedxBom`],
-      sbomCommand: [hasWrapper ? 'gradlew' : 'gradle', '--init-script', '{kit}/scripts/cyclonedx-init.gradle', 'cyclonedxBom'],
+      // --no-daemon: a one-off SBOM run must not leave a Gradle daemon (a JVM of several hundred MB) running for hours.
+      commands: [`${wrapper} --no-daemon --init-script "${initScript}" cyclonedxBom`],
+      sbomCommand: [hasWrapper ? 'gradlew' : 'gradle', '--no-daemon', '--init-script', '{kit}/scripts/cyclonedx-init.gradle', 'cyclonedxBom'],
       output: 'build/reports/cyclonedx/bom.json',
     });
   }

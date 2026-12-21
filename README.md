@@ -160,7 +160,7 @@ dependencies:
   attention: [GPL-3.0-only]
   exclude: [apps/mobile]
   sbom: build/reports/cyclonedx/bom.json   # SBOM CycloneDX o SPDX (JSON), relativo al repositorio; una ruta o una lista
-  sbomCommand: ["gradlew", "--init-script", "{kit}/scripts/cyclonedx-init.gradle", "cyclonedxBom"]   # lo ejecuta `handover sync` en el repositorio antes de leer el SBOM (texto = línea de shell; lista = argv sin shell). {kit} = carpeta del paquete instalado; `gradlew` elige gradlew.bat (Windows) o ./gradlew
+  sbomCommand: ["gradlew", "--no-daemon", "--init-script", "{kit}/scripts/cyclonedx-init.gradle", "cyclonedxBom"]   # lo ejecuta `handover sync` en el repositorio antes de leer el SBOM (texto = línea de shell; lista = argv sin shell). {kit} = carpeta del paquete instalado; `gradlew` elige gradlew.bat (Windows) o ./gradlew
 schema:
   engine: pglite                # pglite (defecto) | docker | url | sqlite | mysql
   migrate: "npx prisma migrate deploy"   # comando propio del proyecto (postgres, mysql con contenedor)
@@ -409,7 +409,7 @@ Generadores de SBOM por ecosistema (lo que propone el kit; se ejecutan desde la 
 
 | Ecosistema | Generador | Salida habitual |
 |---|---|---|
-| Gradle (Kotlin/Java/Android) | init script incluido `scripts/cyclonedx-init.gradle` (`./gradlew --init-script <ruta> cyclonedxBom`; no modifica el proyecto; Gradle 8.4+ y Java 8+) | `build/reports/cyclonedx/bom.json` |
+| Gradle (Kotlin/Java/Android) | init script incluido `scripts/cyclonedx-init.gradle` (`./gradlew --no-daemon --init-script <ruta> cyclonedxBom`; no modifica el proyecto; Gradle 8.4+ y Java 8+) | `build/reports/cyclonedx/bom.json` |
 | Maven | `mvn org.cyclonedx:cyclonedx-maven-plugin:makeAggregateBom` | `target/bom.json` |
 | Python | `cyclonedx-py` (`pip install cyclonedx-bom`) | `sbom.json` |
 | Go | `cyclonedx-gomod` | `sbom.json` |

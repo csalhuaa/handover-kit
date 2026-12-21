@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
+import net from 'node:net';
 import path from 'node:path';
 import { PNG } from 'pngjs';
 import type {
@@ -205,13 +206,17 @@ export async function probeAdb(
   if (!resolved) return null;
 
   const exec = opts.executor ?? defaultAdbExecutor;
+  // `adb devices` starts the adb server: a diagnostic must not leave one running that was not there.
+  const wasRunning = opts.executor ? true : await isAdbServerRunning(opts.env);
   try {
     const res = await exec(resolved.path, ['devices'], { timeoutMs: 5000 });
     const online = parseAdbDevices(res.stdout.toString('utf8'))
       .filter((d) => d.state === 'device')
       .map((d) => d.serial);
+    if (!wasRunning) await stopAdbServer(resolved.path);
     return { ...resolved, devices: online };
   } catch {
+    if (!wasRunning) await stopAdbServer(resolved.path);
     return { ...resolved, devices: [] };
   }
 }
@@ -1037,4 +1042,26 @@ export function formatUiNodes(nodes: UiNode[]): string[] {
       ];
       return parts.filter(Boolean).join(' ');
     });
+}
+
+/** True if an adb server is already listening (started by Android Studio, an emulator or the user). */
+export function isAdbServerRunning(env: NodeJS.ProcessEnv = process.env): Promise<boolean> {
+  const port = Number.parseInt(env.ANDROID_ADB_SERVER_PORT ?? '', 10) || 5037;
+  return new Promise((resolve) => {
+    const socket = net.connect({ host: '127.0.0.1', port });
+    const done = (running: boolean) => {
+      socket.destroy();
+      resolve(running);
+    };
+    socket.setTimeout(1000, () => done(false));
+    socket.once('connect', () => done(true));
+    socket.once('error', () => done(false));
+  });
+}
+
+/** Stops the adb server this run started (never one that was already running before it). */
+export function stopAdbServer(adbPath: string): Promise<void> {
+  return new Promise((resolve) => {
+    execFile(adbPath, ['kill-server'], { timeout: 10_000, windowsHide: true }, () => resolve());
+  });
 }

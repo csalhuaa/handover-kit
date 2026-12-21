@@ -1,4 +1,4 @@
-import { execFile, spawn } from 'node:child_process';
+import { execFile, spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
@@ -7,6 +7,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { promisify } from 'node:util';
 import { homeDir, resolveToolOverride, type ToolLocation } from '../tools.js';
+import { ensureProcessGone, killProcessTree, onProcessExit, runTracked, trackProcess } from '../proc.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -58,8 +59,12 @@ export const WORD_COM_SCRIPT = [
   '$pdfPath = $env:HANDOVER_PDF_PATH',
   '$word = $null',
   '$doc = $null',
+  "$before = @(Get-Process WINWORD -ErrorAction SilentlyContinue | ForEach-Object { $_.Id })",
   'try {',
   '  $word = New-Object -ComObject Word.Application',
+  '  # Report the PID of this Word instance first, so the CLI can close it even if this script is killed.',
+  "  $wordPid = @(Get-Process WINWORD -ErrorAction SilentlyContinue | Where-Object { $before -notcontains $_.Id } | ForEach-Object { $_.Id })",
+  '  if ($wordPid.Count -eq 1) { [Console]::Out.WriteLine("HANDOVER_WORD_PID=$($wordPid[0])"); [Console]::Out.Flush() }',
   '  $word.Visible = $false',
   '  $word.DisplayAlerts = 0',
   '  $doc = $word.Documents.Open($docxPath, $false, $true)',
@@ -77,7 +82,8 @@ export const WORD_COM_SCRIPT = [
   '    [System.Runtime.InteropServices.Marshal]::ReleaseComObject($doc) | Out-Null',
   '  }',
   '  if ($word -ne $null) {',
-  '    try { $word.Quit($false) } catch {}',
+  '    # Word can reject Quit while it is still busy after the export (RPC_E_CALL_REJECTED): retry.',
+  '    for ($i = 0; $i -lt 10; $i++) { try { $word.Quit($false); break } catch { Start-Sleep -Milliseconds 500 } }',
   '    [System.Runtime.InteropServices.Marshal]::ReleaseComObject($word) | Out-Null',
   '  }',
   '  [GC]::Collect()',
@@ -121,19 +127,57 @@ export async function runWordComConversion(
   pdfPath: string,
   timeoutMs: number = DEFAULT_TIMEOUT_MS,
 ): Promise<void> {
-  await execFileAsync(
+  const child = spawn(
     'powershell.exe',
-    ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', WORD_COM_SCRIPT],
+    // -EncodedCommand (UTF-16LE base64): Windows command-line quoting would otherwise mangle the script's quotes.
+    ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', Buffer.from(WORD_COM_SCRIPT, 'utf16le').toString('base64')],
     {
-      timeout: timeoutMs,
       windowsHide: true,
-      env: {
-        ...process.env,
-        HANDOVER_DOCX_PATH: docxPath,
-        HANDOVER_PDF_PATH: pdfPath,
-      },
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: { ...process.env, HANDOVER_DOCX_PATH: docxPath, HANDOVER_PDF_PATH: pdfPath },
     },
   );
+  const untrackShell = trackProcess(child.pid);
+  let wordPid: number | undefined;
+  let untrackWord = (): void => undefined;
+  let stdout = '';
+  let stderr = '';
+  child.stdout?.on('data', (chunk: Buffer) => {
+    stdout += chunk.toString('utf8');
+    const match = /HANDOVER_WORD_PID=(\d+)/.exec(stdout);
+    if (match && wordPid === undefined) {
+      wordPid = Number(match[1]);
+      untrackWord = trackProcess(wordPid);
+    }
+  });
+  child.stderr?.on('data', (chunk: Buffer) => {
+    stderr += chunk.toString('utf8');
+  });
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        if (child.pid) killProcessTree(child.pid);
+        reject(new Error(`Microsoft Word did not finish the conversion within ${Math.round(timeoutMs / 1000)} s.`));
+      }, timeoutMs);
+      child.on('error', (err) => {
+        clearTimeout(timer);
+        reject(err);
+      });
+      child.on('close', (code) => {
+        clearTimeout(timer);
+        if (code === 0) resolve();
+        else {
+          const tail = stderr.trim().split(/\r?\n/).slice(-3).join(' ');
+          reject(new Error(`Microsoft Word conversion failed (exit ${code})${tail ? `: ${tail}` : ''}`));
+        }
+      });
+    });
+  } finally {
+    untrackShell();
+    // Word normally quits by itself; if it is still running (Quit rejected, script killed), close it.
+    if (wordPid !== undefined) await ensureProcessGone(wordPid);
+    untrackWord();
+  }
 }
 
 /** Locates LibreOffice: env override, handover.yaml `tools.soffice`, PATH, then known install locations. */
@@ -192,11 +236,10 @@ export async function runLibreOfficeConversion(
 ): Promise<void> {
   const tmpOutDir = await fs.mkdtemp(path.join(os.tmpdir(), 'handover-pdf-'));
   try {
-    await execFileAsync(
-      sofficePath,
-      ['--headless', '--convert-to', 'pdf', '--outdir', tmpOutDir, docxPath],
-      { timeout: timeoutMs, windowsHide: true },
-    );
+    // runTracked: on timeout or Ctrl+C it kills soffice.exe together with soffice.bin.
+    await runTracked(sofficePath, ['--headless', '--convert-to', 'pdf', '--outdir', tmpOutDir, docxPath], {
+      timeoutMs,
+    });
 
     const expectedName = `${path.basename(docxPath, path.extname(docxPath))}.pdf`;
     const generatedPdf = path.join(tmpOutDir, expectedName);
@@ -278,8 +321,10 @@ const defaultLoUnoIo: LoUnoIo = {
       detached: process.platform !== 'win32',
     });
     child.on('error', () => undefined);
+    const untrack = trackProcess(child.pid);
     return {
       async kill() {
+        untrack();
         const pid = child.pid;
         if (!pid) return;
         if (process.platform === 'win32') {
@@ -299,7 +344,7 @@ const defaultLoUnoIo: LoUnoIo = {
     };
   },
   async runPython(python, args, timeoutMs) {
-    await execFileAsync(python, args, { timeout: timeoutMs, windowsHide: true });
+    await runTracked(python, args, { timeoutMs });
   },
 };
 
@@ -368,6 +413,10 @@ export async function runDockerConversion(
 ): Promise<void> {
   const workDir = await fs.mkdtemp(path.join(os.tmpdir(), 'handover-pdf-docker-'));
   const containerName = `handover-pdf-${crypto.randomBytes(6).toString('hex')}`;
+  // If the CLI is interrupted, remove this run's own container (only by its unique name).
+  const unhookContainer = onProcessExit(() => {
+    spawnSync('docker', ['rm', '-f', containerName], { stdio: 'ignore', windowsHide: true, timeout: 20_000 });
+  });
   try {
     await fs.copyFile(docxPath, path.join(workDir, 'input.docx'));
     try {
@@ -408,6 +457,7 @@ export async function runDockerConversion(
     }
     await fs.copyFile(generated, pdfPath);
   } finally {
+    unhookContainer();
     await fs.rm(workDir, { recursive: true, force: true });
   }
 }

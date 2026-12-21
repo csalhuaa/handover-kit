@@ -1,13 +1,11 @@
-import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
-import { promisify } from 'node:util';
 import type { Browser } from 'playwright';
 import { homeDir, resolveToolOverride, type ToolLocation } from '../tools.js';
 import { DIAGRAM_SCALE } from './paths.js';
+import { runTracked } from '../proc.js';
 
-const execFileAsync = promisify(execFile);
 const require = createRequire(import.meta.url);
 
 const DRAWIO_TIMEOUT_MS = 120_000;
@@ -183,7 +181,8 @@ export function createDefaultRenderers(): DiagramRenderers {
         sourcePath,
       ];
       if (process.platform === 'linux') args.unshift('--no-sandbox');
-      await execFileAsync(bin, args, { timeout: DRAWIO_TIMEOUT_MS, windowsHide: true });
+      // runTracked kills draw.io's whole Electron process tree on timeout or Ctrl+C.
+      await runTracked(bin, args, { timeoutMs: DRAWIO_TIMEOUT_MS });
       if (!fs.existsSync(outPng)) {
         throw new Error('draw.io did not produce the output image');
       }
