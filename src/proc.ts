@@ -100,6 +100,8 @@ export interface RunTrackedOptions {
   timeoutMs: number;
   cwd?: string;
   env?: NodeJS.ProcessEnv;
+  /** Maximum stdout kept, from the start (default 16 MiB); the process is stopped beyond it. */
+  maxStdoutBytes?: number;
 }
 
 export interface RunTrackedResult {
@@ -122,10 +124,20 @@ export function runTracked(file: string, args: string[], options: RunTrackedOpti
       detached: process.platform !== 'win32',
     });
     const untrack = trackProcess(child.pid);
-    let stdout = '';
+    const maxStdout = options.maxStdoutBytes ?? 16 * 1024 * 1024;
+    const outChunks: Buffer[] = [];
+    let outBytes = 0;
+    let overflow = false;
     let stderr = '';
     child.stdout?.on('data', (chunk: Buffer) => {
-      stdout = (stdout + chunk.toString('utf8')).slice(-256 * 1024);
+      if (overflow) return;
+      outBytes += chunk.length;
+      if (outBytes > maxStdout) {
+        overflow = true;
+        if (child.pid) killProcessTree(child.pid);
+        return;
+      }
+      outChunks.push(chunk);
     });
     child.stderr?.on('data', (chunk: Buffer) => {
       stderr = (stderr + chunk.toString('utf8')).slice(-64 * 1024);
@@ -143,7 +155,10 @@ export function runTracked(file: string, args: string[], options: RunTrackedOpti
     child.on('close', (code) => {
       clearTimeout(timer);
       untrack();
-      if (timedOut) {
+      const stdout = Buffer.concat(outChunks).toString('utf8');
+      if (overflow) {
+        reject(new Error(`${file} produced more than ${maxStdout} bytes of output and was stopped.`));
+      } else if (timedOut) {
         reject(new Error(`${file} did not finish within ${Math.round(options.timeoutMs / 1000)} s and was stopped.`));
       } else if (code === 0) {
         resolve({ stdout, stderr });

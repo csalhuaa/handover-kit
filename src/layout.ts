@@ -1,11 +1,9 @@
-import { execFile } from 'node:child_process';
 import fs from 'node:fs';
-import { promisify } from 'node:util';
 import JSZip from 'jszip';
 import type { Locale } from './config.js';
 import { getStrings } from './i18n.js';
+import { runTracked } from './proc.js';
 
-const execFileAsync = promisify(execFile);
 
 const TWIPS_PER_CM = 566.929133858;
 const EMU_PER_CM = 360_000;
@@ -72,6 +70,8 @@ export interface LayoutCheckOptions {
   extractPdfText?: PdfTextExtractor;
   /** Injectable PATH check for pdftotext. */
   isPdftotextAvailable?: () => boolean | Promise<boolean>;
+  /** Injectable `pdfimages -list` runner: pages that contain an image, or null when unavailable. */
+  listPdfImagePages?: (pdfPath: string) => Promise<ReadonlySet<number> | null>;
 }
 
 interface SectionMetrics {
@@ -435,7 +435,8 @@ function findLongUnbreakableTokens(
   const usableCm = Math.max(0.1, cellWidthCm - cellMarginLrCm);
   const charCm = isMono ? MONO_CHAR_WIDTH_CM : CHAR_WIDTH_CM;
   // Split on whitespace AND zero-width spaces (\u200B), since allowIdentifierBreaks inserts \u200B at safe break points.
-  const tokens = cellText.split(/[\s\u200B]+/).filter(Boolean);
+  // Word also breaks after a hyphen, so each hyphen-separated piece is measured on its own.
+  const tokens = cellText.split(/[\s\u200B]+|(?<=-)/).filter(Boolean);
   const overflowing: string[] = [];
   for (const token of tokens) {
     if (token.length < MIN_UNBREAKABLE_TOKEN_LEN) continue;
@@ -558,6 +559,14 @@ function parseTableElement(
   };
 }
 
+const FIGURE_CAPTION_RE = /^\s*(?:Figura|Figure)\s+\d+\s*[.:]/i;
+
+/** "Tabla . Dependencias" (number field without a cached value) reads as "Tabla «Dependencias»". */
+function displayTableCaption(caption: string): string {
+  const m = /^(Tabla|Table)\s*[.:]\s*(.+)$/i.exec(caption.trim());
+  return m ? `${m[1]} «${m[2]}»` : caption;
+}
+
 function isTableCaption(text: string): boolean {
   const trimmed = text.trim();
   return /^(?:Tabla|Table)\s+\d*\s*[.:]/i.test(trimmed);
@@ -660,7 +669,7 @@ export async function parseDocxLayout(docxPath: string): Promise<ParsedDocx> {
 
 export async function defaultIsPdftotextAvailable(): Promise<boolean> {
   try {
-    await execFileAsync('pdftotext', ['-v'], { timeout: 5_000, windowsHide: true });
+    await runTracked('pdftotext', ['-v'], { timeoutMs: 5_000 });
     return true;
   } catch (err) {
     const code = (err as { code?: string | number })?.code;
@@ -670,17 +679,30 @@ export async function defaultIsPdftotextAvailable(): Promise<boolean> {
 
 export const defaultExtractPdfText: PdfTextExtractor = async (pdfPath: string): Promise<string | null> => {
   try {
-    const { stdout } = await execFileAsync('pdftotext', ['-layout', '-enc', 'UTF-8', pdfPath, '-'], {
-      encoding: 'utf8',
-      maxBuffer: 50 * 1024 * 1024,
-      timeout: 30_000,
-      windowsHide: true,
+    const { stdout } = await runTracked('pdftotext', ['-layout', '-enc', 'UTF-8', pdfPath, '-'], {
+      timeoutMs: 30_000,
+      maxStdoutBytes: 50 * 1024 * 1024,
     });
     return stdout;
   } catch {
     return null;
   }
 };
+
+/** Pages that contain at least one image, from `pdfimages -list` (same poppler package as pdftotext); null if unavailable. */
+export async function defaultListPdfImagePages(pdfPath: string): Promise<Set<number> | null> {
+  try {
+    const { stdout } = await runTracked('pdfimages', ['-list', pdfPath], { timeoutMs: 30_000 });
+    const pages = new Set<number>();
+    for (const line of stdout.split(/\r?\n/)) {
+      const m = /^\s*(\d+)\s+\d+\s+(?:image|smask|mask|stencil)\b/.exec(line);
+      if (m) pages.add(Number(m[1]));
+    }
+    return pages;
+  } catch {
+    return null;
+  }
+}
 
 function normalizeText(s: string): string {
   return s.replace(/[\u200B\u00A0]/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
@@ -852,6 +874,8 @@ export function analyzePdfText(
   docName: string,
   pdfRelPath: string,
   locale: Locale,
+  /** Pages that contain an image (from pdfimages); a page full of screenshots has little text but is not empty. */
+  imagePages?: ReadonlySet<number> | null,
 ): { issues: LayoutIssue[]; pages: PdfPage[] } {
   const s = getStrings(locale).layout;
   const pages = classifyPdfPages(rawPdfText);
@@ -902,10 +926,16 @@ export function analyzePdfText(
     for (let i = 0; i < pages.length; i++) {
       const page = pages[i];
       if (page.number === 1 || page.isTocLike) continue;
+      // The last page of a document is short by nature (end of the last section, signatures).
+      if (!pages.slice(i + 1).some((p) => p.bodyLines.length > 0)) continue;
 
       const lineCount = page.bodyLines.length;
       const ratio = lineCount / referenceLines;
       if (ratio >= SPARSE_PAGE_RATIO) continue;
+      // Images are invisible to pdftotext: a page with an image, or a figure caption when pdfimages
+      // is unavailable, is not an empty page.
+      if (imagePages?.has(page.number)) continue;
+      if (page.bodyLines.some((line) => FIGURE_CAPTION_RE.test(line))) continue;
 
       // Intentional break before a chapter (unless the page is completely blank, 0 lines)
       const nextPage = pages[i + 1];
@@ -944,7 +974,12 @@ export function analyzePdfText(
         page: range.start,
         ...(table.section ? { section: table.section } : {}),
         message: s.longTable,
-        detail: s.longTableDetail(table.caption ?? `${s.tableWord} ${table.index}`, range.start, range.end, span),
+        detail: s.longTableDetail(
+          table.caption ? displayTableCaption(table.caption) : `${s.tableWord} ${table.index}`,
+          range.start,
+          range.end,
+          span,
+        ),
       });
     }
   }
@@ -998,7 +1033,9 @@ export async function analyzeDocumentLayout(options: LayoutCheckOptions): Promis
       if (pdfText === null || pdfText.trim().length === 0) {
         skipped.push(s.skippedPdfExtractFailed);
       } else {
-        const pdfRes = analyzePdfText(pdfText, headings, parsedDocx.tables, docName, effectivePdfRel, locale);
+        const listImages = options.listPdfImagePages ?? defaultListPdfImagePages;
+        const imagePages = await listImages(pdfPath);
+        const pdfRes = analyzePdfText(pdfText, headings, parsedDocx.tables, docName, effectivePdfRel, locale, imagePages);
         pdfPages = pdfRes.pages;
         issues.push(...pdfRes.issues);
       }
@@ -1011,7 +1048,7 @@ export async function analyzeDocumentLayout(options: LayoutCheckOptions): Promis
       ? (findPdfPageForNeedle(pdfPages, tbl.caption) ??
           findPdfPageForNeedle(pdfPages, tbl.headerCells.slice(0, 2).join(' ')))
       : undefined;
-    const tableLabel = tbl.caption ?? `${s.tableWord} ${tbl.index}`;
+    const tableLabel = tbl.caption ? displayTableCaption(tbl.caption) : `${s.tableWord} ${tbl.index}`;
 
     if (tbl.widthCm > tbl.textWidthCm + WIDTH_TOLERANCE_CM) {
       issues.push({

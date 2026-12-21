@@ -291,6 +291,30 @@ Tabla: Tabla cliente
     expect(longTable!.detail).toContain('7–9');
   });
 
+  it('does not flag a page of screenshots as sparse (image pages from pdfimages, or a figure caption)', () => {
+    const bodyLines = (prefix: string, n: number) =>
+      Array.from({ length: n }, (_, i) => `${prefix} línea ${i + 1}`).join('\n');
+    const pdfText = [
+      'Sistema Demo\nManual de usuario\nPágina 1',
+      `1. Uso\n${bodyLines('Uso', 22)}\nPágina 2`,
+      // Page 3: two screenshots, only their captions as text (like a real user manual page).
+      'Figura 3. Catálogo con buscador\nFigura 4. Diálogo de orden\nPágina 3',
+      // Page 4: one image without caption text: only pdfimages knows it is there.
+      'Página 4',
+      // Page 5: really almost empty.
+      'Solo una línea suelta.\nPágina 5',
+      `${bodyLines('Más', 22)}\nPágina 6`,
+    ].join('\f') + '\f';
+    const headings = [{ level: 1, text: '1. Uso' }];
+
+    const withImages = analyzePdfText(pdfText, headings, [], 'manual-usuario', 'manual.pdf', 'es', new Set([3, 4]));
+    expect(withImages.issues.filter((i) => i.rule === 'layout-sparse-page').map((i) => i.page)).toEqual([5]);
+
+    // Without pdfimages, the figure caption still protects page 3; page 4 cannot be told apart from an empty page.
+    const noImages = analyzePdfText(pdfText, headings, [], 'manual-usuario', 'manual.pdf', 'es', null);
+    expect(noImages.issues.filter((i) => i.rule === 'layout-sparse-page').map((i) => i.page)).toEqual([4, 5]);
+  });
+
   it('skips PDF checks with an info line when pdftotext is missing', async () => {
     const dir = makeTempDir();
     const md = '# Manual\n# Sub\n\n## 1. Inicio\n\nTexto normal.\n';

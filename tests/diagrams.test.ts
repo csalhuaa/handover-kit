@@ -588,5 +588,11 @@ describe('diagrams in build, check and the diagrams command', () => {
     expect(allowIdentifierBreaks('soporte@example.invalid')).toBe('soporte@example.invalid');
     expect(allowIdentifierBreaks('user_id texto normal')).toBe('user_id texto normal');
     expect(allowIdentifierBreaks('documentos_transiciones').replace(/\u200B/g, '')).toBe('documentos_transiciones');
+    // Paths and routes break after / ? &.
+    expect(allowIdentifierBreaks('app/src/main/java/')).toBe('app/\u200Bsrc/\u200Bmain/\u200Bjava/');
+    expect(allowIdentifierBreaks('mapa?focusId=1&origin=x')).toBe('mapa?\u200BfocusId=1&\u200Borigin=x');
+    // URLs and dates are copied from the document: no hidden characters in them.
+    expect(allowIdentifierBreaks('https://res.example.com/a')).toBe('https://res.example.com/a');
+    expect(allowIdentifierBreaks('18/12/2026')).toBe('18/12/2026');
   });
 });

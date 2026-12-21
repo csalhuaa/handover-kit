@@ -248,6 +248,11 @@ export function allowIdentifierBreaks(text: string): string {
     if (word.length < IDENT_MIN_LENGTH) return word;
     if (IDENT_RE.test(word)) return word.replace(/([_.])(?=[A-Za-z0-9])/g, '$1\u200B');
     if (MAVEN_RE.test(word)) return word.replace(/([.:])(?=[A-Za-z0-9])/g, '$1\u200B');
+    // Repository paths and route patterns (app/src/main/java/..., mapa?focusId=...&origin=...): break after / ? &.
+    // Never URLs (people copy them from the document, and a hidden break would corrupt the copy) nor dates.
+    if (!word.includes('://') && /[A-Za-z]/.test(word) && /[/?&]/.test(word.slice(1, -1))) {
+      return word.replace(/([/?&])(?=[^/?&\s])/g, '$1\u200B');
+    }
     return word;
   });
 }
