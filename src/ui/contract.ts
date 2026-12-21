@@ -139,3 +139,176 @@ export interface ApiError {
   current?: unknown;
   etag?: string;
 }
+
+// ---------------------------------------------------------------------------
+// Hallazgos y pruebas
+
+export type FindingSeverity = 'blocker' | 'high' | 'medium' | 'low';
+export type FindingStatus = 'open' | 'fixed' | 'accepted' | 'rejected';
+
+export interface FindingView {
+  id: string;
+  title: string;
+  severity: FindingSeverity;
+  status: FindingStatus;
+  area: string | null;
+  description: string | null;
+  fixCommit: string | null;
+  /** fix.commit is contained in the delivered commit (null when there is no fix commit or no git). */
+  fixIncluded: boolean | null;
+  verified: { date: string; method: string } | null;
+  note: string | null;
+  /** Location of the finding in findings.yaml (1-based line), for the margin snippet. */
+  line: number | null;
+}
+
+export interface FindingsResponse {
+  findings: FindingView[];
+  /** sha256 of findings.yaml; null when the file does not exist yet. */
+  etag: string | null;
+}
+
+/** PATCH /api/findings/:id with If-Match: only these fields are editable from the interface. */
+export interface FindingUpdate {
+  status?: FindingStatus;
+  note?: string | null;
+  fixCommit?: string | null;
+}
+
+export interface TestFailure {
+  suite: string;
+  name: string;
+  message: string;
+}
+
+export interface ResultSuiteView {
+  name: string;
+  /** 'handover test' = run by the kit (verified provenance); 'import' = report imported by hand. */
+  runner: 'import' | 'handover test' | null;
+  commit: string | null;
+  dirty: boolean;
+  /** The result belongs to the delivered code tree. */
+  matchesDelivery: boolean | null;
+  command: string | null;
+  total: number;
+  passed: number;
+  failed: number;
+  skipped: number;
+  errors: number;
+  durationMs: number | null;
+  recordedAt: string | null;
+  /** First 50 failures. */
+  failures: TestFailure[];
+}
+
+export interface ResultsResponse {
+  suites: ResultSuiteView[];
+}
+
+// ---------------------------------------------------------------------------
+// Evidencia visual
+
+export interface EvidenceItem {
+  kind: 'capture' | 'diagram';
+  document: string;
+  /** Path relative to the package dir. */
+  file: string;
+  /** GET /api/asset?path=<file> serves the image. */
+  url: string;
+  state: Freshness;
+  /** Capture recipe name, or diagram source file. */
+  source: string | null;
+  /** Image present in the folder but not used by any document. */
+  orphan: boolean;
+  /** Used in the document but without a recapture recipe (captures only). */
+  missingRecipe: boolean;
+  width: number | null;
+  height: number | null;
+}
+
+export interface EvidenceResponse {
+  items: EvidenceItem[];
+}
+
+// ---------------------------------------------------------------------------
+// Datos y licencias
+
+export interface DataPage<T> {
+  total: number;
+  page: number;
+  pageSize: number;
+  rows: T[];
+  /** sha256 of the notes file the rows' editable fields live in (If-Match for PATCH /api/notes/:kind). */
+  notesEtag: string | null;
+}
+
+export interface DependencyRow {
+  /** Key used in notes/dependencies.yaml. */
+  key: string;
+  name: string;
+  version: string;
+  ecosystem: string | null;
+  scope: 'prod' | 'dev';
+  direct: boolean;
+  license: string | null;
+  noassertion: boolean;
+  purpose: string | null;
+}
+
+export interface TableRow {
+  key: string;
+  name: string;
+  group: string | null;
+  columns: number;
+  description: string | null;
+  undocumented: boolean;
+}
+
+export interface EndpointRow {
+  key: string;
+  method: string;
+  path: string;
+  tag: string | null;
+  summary: string | null;
+}
+
+export type NotesKind = 'dependencies' | 'schema' | 'api';
+
+/** PATCH /api/notes/:kind with If-Match: one editable text field of one row. */
+export interface NotesUpdate {
+  key: string;
+  field: 'purpose' | 'description' | 'summary';
+  value: string | null;
+}
+
+// ---------------------------------------------------------------------------
+// Expediente (lector de documentos)
+
+export interface OutlineEntry {
+  level: 2 | 3 | 4;
+  text: string;
+  anchor: string;
+}
+
+export interface DocumentLintIssue {
+  line: number | null;
+  file: string | null;
+  rule: string;
+  severity: 'error' | 'warning';
+  message: string;
+}
+
+export interface DocumentView {
+  type: string;
+  code: string | null;
+  title: string;
+  version: string;
+  status: DocumentStatus;
+  outline: OutlineEntry[];
+  /** Resolved document (variables, blocks and refs expanded) rendered to sanitized HTML; images via /api/asset. */
+  html: string;
+  lint: DocumentLintIssue[];
+  build: Freshness;
+  /** GET /api/asset?path= of the PDF, when built. */
+  pdfUrl: string | null;
+}
