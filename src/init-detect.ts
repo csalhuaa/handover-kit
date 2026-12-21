@@ -134,6 +134,16 @@ function detectHints(repoDir: string): string[] {
     }
   }
 
+  // Android Room (SQLite): the data dictionary can be read from the module's Room schema.
+  for (const mod of ['app', '.']) {
+    for (const file of ['build.gradle.kts', 'build.gradle']) {
+      const p = path.join(repoDir, mod, file);
+      if (fs.existsSync(p) && /androidx\.room/.test(fs.readFileSync(p, 'utf8'))) {
+        hints.push(`Room en ${path.posix.join(mod === '.' ? '' : mod, file)} (diccionario de datos: schema: { engine: sqlite, room: ${mod} }; requiere exportSchema o una compilación previa)`);
+      }
+    }
+  }
+
   const openapi = [
     'openapi.yaml',
     'openapi.yml',
