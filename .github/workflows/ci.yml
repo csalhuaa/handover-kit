@@ -113,3 +113,53 @@ jobs:
           head -n 60 toc.txt
           test "$N" -ge 5
 
+
+  dist:
+    name: publish dist branch
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install pnpm
+        run: npm install -g "$(node -p "require('./package.json').packageManager")"
+
+      - name: Install and build
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
+
+      - name: Assemble installable package
+        run: |
+          OUT="$RUNNER_TEMP/pkg"
+          mkdir -p "$OUT"
+          cp -r dist scripts templates skills README.md LICENSE "$OUT"/
+          cp -r .claude-plugin "$OUT"/
+          # Installable as-is from git: no build scripts and no dev dependencies.
+          node -e "
+            const fs = require('fs');
+            const p = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+            delete p.scripts; delete p.devDependencies; delete p.packageManager;
+            fs.writeFileSync(process.argv[1], JSON.stringify(p, null, 2) + '\n');
+          " "$OUT/package.json"
+
+      - name: Push to the dist branch
+        run: |
+          SHA="$(git rev-parse --short HEAD)"
+          cd "$RUNNER_TEMP/pkg"
+          git init -q -b dist
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -q -m "dist: build of main $SHA"
+          git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" dist

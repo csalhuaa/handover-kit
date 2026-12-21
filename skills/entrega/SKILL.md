@@ -11,7 +11,7 @@ The person asking decides and approves. You propose, write, verify and report.
 
 ## Setup
 
-1. Check `handover --version`. If the command is missing, ask before installing it (`npm i -g @csalhuaa/handover-kit`), or run it without installing with `npx -y @csalhuaa/handover-kit <command>`.
+1. Check `handover --version`. If the command is missing, ask before installing it (`npm i -g github:csalhuaa/handover-kit#dist`; the repository is private, so the user needs access and git credentials), or run it without installing with `npx -y github:csalhuaa/handover-kit#dist <command>`.
 2. Run `handover doctor`. Only Node 22+ and git are required. Everything else is optional and depends on what this delivery uses:
 
    | Tool | Needed only for | Without it |
