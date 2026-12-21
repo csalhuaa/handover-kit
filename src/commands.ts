@@ -1494,7 +1494,7 @@ export async function runRecaptureCommand(args: string[], deps: CliDeps = {}): P
   const cli = getStrings(pkg.config.locale).cli;
   const docType = type ?? 'manual-usuario';
 
-  if (!pkg.config.app.baseUrl) {
+  if (!pkg.config.app.baseUrl && !pkg.config.app.android) {
     io.error(cli.recaptureMissingBaseUrl(pkg.configFile));
     return 1;
   }
@@ -1515,9 +1515,10 @@ export async function runRecaptureCommand(args: string[], deps: CliDeps = {}): P
   const result = await recaptureFn({
     manualDir: docDir,
     app: {
-      baseUrl: pkg.config.app.baseUrl,
+      ...(pkg.config.app.baseUrl ? { baseUrl: pkg.config.app.baseUrl } : {}),
       viewport: pkg.config.app.viewport,
       roles: pkg.config.app.roles,
+      ...(pkg.config.app.android ? { android: pkg.config.app.android } : {}),
     },
     only,
     role,

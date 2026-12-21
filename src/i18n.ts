@@ -332,6 +332,7 @@ export interface CliStrings {
   ) => string;
   pdfResult: (method: PdfConversionMethod, fieldsUpdated?: boolean) => string;
   recaptureMissingBaseUrl: (configFile?: string) => string;
+  recaptureMissingAndroid: (configFile?: string) => string;
   recaptureNoShots: string;
   recaptureCaptured: (count: number) => string;
   recaptureFailed: (count: number) => string;
@@ -461,6 +462,8 @@ export interface DoctorStrings {
   pdfNone: string;
   chromiumOk: string;
   chromiumMissing: string;
+  adbOk: (bin: string, source: string, devices: string[]) => string;
+  adbMissing: string;
   dockerOk: (v: string) => string;
   dockerMissing: string;
   toolSource: (source: 'env' | 'config' | 'path' | 'known', envVar?: string) => string;
@@ -477,6 +480,7 @@ export interface DoctorStrings {
 
 export interface RecaptureStrings {
   invalidRecipe: (filePath: string, details: string, expectedShape: string) => string;
+  invalidAndroidRecipe: (filePath: string, details: string, expectedShape: string) => string;
   invalidRecipeClipHint: string;
   roleMissingCredentialPair: (roleId: string, roleName: string, missingField: string) => string;
   loginNoSession: (roleId: string) => string;
@@ -1074,6 +1078,8 @@ const STRINGS: Record<Locale, I18nStrings> = {
     recapture: {
       invalidRecipe: (filePath, details, expectedShape) =>
         `Receta de captura inválida "${filePath}":\n${details}\nEstructura esperada de la receta: ${expectedShape}`,
+      invalidAndroidRecipe: (filePath, details, expectedShape) =>
+        `Receta de captura Android inválida "${filePath}":\n${details}\nEstructura esperada de la receta Android: ${expectedShape}`,
       invalidRecipeClipHint: 'se esperaba clip: { locator: string, padding?: number }',
       loginNoSession: (roleId) =>
         `el login no produjo una sesión para el rol "${roleId}": la aplicación siguió en la pantalla de login o no guardó cookies/almacenamiento. Revise las credenciales y captures/_login.capture.mjs.`,
@@ -1184,7 +1190,9 @@ const STRINGS: Record<Locale, I18nStrings> = {
       pdfResult: (method, fieldsUpdated) =>
         `[PDF:${method}] ${method === 'libreoffice' && fieldsUpdated ? 'PDF generado con LibreOffice (campos e índices actualizados).' : PDF_MESSAGES.es[method]}`,
       recaptureMissingBaseUrl: (configFile = 'handover.yaml') =>
-        `Falta app.baseUrl en ${configFile}. Defina la URL base de la aplicación antes de ejecutar recapture.`,
+        `Falta app.baseUrl (o app.android para recetas Android) en ${configFile}. Defina la configuración de la aplicación antes de ejecutar recapture.`,
+      recaptureMissingAndroid: (configFile = 'handover.yaml') =>
+        `Falta app.android en ${configFile}. Defina al menos app.android.package para ejecutar recetas con platform: 'android'.`,
       recaptureNoShots: 'No se encontraron recetas de captura que coincidan con los filtros.',
       recaptureCaptured: (count) => `Capturadas (${count}):`,
       recaptureFailed: (count) => `Fallidas (${count}):`,
@@ -1284,6 +1292,12 @@ const STRINGS: Record<Locale, I18nStrings> = {
         chromiumOk: 'Playwright Chromium instalado (capturas y recapture)',
         chromiumMissing:
           'Playwright Chromium no instalado (solo para capturas/recapture). Ejecute: npx playwright install chromium',
+        adbOk: (bin, source, devices) =>
+          devices.length > 0
+            ? `adb disponible (${bin}, origen: ${source}; ${devices.length} dispositivo(s): ${devices.join(', ')})`
+            : `adb disponible (${bin}, origen: ${source}; sin dispositivos conectados)`,
+        adbMissing:
+          'adb no encontrado (solo para capturas Android con platform: android). Instale Android SDK platform-tools, defina ANDROID_HOME/HANDOVER_ADB o app.android.adb',
         dockerOk: (v) => `Docker disponible (${v})`,
         dockerMissing:
           'Docker no disponible (solo se necesita con schema.engine: docker o pdf.engine: docker). Inicie Docker Desktop o el servicio docker si lo va a usar',
@@ -1850,6 +1864,8 @@ Comandos:
     recapture: {
       invalidRecipe: (filePath, details, expectedShape) =>
         `Invalid capture recipe "${filePath}":\n${details}\nExpected recipe shape: ${expectedShape}`,
+      invalidAndroidRecipe: (filePath, details, expectedShape) =>
+        `Invalid Android capture recipe "${filePath}":\n${details}\nExpected Android recipe shape: ${expectedShape}`,
       invalidRecipeClipHint: 'expected clip: { locator: string, padding?: number }',
       loginNoSession: (roleId) =>
         `login did not produce a session for role "${roleId}": the app kept showing the login screen or stored no cookies/storage. Check the credentials and captures/_login.capture.mjs.`,
@@ -1960,7 +1976,9 @@ Comandos:
       pdfResult: (method, fieldsUpdated) =>
         `[PDF:${method}] ${method === 'libreoffice' && fieldsUpdated ? 'PDF generated with LibreOffice (fields and indexes updated).' : PDF_MESSAGES.en[method]}`,
       recaptureMissingBaseUrl: (configFile = 'handover.yaml') =>
-        `Missing app.baseUrl in ${configFile}. Set the application base URL before running recapture.`,
+        `Missing app.baseUrl (or app.android for Android recipes) in ${configFile}. Set the application configuration before running recapture.`,
+      recaptureMissingAndroid: (configFile = 'handover.yaml') =>
+        `Missing app.android in ${configFile}. Set at least app.android.package to run platform: 'android' recipes.`,
       recaptureNoShots: 'No capture recipes matched the provided filters.',
       recaptureCaptured: (count) => `Captured (${count}):`,
       recaptureFailed: (count) => `Failed (${count}):`,
@@ -2060,6 +2078,12 @@ Comandos:
         chromiumOk: 'Playwright Chromium installed (screenshots and recapture)',
         chromiumMissing:
           'Playwright Chromium not installed (only for screenshots/recapture). Run: npx playwright install chromium',
+        adbOk: (bin, source, devices) =>
+          devices.length > 0
+            ? `adb available (${bin}, source: ${source}; ${devices.length} device(s): ${devices.join(', ')})`
+            : `adb available (${bin}, source: ${source}; no devices connected)`,
+        adbMissing:
+          'adb not found (only for Android captures with platform: android). Install Android SDK platform-tools, set ANDROID_HOME/HANDOVER_ADB, or app.android.adb',
         dockerOk: (v) => `Docker available (${v})`,
         dockerMissing:
           'Docker not available (only needed with schema.engine: docker or pdf.engine: docker). Start Docker Desktop or the docker service if you will use it',

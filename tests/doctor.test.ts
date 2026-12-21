@@ -77,6 +77,30 @@ describe('handover doctor', () => {
     expect(absent.logs.join('\n')).toContain('[aviso] draw.io desktop no instalado');
   });
 
+  it('reports optional adb check with path, source, and connected devices', async () => {
+    const present = capture();
+    const code = await runCli(['doctor', '--dir', tmp()], {
+      io: present.io,
+      doctorProbes: {
+        ...allPresent,
+        findAdb: async () => ({
+          path: 'D:/Android/Sdk/platform-tools/adb.exe',
+          source: 'ANDROID_HOME',
+          devices: ['emulator-5554'],
+        }),
+      },
+    });
+    expect(code).toBe(0);
+    expect(present.logs.join('\n')).toContain(
+      '[ok] adb disponible (D:/Android/Sdk/platform-tools/adb.exe, origen: ANDROID_HOME; 1 dispositivo(s): emulator-5554)',
+    );
+
+    const absent = capture();
+    const code2 = await runCli(['doctor', '--dir', tmp()], { io: absent.io, doctorProbes: allPresent });
+    expect(code2).toBe(0);
+    expect(absent.logs.join('\n')).toContain('[aviso] adb no encontrado');
+  });
+
   it('uses LibreOffice when Word is absent and flags a dirty tree', async () => {
     const { io, logs } = capture();
     const probes: DoctorProbes = {

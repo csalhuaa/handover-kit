@@ -288,6 +288,63 @@ app:
 - **`--only <nombre>`:** vuelve a tomar solo esa receta o captura.
 - **`captures/static.txt`:** imágenes que no salen de la aplicación (diagramas, logos, capturas manuales de estados irrepetibles), un nombre de archivo por línea.
 
+### Android (adb)
+
+Para aplicaciones móviles Android (nativas, React Native/Expo o Flutter), `handover recapture` también admite recetas con `platform: 'android'` controladas únicamente mediante `adb` (Android SDK platform-tools), sin Playwright ni Appium.
+
+- **Requisitos:** `adb` instalado y un emulador o dispositivo conectado con depuración USB habilitada. Resolución de `adb` en orden: `app.android.adb` > variable de entorno `HANDOVER_ADB` > `ANDROID_HOME` / `ANDROID_SDK_ROOT` (`platform-tools`) > `PATH`. `handover doctor` muestra la ruta detectada, su origen y los dispositivos conectados.
+- **Configuración** en `docs/handover/handover.yaml`:
+
+```yaml
+app:
+  # baseUrl solo es obligatorio si hay recetas web
+  roles:
+    - { id: tecnico, name: Técnico, userEnv: APP_TEC_USER, passwordEnv: APP_TEC_PASS }
+  android:
+    package: com.ejemplo.app       # obligatorio
+    activity: .MainActivity        # opcional (si se omite junto con launchUrl usa monkey)
+    # launchUrl: exp://localhost:8090  # opcional (alternativa a activity, p. ej. Expo)
+    # serial: emulator-5554        # opcional si hay varios dispositivos conectados
+    # adb: C:/Android/platform-tools/adb.exe  # opcional
+    # reverse: [8090, 3000]        # opcional: adb reverse tcp:P tcp:P (se limpia al terminar)
+    # timezone: America/Lima       # opcional (requiere root en emulador; si falla se ignora)
+    demoMode: true                 # por defecto true: barra de estado limpia (09:00, batería 100%, sin notificaciones)
+```
+
+- **Receta** (`captures/<área>.capture.mjs`):
+
+```js
+export default {
+  platform: 'android',
+  role: 'tecnico',          // opcional
+  timeout: 15000,           // opcional (ms para waitFor/tap)
+  maskColor: '#9ca3af',     // opcional
+  shots: [
+    {
+      name: 'android-inicio',
+      async steps(device) {
+        await device.launch();
+        await device.waitFor('Inicio');
+      },
+      waitMs: 500,
+    },
+    {
+      name: 'android-detalle-recorte',
+      async steps(device) {
+        await device.tap('Ver pedido#2');   // #n es base 1; options.index es base 0
+        await device.scroll('down');
+      },
+      crop: { text: 'Resumen', padding: 16 }, // o { x, y, width, height }
+      mask: ['[100,200][500,260]', 'DNI'],    // texto del dump o bounds [x1,y1][x2,y2] o { x, y, width, height }
+    },
+  ],
+};
+```
+
+- **Objeto `device`:** `launch()`, `dump()` (nodos XML de `uiautomator`), `waitFor(textoORegex, { index?, timeout? })`, `tap(textoORegex, { index?, timeout? })`, `tapXY(x, y)`, `type(texto, { sensitive? })`, `back()`, `scroll('down' | 'up')`, `key(código)` y `draw(puntos)` (gestos `motionevent` para firmas).
+- **Login por rol:** `captures/_login.android.mjs` exporta `async function login(device, { user, password })`. Las credenciales vienen de las variables `userEnv`/`passwordEnv` y la contraseña nunca se imprime ni se incluye en mensajes de error.
+- **Limpieza:** al finalizar (incluso si falla alguna captura), se sale del modo demo (`command exit`) y se eliminan los mapeos `adb reverse` agregados.
+
 Otras opciones del formato Markdown: un procedimiento de solo lectura se marca con la línea `Tipo: consulta` justo bajo el título y solo lleva pasos y resultado; `{{ref:<tipo>#<ancla>}}` cita otro documento del paquete y se muestra como «apartado n.n del <título>»; un hallazgo de `findings.yaml` confirmado por ejecución lleva `verified: { date, method }`. No se admiten títulos `#####`.
 
 ## Skills
