@@ -210,7 +210,7 @@ handover context --refresh # vuelve a extraer los hechos antes
 | `[[SCRIPTS]]` | Scripts de todos los `package.json` (workspaces), objetivos de Makefile, justfile y Taskfile | `tipo=npm\|make\|just\|task`, `origen=si` |
 | `[[CAMBIOS]]` | Commits entre `delivery.previousCommit` (o la última etiqueta) y `delivery.source.commit`, agrupados por tipo de Conventional Commits; los mensajes sin convenio van a «otros» sin modificar; los merge commits no se listan | `tipos=feat,fix,perf,security,refactor,docs,chore,other` |
 
-`origen=si` añade una columna con `archivo:línea`. La entrega anterior se declara en `delivery.previousCommit` de `handover.yaml`; sin ella se usa la última etiqueta anterior al commit entregado, y si no hay ninguna `[[CAMBIOS]]` queda vacío con un aviso (no se adivina el rango).
+`origen=si` añade una columna con `archivo:línea`. La entrega anterior se declara en `delivery.previousCommit` de `handover.yaml` (en una primera entrega, `root` toma todo el historial hasta el commit entregado); sin ella se usa la última etiqueta anterior al commit entregado, y si no hay ninguna `[[CAMBIOS]]` queda vacío con un aviso (no se adivina el rango).
 
 ### Reglas de rigor
 

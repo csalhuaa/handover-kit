@@ -140,9 +140,9 @@ export const changeSchema = z.object({
 export type ChangeFact = z.infer<typeof changeSchema>;
 
 export const changesSchema = z.object({
-  /** Commit the range starts after (exclusive); null when no base could be found. */
+  /** Commit the range starts after (exclusive); null when no base could be found or when `fromSource` is `root` (whole history). */
   from: z.string().nullable(),
-  fromSource: z.enum(['manifest', 'tag', 'none']),
+  fromSource: z.enum(['manifest', 'tag', 'root', 'none']),
   tag: z.string().optional(),
   to: z.string().nullable(),
   truncated: z.boolean(),

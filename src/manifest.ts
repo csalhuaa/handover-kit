@@ -350,7 +350,7 @@ function createDeliverySchema(locale: Locale) {
         branch: z.string().min(1).optional(),
       })
       .optional(),
-    /** Commit of the previous delivery: the start of the range listed by [[CAMBIOS]] (last tag when absent). */
+    /** Commit of the previous delivery: the start of the range listed by [[CAMBIOS]] (last tag when absent). `root`: first delivery, the whole history up to the delivered commit. */
     previousCommit: z.string().min(1).optional(),
     client: z.object({
       organization: z.string().min(1),
