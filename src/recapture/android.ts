@@ -8,6 +8,7 @@ import type {
   AdbExecutor,
   AndroidCropRect,
   AndroidDevice,
+  AndroidLaunchOptions,
   AndroidMaskEntry,
   AndroidPoint,
   AndroidShotCrop,
@@ -20,9 +21,16 @@ import type {
 } from './types.js';
 
 export const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-export const DEFAULT_ANDROID_TIMEOUT_MS = 10_000;
+export const DEFAULT_ANDROID_TIMEOUT_MS = 20_000;
 export const DEFAULT_ANDROID_MASK_COLOR = '#9ca3af';
 const DUMP_POLL_INTERVAL_MS = 250;
+const DUMP_ATTEMPTS = 4;
+const DUMP_RETRY_DELAY_MS = 400;
+const WAKE_ATTEMPTS = 5;
+const WAKE_RETRY_DELAY_MS = 500;
+const CLEAR_MAX_DELETES = 200;
+const CLEAR_FALLBACK_DELETES = 40;
+const CLEAR_EXTRA_DELETES = 2;
 const DEFAULT_SWIPE_DURATION_MS = 300;
 const FALLBACK_SCREEN_SIZE = { width: 1080, height: 1920 };
 const MAX_ADB_BUFFER = 50 * 1024 * 1024;
@@ -259,6 +267,10 @@ export function parseBounds(raw: string): UiBounds | null {
   return { x1, y1, x2, y2 };
 }
 
+export function tapBounds(node: UiNode): UiBounds {
+  return node.clickableAncestorBounds ?? node.bounds;
+}
+
 export function tapCenter(bounds: UiBounds): AndroidPoint {
   return {
     x: Math.round((bounds.x1 + bounds.x2) / 2),
@@ -266,34 +278,59 @@ export function tapCenter(bounds: UiBounds): AndroidPoint {
   };
 }
 
+export class UiDumpError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'UiDumpError';
+  }
+}
+
 export function parseUiDumpXml(xml: string): UiNode[] {
+  if (/ERROR:\s*null root node/i.test(xml)) {
+    throw new UiDumpError(
+      'uiautomator returned "ERROR: null root node" (the screen is off, locked or not ready).',
+    );
+  }
   const hierarchyStart = xml.indexOf('<hierarchy');
   const content = hierarchyStart >= 0 ? xml.slice(hierarchyStart) : xml;
   const nodes: UiNode[] = [];
-  const nodeTagRe = /<node\b([^>]*?)\/?>/g;
+  const tagRe = /<(\/?)node\b([^>]*?)(\/?)>/g;
   const attrRe = /([a-zA-Z0-9_:-]+)="([^"]*)"/g;
+  // Bounds of the nearest clickable ancestor for every open <node> (undefined = none).
+  const stack: Array<UiBounds | undefined> = [];
 
   let tagMatch: RegExpExecArray | null;
-  while ((tagMatch = nodeTagRe.exec(content)) !== null) {
-    const attrStr = tagMatch[1];
+  while ((tagMatch = tagRe.exec(content)) !== null) {
+    const isClose = tagMatch[1] === '/';
+    const selfClosing = tagMatch[3] === '/';
+    if (isClose) {
+      stack.pop();
+      continue;
+    }
     const attrs: Record<string, string> = {};
     let attrMatch: RegExpExecArray | null;
     attrRe.lastIndex = 0;
-    while ((attrMatch = attrRe.exec(attrStr)) !== null) {
+    while ((attrMatch = attrRe.exec(tagMatch[2])) !== null) {
       attrs[attrMatch[1]] = unescapeXmlEntities(attrMatch[2]);
     }
 
     const bounds = attrs.bounds ? parseBounds(attrs.bounds) : null;
-    if (!bounds) continue;
-
-    nodes.push({
-      text: attrs.text ?? '',
-      contentDesc: attrs['content-desc'] ?? '',
-      resourceId: attrs['resource-id'] ?? '',
-      className: attrs.class ?? '',
-      clickable: attrs.clickable === 'true',
-      bounds,
-    });
+    const clickable = attrs.clickable === 'true';
+    const inherited = [...stack].reverse().find((b) => b !== undefined);
+    if (bounds) {
+      const node: UiNode = {
+        text: attrs.text ?? '',
+        contentDesc: attrs['content-desc'] ?? '',
+        resourceId: attrs['resource-id'] ?? '',
+        className: attrs.class ?? '',
+        clickable,
+        bounds,
+      };
+      if (attrs.focused === 'true') node.focused = true;
+      if (!clickable && inherited) node.clickableAncestorBounds = inherited;
+      nodes.push(node);
+    }
+    if (!selfClosing) stack.push(clickable && bounds ? bounds : undefined);
   }
 
   return nodes;
@@ -323,11 +360,23 @@ function matchByPriority(nodes: UiNode[], query: string): UiNode[] {
   return contains;
 }
 
+function matchByResourceId(nodes: UiNode[], id: string): UiNode[] {
+  const exact = nodes.filter((n) => n.resourceId === id);
+  if (exact.length > 0) return exact;
+  // Short form: "id:fab" or "id:btn_save" matches "<package>:id/fab".
+  return nodes.filter((n) => n.resourceId.endsWith(`:id/${id}`) || n.resourceId.endsWith(`/${id}`));
+}
+
 export function findMatchingNodes(nodes: UiNode[], target: string | RegExp): UiNode[] {
   if (target instanceof RegExp) {
     const flags = target.flags.replace(/g/g, '');
     const re = new RegExp(target.source, flags);
     return nodes.filter((node) => re.test(node.text) || re.test(node.contentDesc));
+  }
+
+  if (target.startsWith('id:') && target.length > 3) {
+    const byId = matchByResourceId(nodes, target.slice(3));
+    if (byId.length > 0) return byId;
   }
 
   const direct = matchByPriority(nodes, target);
@@ -351,8 +400,11 @@ export function findUiNode(
   index?: number,
 ): UiNode | undefined {
   const matches = findMatchingNodes(nodes, target);
-  const idx = index ?? 0;
-  return idx >= 0 ? matches[idx] : undefined;
+  if (index === undefined) {
+    // Several candidates: prefer a clickable one (labels often repeat in non-clickable containers).
+    return matches.find((n) => n.clickable) ?? matches[0];
+  }
+  return index >= 0 ? matches[index] : undefined;
 }
 
 function parseHexColor(color: string): { r: number; g: number; b: number } {
@@ -477,7 +529,8 @@ export function processAndroidScreenshot(
           `Crop target "${options.crop.text}" was not found in the current Android UI dump.`,
         );
       }
-      rawRect = boundsToRect(node.bounds, options.crop.padding ?? 0);
+      const base = options.crop.container ? tapBounds(node) : node.bounds;
+      rawRect = boundsToRect(base, options.crop.padding ?? 0);
     } else {
       rawRect = options.crop;
     }
@@ -497,6 +550,8 @@ export function processAndroidScreenshot(
 
 export interface AndroidSession {
   device: AndroidDevice;
+  /** Checks the device and wakes/unlocks the screen, without touching demo mode or ports. */
+  prepare(): Promise<void>;
   setup(): Promise<void>;
   teardown(): Promise<void>;
   screenshot(): Promise<Buffer>;
@@ -582,8 +637,39 @@ export function createAndroidSession(opts: CreateAndroidSessionOptions): Android
     await run(['wait-for-device']);
   };
 
-  const setup = async (): Promise<void> => {
+  const wakeScreen = async (): Promise<void> => {
+    let lastState = '';
+    for (let attempt = 0; attempt < WAKE_ATTEMPTS; attempt++) {
+      await run(['shell', 'input', 'keyevent', '224']);
+      try {
+        await run(['shell', 'wm', 'dismiss-keyguard']);
+      } catch {
+        // Not available on every Android version; the WAKEUP key is the main step.
+      }
+      let state = '';
+      try {
+        const res = await run(['shell', 'dumpsys', 'power']);
+        state = /mWakefulness=(\w+)/.exec(res.stdout.toString('utf8'))?.[1] ?? '';
+      } catch {
+        // Cannot verify: assume the wake key worked.
+        return;
+      }
+      if (!state || state === 'Awake') return;
+      lastState = state;
+      await sleep(WAKE_RETRY_DELAY_MS);
+    }
+    throw new Error(
+      `The Android screen did not wake up (mWakefulness=${lastState}). Unlock the device or emulator manually and retry.`,
+    );
+  };
+
+  const prepare = async (): Promise<void> => {
     await ensureDeviceReady();
+    await wakeScreen();
+  };
+
+  const setup = async (): Promise<void> => {
+    await prepare();
 
     if (config.timezone) {
       try {
@@ -647,6 +733,31 @@ export function createAndroidSession(opts: CreateAndroidSessionOptions): Android
           'plugged',
           'false',
         ]);
+        await run([
+          'shell',
+          'am',
+          'broadcast',
+          '-a',
+          'com.android.systemui.demo',
+          '-e',
+          'command',
+          'network',
+          '-e',
+          'wifi',
+          'show',
+          '-e',
+          'level',
+          '4',
+          '-e',
+          'mobile',
+          'show',
+          '-e',
+          'datatype',
+          'none',
+          '-e',
+          'level',
+          '4',
+        ]);
       } catch {
         // Demo mode may be restricted on some vendor ROMs.
       }
@@ -685,8 +796,22 @@ export function createAndroidSession(opts: CreateAndroidSessionOptions): Android
   };
 
   const dump = async (): Promise<UiNode[]> => {
-    const res = await run(['exec-out', 'uiautomator', 'dump', '/dev/tty']);
-    return parseUiDumpXml(res.stdout.toString('utf8'));
+    let reason = 'empty UI dump';
+    for (let attempt = 0; attempt < DUMP_ATTEMPTS; attempt++) {
+      const res = await run(['exec-out', 'uiautomator', 'dump', '/dev/tty']);
+      try {
+        const nodes = parseUiDumpXml(res.stdout.toString('utf8'));
+        if (nodes.length > 0) return nodes;
+        reason = 'empty UI dump';
+      } catch (err) {
+        if (!(err instanceof UiDumpError)) throw err;
+        reason = err.message;
+      }
+      await sleep(Math.max(pollInterval, DUMP_RETRY_DELAY_MS));
+    }
+    throw new Error(
+      `Could not read the Android screen after ${DUMP_ATTEMPTS} attempts: ${reason} Check that the screen is on and unlocked and that the app is in the foreground.`,
+    );
   };
 
   const waitFor = async (target: string | RegExp, options?: AndroidTapOptions): Promise<UiNode> => {
@@ -711,22 +836,9 @@ export function createAndroidSession(opts: CreateAndroidSessionOptions): Android
 
   const tap = async (target: string | RegExp, options?: AndroidTapOptions): Promise<UiNode> => {
     const node = await waitFor(target, options);
-    const center = tapCenter(node.bounds);
+    const center = tapCenter(tapBounds(node));
     await tapXY(center.x, center.y);
     return node;
-  };
-
-  const type = async (text: string, options?: AndroidTypeOptions): Promise<void> => {
-    const escaped = escapeAndroidInputText(text);
-    const sensitive = options?.sensitive === true;
-    try {
-      await run(['shell', 'input', 'text', escaped], sensitive ? { redact: true } : undefined);
-    } catch (err) {
-      if (sensitive) {
-        throw new Error('Failed to type sensitive text into Android device (input redacted).');
-      }
-      throw err;
-    }
   };
 
   const key = async (code: number | string): Promise<void> => {
@@ -735,6 +847,56 @@ export function createAndroidSession(opts: CreateAndroidSessionOptions): Android
 
   const back = async (): Promise<void> => {
     await key(4);
+  };
+
+  const isKeyboardShown = async (): Promise<boolean> => {
+    const res = await run(['shell', 'dumpsys', 'input_method']);
+    return /mInputShown=true/.test(res.stdout.toString('utf8'));
+  };
+
+  const hideKeyboard = async (): Promise<void> => {
+    if (!(await isKeyboardShown())) return;
+    await key(111);
+    if (!(await isKeyboardShown())) return;
+    await back();
+  };
+
+  const clearText = async (): Promise<void> => {
+    let count = CLEAR_FALLBACK_DELETES;
+    try {
+      const nodes = await dump();
+      const field =
+        nodes.find((n) => n.focused && /EditText|AutoComplete|TextInput/i.test(n.className)) ??
+        nodes.find((n) => n.focused);
+      if (field) count = field.text.length + CLEAR_EXTRA_DELETES;
+    } catch {
+      // Fall back to a fixed bounded number of deletions.
+    }
+    count = Math.min(Math.max(count, 1), CLEAR_MAX_DELETES);
+    await key(123); // MOVE_END
+    await run(['shell', 'input', 'keyevent', ...Array.from({ length: count }, () => '67')]);
+  };
+
+  const type = async (text: string, options?: AndroidTypeOptions): Promise<void> => {
+    const sensitive = options?.sensitive === true;
+    const nonAscii = [...new Set(text.match(/[^\u0000-\u007f]/gu) ?? [])];
+    if (nonAscii.length > 0) {
+      throw new Error(
+        sensitive
+          ? 'Android "input text" only supports ASCII characters, and the sensitive text contains others (not listed).'
+          : `Android "input text" only supports ASCII characters; cannot type: ${nonAscii.map((c) => `"${c}"`).join(', ')}. Use an ASCII value in the recipe or enter it another way.`,
+      );
+    }
+    const escaped = escapeAndroidInputText(text);
+    if (options?.clear) await clearText();
+    try {
+      await run(['shell', 'input', 'text', escaped], sensitive ? { redact: true } : undefined);
+    } catch (err) {
+      if (sensitive) {
+        throw new Error('Failed to type sensitive text into Android device (input redacted).');
+      }
+      throw err;
+    }
   };
 
   const scroll = async (direction: 'down' | 'up'): Promise<void> => {
@@ -793,7 +955,11 @@ export function createAndroidSession(opts: CreateAndroidSessionOptions): Android
     ]);
   };
 
-  const launch = async (): Promise<void> => {
+  const launch = async (options?: AndroidLaunchOptions): Promise<void> => {
+    if (options?.fresh) {
+      // Stops the process but keeps data and permissions (never "pm clear").
+      await run(['shell', 'am', 'force-stop', config.package]);
+    }
     if (config.launchUrl) {
       await run(['shell', 'am', 'start', '-a', 'android.intent.action.VIEW', '-d', config.launchUrl]);
     } else if (config.activity) {
@@ -804,6 +970,10 @@ export function createAndroidSession(opts: CreateAndroidSessionOptions): Android
     } else {
       await run(['shell', 'monkey', '-p', config.package, '1']);
     }
+  };
+
+  const resetApp = async (): Promise<void> => {
+    await launch({ fresh: true });
   };
 
   const screenshot = async (): Promise<Buffer> => {
@@ -824,6 +994,9 @@ export function createAndroidSession(opts: CreateAndroidSessionOptions): Android
     key,
     draw,
     launch,
+    resetApp,
+    hideKeyboard,
+    clearText,
     dump,
   };
 
@@ -836,7 +1009,7 @@ export function createAndroidSession(opts: CreateAndroidSessionOptions): Android
     };
   };
 
-  return { device, setup, teardown, screenshot, withSensitiveValues };
+  return { device, prepare, setup, teardown, screenshot, withSensitiveValues };
 }
 
 export function sanitizeSecrets(message: string, secrets: string[]): string {
@@ -847,4 +1020,21 @@ export function sanitizeSecrets(message: string, secrets: string[]): string {
     }
   }
   return out;
+}
+
+export function formatUiNodes(nodes: UiNode[]): string[] {
+  const q = (v: string) => JSON.stringify(v);
+  return nodes
+    .filter((n) => n.text || n.contentDesc || n.resourceId)
+    .map((n) => {
+      const b = n.bounds;
+      const parts = [
+        n.text ? `text=${q(n.text)}` : '',
+        n.contentDesc ? `content-desc=${q(n.contentDesc)}` : '',
+        n.resourceId ? `resource-id=${q(n.resourceId)}` : '',
+        `clickable=${n.clickable}`,
+        `bounds=[${b.x1},${b.y1}][${b.x2},${b.y2}]`,
+      ];
+      return parts.filter(Boolean).join(' ');
+    });
 }

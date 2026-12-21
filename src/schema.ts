@@ -6,7 +6,7 @@ import YAML from 'yaml';
 import { z } from 'zod';
 import type { Locale } from './config.js';
 import { dataContractBaseSchema, DATA_DIRNAME, NOTES_DIRNAME } from './dependencies.js';
-import { readGitInfo } from './git.js';
+import { readGitInfo, readHeadCommitDate } from './git.js';
 import type { SchemaConfig } from './manifest.js';
 import { getStrings } from './i18n.js';
 import { SchemaError } from './schema-error.js';
@@ -774,7 +774,7 @@ async function extractSqlite(
   let cat: SqliteCatalog;
   if (cfg.database) cat = await readSqliteFile(cfg.database, repoDir, locale);
   else if (cfg.sql) cat = await readSqliteSql(cfg.sql, repoDir, locale);
-  else cat = await readRoom(cfg.room as string, repoDir, locale);
+  else cat = await readRoom(cfg.room as string, repoDir, locale, readHeadCommitDate(repoDir));
   for (const note of cat.notes) log?.(note);
   return {
     dialect: 'sqlite',

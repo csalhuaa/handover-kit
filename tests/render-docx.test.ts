@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import JSZip from 'jszip';
+import { PNG } from 'pngjs';
 import { afterEach, describe, expect, it } from 'vitest';
 import { collectDocumentInputs } from '../src/check.js';
 import { ConfigError, loadConfig } from '../src/config.js';
@@ -1117,5 +1118,69 @@ describe('table header color resolution', () => {
     });
     const zip = await JSZip.loadAsync(buffer);
     expect(await zip.file('word/document.xml')!.async('string')).toContain('w:fill="2B547E"');
+  });
+
+  describe('portrait captures and side-by-side figures', () => {
+    function writePng(file: string, width: number, height: number): void {
+      const png = new PNG({ width, height });
+      png.data.fill(200);
+      fs.writeFileSync(file, PNG.sync.write(png));
+    }
+
+    async function renderWithAssets(markdown: string): Promise<string> {
+      const dir = makeTempDir();
+      fs.mkdirSync(path.join(dir, 'assets'));
+      writePng(path.join(dir, 'assets', 'phone.png'), 540, 1200);
+      writePng(path.join(dir, 'assets', 'phone2.png'), 540, 1200);
+      writePng(path.join(dir, 'assets', 'phone3.png'), 540, 1200);
+      writePng(path.join(dir, 'assets', 'web.png'), 1280, 720);
+      const config = loadConfig(path.join(FIXTURE_DIR, 'handover.config.yaml'));
+      const manual = parseManual(`# Manual\n\n## 1. Capturas\n\n${markdown}\n`);
+      expect(manual.problems).toEqual([]);
+      const buffer = await renderDocx({ manual, config, manualDir: dir, configDir: FIXTURE_DIR });
+      const zip = await JSZip.loadAsync(buffer);
+      return zip.file('word/document.xml')!.async('string');
+    }
+
+    function extents(docXml: string): Array<{ cx: number; cy: number }> {
+      return [...docXml.matchAll(/<wp:extent cx="(\d+)" cy="(\d+)"/g)].map((m) => ({
+        cx: Number(m[1]),
+        cy: Number(m[2]),
+      }));
+    }
+
+    const EMU_PER_CM = 360000;
+
+    it('caps portrait screenshots at 11 cm tall and keeps landscape ones unchanged', async () => {
+      const docXml = await renderWithAssets('![Telefono](assets/phone.png)\n\n![Web](assets/web.png)');
+      const sizes = extents(docXml).filter((e) => e.cx > 100000);
+      const portrait = sizes.find((e) => e.cy > e.cx);
+      const landscape = sizes.filter((e) => e.cx > e.cy).sort((a, b) => b.cx - a.cx)[0];
+      expect(portrait).toBeDefined();
+      expect(portrait!.cy).toBeLessThanOrEqual(11 * EMU_PER_CM + 20000);
+      expect(portrait!.cy).toBeGreaterThan(10 * EMU_PER_CM);
+      expect(portrait!.cy / portrait!.cx).toBeCloseTo(1200 / 540, 1);
+      expect(landscape!.cx).toBeGreaterThan(15 * EMU_PER_CM);
+    });
+
+    it('renders consecutive images of one line in a borderless table row with one caption each', async () => {
+      const docXml = await renderWithAssets(
+        '![Inicio](assets/phone.png) ![Detalle](assets/phone2.png) ![Cierre](assets/phone3.png)',
+      );
+      expect(docXml.match(/<w:tbl>/g) ?? []).toHaveLength(1);
+      const table = docXml.slice(docXml.indexOf('<w:tbl>'), docXml.indexOf('</w:tbl>'));
+      expect(table.match(/<w:tc>/g) ?? []).toHaveLength(3);
+      expect(table.match(/<w:drawing>/g) ?? []).toHaveLength(3);
+      expect(table.match(/SEQ Figura/g) ?? []).toHaveLength(3);
+      expect(table).toMatch(/<w:tblBorders>(?:(?!<\/w:tblBorders>).)*w:val="none"/s);
+      expect(table).toContain('Inicio');
+      expect(table).toContain('Detalle');
+      expect(table).toContain('Cierre');
+      const slot = extents(table).filter((e) => e.cx > 100000);
+      for (const e of slot) {
+        expect(e.cx).toBeLessThanOrEqual(((16 - 0.8) / 3) * EMU_PER_CM + 20000);
+        expect(e.cy).toBeLessThanOrEqual(11 * EMU_PER_CM + 20000);
+      }
+    });
   });
 });

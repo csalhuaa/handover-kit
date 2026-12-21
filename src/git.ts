@@ -119,3 +119,18 @@ export function sameCodeTree(
     return false;
   }
 }
+
+/** Committer date of HEAD, or undefined when it cannot be read. */
+export function readHeadCommitDate(repoDir: string): Date | undefined {
+  try {
+    const out = execFileSync('git', ['log', '-1', '--format=%cI', 'HEAD'], {
+      cwd: realResolve(repoDir),
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    }).trim();
+    const date = new Date(out);
+    return Number.isNaN(date.getTime()) ? undefined : date;
+  } catch {
+    return undefined;
+  }
+}

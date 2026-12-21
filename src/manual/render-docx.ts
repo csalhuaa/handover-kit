@@ -66,6 +66,7 @@ const USABLE_WIDTH_CM = 16.0;
 const MAX_FIGURE_WIDTH_CM = 15.5;
 const MAX_FIGURE_HEIGHT_CM = 17.0;
 const MAX_COMPOSITE_HEIGHT_CM = 12.0;
+const MAX_PORTRAIT_HEIGHT_CM = 11.0;
 const COMPOSITE_GAP_CM = 0.4;
 const COVER_LOGO_WIDTH_CM = 4.0;
 const MAX_KEEP_TOGETHER_BODY_ROWS = 6;
@@ -710,9 +711,28 @@ function computeFigureSizeCm(
       : Math.max(1, Math.min(usableWidthCm - 0.5, usableWidthCm));
   let widthCm = Math.min(usableWidthCm, w < 1280 ? (maxFigureWidthCm * w) / 1280 : maxFigureWidthCm);
   let heightCm = (widthCm * h) / w;
-  if (heightCm > MAX_FIGURE_HEIGHT_CM) {
-    widthCm = (widthCm * MAX_FIGURE_HEIGHT_CM) / heightCm;
-    heightCm = MAX_FIGURE_HEIGHT_CM;
+  // Portrait captures (phones) would otherwise fill a whole page.
+  const maxHeightCm = h > w ? MAX_PORTRAIT_HEIGHT_CM : MAX_FIGURE_HEIGHT_CM;
+  if (heightCm > maxHeightCm) {
+    widthCm = (widthCm * maxHeightCm) / heightCm;
+    heightCm = maxHeightCm;
+  }
+  return { widthCm, heightCm };
+}
+
+function computeRowSlotSizeCm(
+  w: number,
+  h: number,
+  count: number,
+  usableWidthCm: number = USABLE_WIDTH_CM,
+): { widthCm: number; heightCm: number } {
+  const slotMaxWidth = (usableWidthCm - COMPOSITE_GAP_CM * (count - 1)) / count;
+  let widthCm = slotMaxWidth;
+  let heightCm = (widthCm * h) / w;
+  const maxHeightCm = h > w ? MAX_PORTRAIT_HEIGHT_CM : MAX_COMPOSITE_HEIGHT_CM;
+  if (heightCm > maxHeightCm) {
+    widthCm = (widthCm * maxHeightCm) / heightCm;
+    heightCm = maxHeightCm;
   }
   return { widthCm, heightCm };
 }
@@ -1247,7 +1267,7 @@ export async function renderDocx(options: RenderDocxOptions): Promise<Buffer> {
   // The body always starts on a new page after the front matter (TOC and lists of figures/tables),
   // even for documents whose chapters do not break pages.
   let afterFrontMatter = false;
-  for (const block of manual.blocks) {
+  for (const [blockIdx, block] of manual.blocks.entries()) {
     switch (block.type) {
       case 'toc': {
         afterFrontMatter = true;
@@ -1393,6 +1413,58 @@ export async function renderDocx(options: RenderDocxOptions): Promise<Buffer> {
       }
 
       case 'figure': {
+        if (block.rowId !== undefined) {
+          const prev = manual.blocks[blockIdx - 1];
+          if (prev?.type === 'figure' && prev.rowId === block.rowId) break; // already in the row table
+          const row: Array<Extract<typeof block, { type: 'figure' }>> = [];
+          for (let k = blockIdx; k < manual.blocks.length; k++) {
+            const candidate = manual.blocks[k];
+            if (candidate.type !== 'figure' || candidate.rowId !== block.rowId) break;
+            row.push(candidate);
+          }
+          const colTwips = Math.floor(cmToTwips(usableWidthCm) / row.length);
+          const noBorder = { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' };
+          const cells = row.map((fig) => {
+            const imgRun = createImageRun(
+              resolveFigureImagePath(manualDir, fig.images[0].path),
+              (w, h) => computeRowSlotSizeCm(w, h, row.length, usableWidthCm),
+              { crop: fig.images[0].crop, altDescription: fig.caption },
+            );
+            return new TableCell({
+              width: { size: colTwips, type: WidthType.DXA },
+              borders: { top: noBorder, bottom: noBorder, left: noBorder, right: noBorder },
+              children: [
+                new Paragraph({
+                  alignment: AlignmentType.CENTER,
+                  keepNext: true,
+                  spacing: { after: ptToTwips(2) },
+                  children: [imgRun],
+                }),
+                new Paragraph({
+                  style: captionStyleId,
+                  children: [
+                    new TextRun({ text: `${strings.figureLabel} ` }),
+                    new SequentialIdentifier(strings.figureLabel),
+                    new TextRun({ text: '. ' }),
+                    ...renderInlines(fig.inlines, { linkColor: primaryHex }),
+                  ],
+                }),
+              ],
+            });
+          });
+          bodyChildren.push(
+            new Table({
+              alignment: AlignmentType.CENTER,
+              layout: TableLayoutType.FIXED,
+              columnWidths: row.map(() => colTwips),
+              width: { size: colTwips * row.length, type: WidthType.DXA },
+              borders: TableBorders.NONE,
+              rows: [new TableRow({ cantSplit: true, children: cells })],
+            }),
+          );
+          bodyChildren.push(new Paragraph({ spacing: { after: ptToTwips(2) } }));
+          break;
+        }
         const count = block.images.length;
         const imageChildren: ParagraphChild[] = [];
         block.images.forEach((img, idx) => {

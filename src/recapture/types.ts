@@ -68,6 +68,9 @@ export interface UiNode {
   className: string;
   clickable: boolean;
   bounds: UiBounds;
+  focused?: boolean;
+  /** Bounds of the nearest clickable ancestor, only when this node itself is not clickable. */
+  clickableAncestorBounds?: UiBounds;
 }
 
 export interface AndroidPoint {
@@ -82,6 +85,13 @@ export interface AndroidTapOptions {
 
 export interface AndroidTypeOptions {
   sensitive?: boolean;
+  /** Clears the focused field before typing. */
+  clear?: boolean;
+}
+
+export interface AndroidLaunchOptions {
+  /** Force-stops the app first (never clears data). */
+  fresh?: boolean;
 }
 
 export interface AndroidDevice {
@@ -93,7 +103,10 @@ export interface AndroidDevice {
   waitFor(target: string | RegExp, options?: AndroidTapOptions): Promise<UiNode>;
   key(code: number | string): Promise<void>;
   draw(points: AndroidPoint[]): Promise<void>;
-  launch(): Promise<void>;
+  launch(options?: AndroidLaunchOptions): Promise<void>;
+  resetApp(): Promise<void>;
+  hideKeyboard(): Promise<void>;
+  clearText(): Promise<void>;
   dump(): Promise<UiNode[]>;
 }
 
@@ -107,6 +120,8 @@ export interface AndroidCropRect {
 export interface AndroidCropText {
   text: string;
   padding?: number;
+  /** Crop to the nearest clickable ancestor (card) instead of the matched node only. */
+  container?: boolean;
 }
 
 export type AndroidShotCrop = AndroidCropRect | AndroidCropText;
@@ -127,6 +142,8 @@ export interface AndroidCaptureRecipe {
   role?: string;
   timeout?: number;
   maskColor?: string;
+  /** false = do not force-stop and relaunch the app before this recipe file (default true). */
+  fresh?: boolean;
   shots: AndroidCaptureShot[];
 }
 

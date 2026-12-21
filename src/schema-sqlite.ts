@@ -459,7 +459,12 @@ function findRoomImpls(moduleDir: string): string[] {
   return [...byName.values()];
 }
 
-export async function readRoom(moduleDirRel: string, repoDir: string, locale: Locale): Promise<SqliteCatalog> {
+export async function readRoom(
+  moduleDirRel: string,
+  repoDir: string,
+  locale: Locale,
+  commitDate?: Date,
+): Promise<SqliteCatalog> {
   const s = getStrings(locale).schema;
   const moduleDir = path.resolve(repoDir, moduleDirRel);
   if (!fs.existsSync(moduleDir) || !fs.statSync(moduleDir).isDirectory()) throw new SchemaError(s.roomDirMissing(moduleDirRel));
@@ -496,6 +501,12 @@ export async function readRoom(moduleDirRel: string, repoDir: string, locale: Lo
   const tables: SchemaTable[] = [];
   let sqliteVer = '';
   const notes: string[] = [s.roomImplNote(impls.map((f) => relTo(repoDir, f)))];
+  const stale = commitDate
+    ? impls.filter((f) => fs.statSync(f).mtimeMs < commitDate.getTime())
+    : [];
+  if (stale.length > 0) {
+    notes.push(s.roomImplStale(stale.map((f) => relTo(repoDir, f)), commitDate!.toISOString()));
+  }
   const multi = impls.length > 1;
   for (const f of impls) {
     const db = new DatabaseSync(':memory:');

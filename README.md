@@ -221,7 +221,7 @@ Esto agrega a `handover.yaml` la entrada `{ type: personalizado, id: plan-capaci
 - **Portada:** dos líneas `#` (título y subtítulo) y líneas `**Clave:** valor`. Si se omiten, se genera desde el manifiesto.
 - **Índices:** `[[TOC]]`, `[[FIGURAS]]`, `[[TABLAS]]`.
 - **Títulos:** `##`, `###` y `####`. `{#ancla}` al final de un título lo vuelve destino de `[texto](#ancla)`. Los enlaces externos usan `[texto](https://…)`.
-- **Figuras:** `![pie](assets/a.png)` (o un diagrama fuente `.mmd`/`.drawio`, ver [Diagramas](#diagramas)), varias lado a lado con `a.png|b.png`, recorte con `a.png@x1,y1,x2,y2`.
+- **Figuras:** `![pie](assets/a.png)` (o un diagrama fuente `.mmd`/`.drawio`, ver [Diagramas](#diagramas)), varias lado a lado bajo un solo pie con `a.png|b.png`, o varias figuras con su propio pie y número en una fila sin bordes escribiendo las imágenes en la misma línea (`![Inicio](assets/a.png) ![Detalle](assets/b.png)`), recorte con `a.png@x1,y1,x2,y2`. Las capturas verticales (de teléfono) se limitan a 11 cm de alto para no ocupar una página completa.
 - **Tablas:** `Tabla: título` antes de una tabla con `|`. Un `|` dentro de una celda se escribe `¦`.
 - **Avisos:** `> **Nota|Importante|Atención|Consejo:** …`.
 - **Bloques de código:** entre tres comillas invertidas (```). Un asterisco literal se escribe `\*`.
@@ -337,7 +337,8 @@ app:
 export default {
   platform: 'android',
   role: 'tecnico',          // opcional
-  timeout: 15000,           // opcional (ms para waitFor/tap)
+  timeout: 15000,           // opcional (ms para waitFor/tap y el login del rol; por defecto 20000)
+  // fresh: false,          // opcional: no reiniciar la app antes de este archivo (por defecto sí)
   maskColor: '#9ca3af',     // opcional
   shots: [
     {
@@ -354,14 +355,19 @@ export default {
         await device.tap('Ver pedido#2');   // #n es base 1; options.index es base 0
         await device.scroll('down');
       },
-      crop: { text: 'Resumen', padding: 16 }, // o { x, y, width, height }
+      crop: { text: 'Resumen', padding: 16 }, // solo el nodo coincidente; con container: true recorta la tarjeta clicable que lo contiene. O { x, y, width, height }
       mask: ['[100,200][500,260]', 'DNI'],    // texto del dump o bounds [x1,y1][x2,y2] o { x, y, width, height }
     },
   ],
 };
 ```
 
-- **Objeto `device`:** `launch()`, `dump()` (nodos XML de `uiautomator`), `waitFor(textoORegex, { index?, timeout? })`, `tap(textoORegex, { index?, timeout? })`, `tapXY(x, y)`, `type(texto, { sensitive? })`, `back()`, `scroll('down' | 'up')`, `key(código)` y `draw(puntos)` (gestos `motionevent` para firmas).
+- **Objeto `device`:** `launch({ fresh? })`, `resetApp()` (detiene la app con `am force-stop` y la abre de nuevo; nunca borra datos), `dump()` (nodos XML de `uiautomator`; reintenta si la pantalla devuelve `null root node` o vacío y falla con un error claro), `waitFor(objetivo, { index?, timeout? })`, `tap(objetivo, { index?, timeout? })`, `tapXY(x, y)`, `type(texto, { sensitive?, clear? })`, `clearText()`, `hideKeyboard()` (solo si el teclado está visible), `back()`, `scroll('down' | 'up')`, `key(código)` y `draw(puntos)` (gestos `motionevent` para firmas).
+- **Objetivos (`objetivo`):** texto o `content-desc` (exacto, luego prefijo, luego contiene), expresión regular, `Texto#n` (n-ésimo, base 1) o `id:com.app:id/fab` (resource-id; también vale la forma corta `id:fab`). Si varios nodos coinciden se prefiere el clicable; si el texto coincidente no es clicable se toca el centro de su ancestro clicable más cercano (por ejemplo la tarjeta).
+- **Escribir texto:** `adb input text` solo admite ASCII; un texto con tildes u otros caracteres no ASCII produce un error que lista los caracteres (no se pierden en silencio). Use `type(texto, { clear: true })` para vaciar antes el campo enfocado.
+- **Escribir recetas con `--dump`:** `handover recapture --dump` imprime los nodos de la pantalla actual del dispositivo (texto, `content-desc`, `resource-id`, `clickable` y `bounds`) para elegir los objetivos de `tap`, `crop` y `mask`.
+- **Estado de la app y pantalla:** antes de todo, `setup` despierta la pantalla (`keyevent 224`), cierra el bloqueo (`wm dismiss-keyguard`) y verifica `mWakefulness=Awake` (una pantalla dormida da capturas negras y `null root node`). Cada rol empieza con la app reiniciada y también cada archivo de receta, salvo `fresh: false` en la receta; los datos y la sesión de la app se conservan (nunca `pm clear`).
+- **Barra de estado:** el modo demo fija además la red (`wifi` y `mobile` con nivel 4, sin tipo de datos) para que sea consistente.
 - **Login por rol:** `captures/_login.android.mjs` exporta `async function login(device, { user, password })`. Las credenciales vienen de las variables `userEnv`/`passwordEnv` y la contraseña nunca se imprime ni se incluye en mensajes de error.
 - **Limpieza:** al finalizar (incluso si falla alguna captura), se sale del modo demo (`command exit`) y se eliminan los mapeos `adb reverse` agregados.
 

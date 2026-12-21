@@ -220,6 +220,24 @@ describe('schema.room (Android Room)', () => {
     expect(extractRoomImplSql(ROOM_IMPL)).toHaveLength(4);
   });
 
+  it('warns when the generated *_Impl is older than the delivery commit', async () => {
+    const implRel = 'app/build/generated/ksp/debug/java/x/AppDatabase_Impl.java';
+    const { repoDir, packageDir } = makeRepo({ [implRel]: ROOM_IMPL });
+    const old = new Date(Date.now() - 365 * 24 * 3600 * 1000);
+    fs.utimesSync(path.join(repoDir, implRel), old, old);
+    const logs: string[] = [];
+    const config = schemaConfigSchema.parse({ engine: 'sqlite', room: 'app' });
+    await extractSchema({ packageDir, repoDir, config, locale: 'en', log: (m) => logs.push(m) });
+    const warning = logs.find((m) => m.includes('older than the delivery commit'));
+    expect(warning).toContain('AppDatabase_Impl.java');
+
+    const fresh = new Date(Date.now() + 3600 * 1000);
+    fs.utimesSync(path.join(repoDir, implRel), fresh, fresh);
+    const logs2: string[] = [];
+    await extractSchema({ packageDir, repoDir, config, locale: 'en', log: (m) => logs2.push(m) });
+    expect(logs2.join('\n')).not.toContain('older than the delivery commit');
+  });
+
   it('explains that a build is needed when nothing was generated', async () => {
     const { repoDir, packageDir } = makeRepo({ 'app/build.gradle.kts': '' });
     const config = schemaConfigSchema.parse({ engine: 'sqlite', room: 'app' });

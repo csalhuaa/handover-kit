@@ -9,6 +9,7 @@ import { runCli, type CliIo } from '../src/commands.js';
 import {
   createAndroidSession,
   escapeAndroidInputText,
+  formatUiNodes,
   findMatchingNodes,
   findUiNode,
   getAdbOrThrow,
@@ -18,6 +19,7 @@ import {
   probeAdb,
   processAndroidScreenshot,
   resolveAdb,
+  tapBounds,
   tapCenter,
 } from '../src/recapture/android.js';
 import { listRecipeShots, runRecapture } from '../src/recapture/run.js';
@@ -578,5 +580,323 @@ describe('runRecapture android integration', () => {
         }),
       }),
     );
+  });
+});
+
+const DEVICES_OUT = 'List of devices attached\nemulator-5554\tdevice\n';
+
+interface FakeAdbOptions {
+  power?: string[];
+  dumps?: string[];
+  inputMethod?: string[];
+  png?: Buffer;
+}
+
+function makeFakeAdb(opts: FakeAdbOptions = {}): { executor: AdbExecutor; cmds: string[] } {
+  const cmds: string[] = [];
+  const power = [...(opts.power ?? [])];
+  const dumps = [...(opts.dumps ?? [])];
+  const ime = [...(opts.inputMethod ?? [])];
+  const executor: AdbExecutor = async (_bin, args) => {
+    cmds.push(args.join(' '));
+    if (args[0] === 'devices') return { stdout: Buffer.from(DEVICES_OUT), stderr: '' };
+    if (args.includes('power')) {
+      const next = power.length > 1 ? power.shift()! : (power[0] ?? 'mWakefulness=Awake');
+      return { stdout: Buffer.from(next), stderr: '' };
+    }
+    if (args.includes('input_method')) {
+      const next = ime.length > 1 ? ime.shift()! : (ime[0] ?? 'mInputShown=false');
+      return { stdout: Buffer.from(next), stderr: '' };
+    }
+    if (args.includes('uiautomator')) {
+      const next = dumps.length > 1 ? dumps.shift()! : (dumps[0] ?? SAMPLE_XML);
+      return { stdout: Buffer.from(next), stderr: '' };
+    }
+    if (args.includes('screencap')) return { stdout: opts.png ?? makeSolidPng(400, 300), stderr: '' };
+    return { stdout: Buffer.alloc(0), stderr: '' };
+  };
+  return { executor, cmds };
+}
+
+function makeSession(fake: { executor: AdbExecutor }, config: Record<string, unknown> = {}) {
+  return createAndroidSession({
+    adbPath: 'adb',
+    config: { package: 'com.demo.app', demoMode: false, ...config },
+    executor: fake.executor,
+    sleep: async () => {},
+    pollIntervalMs: 1,
+  });
+}
+
+describe('android robustness: wake, dump retries, fresh app, keyboard, text', () => {
+  it('wakes the screen and dismisses the keyguard before anything else, retrying until Awake', async () => {
+    const fake = makeFakeAdb({ power: ['mWakefulness=Asleep', 'mWakefulness=Awake'] });
+    const session = makeSession(fake, { demoMode: true });
+    await session.setup();
+    const wake = fake.cmds.indexOf('shell input keyevent 224');
+    expect(fake.cmds.slice(0, 2)).toEqual(['devices', 'wait-for-device']);
+    expect(wake).toBe(2);
+    expect(fake.cmds[wake + 1]).toBe('shell wm dismiss-keyguard');
+    expect(fake.cmds.filter((c) => c === 'shell dumpsys power')).toHaveLength(2);
+    expect(fake.cmds.filter((c) => c === 'shell input keyevent 224')).toHaveLength(2);
+    expect(wake).toBeLessThan(fake.cmds.indexOf('shell settings put global sysui_demo_allowed 1'));
+  });
+
+  it('fails clearly when the screen never wakes', async () => {
+    const fake = makeFakeAdb({ power: ['mWakefulness=Asleep'] });
+    await expect(makeSession(fake).setup()).rejects.toThrow(/did not wake up.*Asleep/);
+  });
+
+  it('sends the extra demo-mode network commands for a consistent status bar', async () => {
+    const fake = makeFakeAdb();
+    await makeSession(fake, { demoMode: true }).setup();
+    expect(fake.cmds).toContain(
+      'shell am broadcast -a com.android.systemui.demo -e command network -e wifi show -e level 4 -e mobile show -e datatype none -e level 4',
+    );
+  });
+
+  it('retries "null root node" and empty dumps, then throws a clear error', async () => {
+    expect(() => parseUiDumpXml('ERROR: null root node returned by UiTestAutomationBridge.')).toThrow(
+      /null root node/,
+    );
+
+    const flaky = makeFakeAdb({
+      dumps: ['ERROR: null root node returned by UiTestAutomationBridge.', '<hierarchy></hierarchy>', SAMPLE_XML],
+    });
+    const nodes = await makeSession(flaky).device.dump();
+    expect(nodes.length).toBe(7);
+    expect(flaky.cmds.filter((c) => c.includes('uiautomator'))).toHaveLength(3);
+
+    const dead = makeFakeAdb({ dumps: ['ERROR: null root node returned by UiTestAutomationBridge.'] });
+    await expect(makeSession(dead).device.dump()).rejects.toThrow(/null root node/);
+    expect(dead.cmds.filter((c) => c.includes('uiautomator'))).toHaveLength(4);
+
+    const empty = makeFakeAdb({ dumps: ['<hierarchy></hierarchy>'] });
+    await expect(makeSession(empty).device.dump()).rejects.toThrow(/empty UI dump/);
+  });
+
+  it('launch({ fresh }) and resetApp force-stop the package first and never clear data', async () => {
+    const fake = makeFakeAdb();
+    const session = makeSession(fake, { activity: '.MainActivity' });
+    await session.device.launch();
+    await session.device.launch({ fresh: true });
+    await session.device.resetApp();
+    expect(fake.cmds).toEqual([
+      'shell am start -n com.demo.app/.MainActivity',
+      'shell am force-stop com.demo.app',
+      'shell am start -n com.demo.app/.MainActivity',
+      'shell am force-stop com.demo.app',
+      'shell am start -n com.demo.app/.MainActivity',
+    ]);
+    expect(fake.cmds.join('\n')).not.toContain('pm clear');
+  });
+
+  it('hideKeyboard acts only when the IME is shown: ESCAPE first, then back if still shown', async () => {
+    const hidden = makeFakeAdb({ inputMethod: ['mInputShown=false'] });
+    await makeSession(hidden).device.hideKeyboard();
+    expect(hidden.cmds.some((c) => c.includes('keyevent'))).toBe(false);
+
+    const escapes = makeFakeAdb({ inputMethod: ['mInputShown=true', 'mInputShown=false'] });
+    await makeSession(escapes).device.hideKeyboard();
+    expect(escapes.cmds.filter((c) => c.includes('keyevent'))).toEqual(['shell input keyevent 111']);
+
+    const stubborn = makeFakeAdb({ inputMethod: ['mInputShown=true'] });
+    await makeSession(stubborn).device.hideKeyboard();
+    expect(stubborn.cmds.filter((c) => c.includes('keyevent'))).toEqual([
+      'shell input keyevent 111',
+      'shell input keyevent 4',
+    ]);
+  });
+
+  it('clearText deletes as many characters as the focused field holds; type({ clear }) clears first', async () => {
+    const xml = `<hierarchy><node text="" class="android.widget.FrameLayout" clickable="false" bounds="[0,0][1080,1920]">
+      <node text="abc@demo.pe" class="android.widget.EditText" focused="true" clickable="true" bounds="[10,10][500,100]" />
+    </node></hierarchy>`;
+    const fake = makeFakeAdb({ dumps: [xml] });
+    const session = makeSession(fake);
+    await session.device.type('nuevo', { clear: true });
+    const del = `shell input keyevent ${Array(13).fill('67').join(' ')}`; // 11 chars + 2 margin
+    expect(fake.cmds.filter((c) => c.includes('keyevent') || c.includes('input text'))).toEqual([
+      'shell input keyevent 123',
+      del,
+      'shell input text nuevo',
+    ]);
+
+    const noFocus = makeFakeAdb({ dumps: [SAMPLE_XML] });
+    await makeSession(noFocus).device.clearText();
+    const dels = noFocus.cmds.find((c) => c.startsWith('shell input keyevent 67'))!;
+    expect(dels.split(' ').filter((t) => t === '67')).toHaveLength(40);
+  });
+
+  it('refuses non-ASCII text with the offending characters, without leaking sensitive values', async () => {
+    const fake = makeFakeAdb();
+    const session = makeSession(fake);
+    await expect(session.device.type('Peña José')).rejects.toThrow(/"ñ", "é"/);
+    await expect(session.device.type('clavé-secreta', { sensitive: true })).rejects.toThrow(
+      /sensitive text contains others \(not listed\)/,
+    );
+    await expect(session.device.type('clavé-secreta', { sensitive: true })).rejects.not.toThrow(/é/);
+    expect(fake.cmds.some((c) => c.includes('input text'))).toBe(false);
+  });
+});
+
+describe('android matching: resource-id, clickable preference and ancestors', () => {
+  const XML = `<hierarchy>
+    <node text="" resource-id="com.app:id/root" class="android.widget.FrameLayout" clickable="false" bounds="[0,0][1080,1920]">
+      <node text="" resource-id="com.app:id/card" class="android.view.ViewGroup" clickable="true" bounds="[40,300][1040,600]">
+        <node text="Medidor 123" resource-id="com.app:id/title" class="android.widget.TextView" clickable="false" bounds="[60,320][500,380]" />
+      </node>
+      <node text="Medidor 123" resource-id="com.app:id/header" class="android.widget.TextView" clickable="false" bounds="[40,100][500,160]" />
+      <node text="" content-desc="Nuevo" resource-id="com.app:id/fab" class="android.widget.ImageButton" clickable="true" bounds="[900,1700][1040,1840]" />
+    </node>
+  </hierarchy>`;
+
+  it('matches id: targets by full or short resource id', () => {
+    const nodes = parseUiDumpXml(XML);
+    expect(findUiNode(nodes, 'id:com.app:id/fab')?.contentDesc).toBe('Nuevo');
+    expect(findUiNode(nodes, 'id:fab')?.resourceId).toBe('com.app:id/fab');
+    expect(findUiNode(nodes, 'id:nope')).toBeUndefined();
+  });
+
+  it('prefers a clickable node among several matches and exposes the nearest clickable ancestor', () => {
+    const nodes = parseUiDumpXml(XML);
+    // Both labels are non-clickable: first match wins, but its clickable ancestor is the card.
+    const label = findUiNode(nodes, 'Medidor 123')!;
+    expect(label.resourceId).toBe('com.app:id/title');
+    expect(label.clickableAncestorBounds).toEqual({ x1: 40, y1: 300, x2: 1040, y2: 600 });
+    expect(tapCenter(tapBounds(label))).toEqual({ x: 540, y: 450 });
+    expect(tapBounds(nodes.find((n) => n.resourceId === 'com.app:id/header')!)).toEqual({
+      x1: 40,
+      y1: 100,
+      x2: 500,
+      y2: 160,
+    });
+
+    const withClickable = parseUiDumpXml(
+      `<hierarchy><node text="Ok" clickable="false" bounds="[0,0][10,10]" /><node text="Ok" clickable="true" resource-id="b" bounds="[20,20][40,40]" /></hierarchy>`,
+    );
+    expect(findUiNode(withClickable, 'Ok')?.resourceId).toBe('b');
+    expect(findUiNode(withClickable, 'Ok', 0)?.clickable).toBe(false);
+  });
+
+  it('crop.text with container crops the whole clickable card instead of the matched node', () => {
+    const nodes = parseUiDumpXml(XML);
+    const base = makeSolidPng(1080, 1920);
+    const node = processAndroidScreenshot(base, { crop: { text: 'Medidor 123' }, nodes });
+    expect(PNG.sync.read(node).width).toBe(440);
+    const card = processAndroidScreenshot(base, { crop: { text: 'Medidor 123', container: true }, nodes });
+    const decoded = PNG.sync.read(card);
+    expect([decoded.width, decoded.height]).toEqual([1000, 300]);
+  });
+
+  it('taps the card center when the matched label is not clickable', async () => {
+    const fake = makeFakeAdb({ dumps: [XML] });
+    await makeSession(fake).device.tap('Medidor 123');
+    expect(fake.cmds).toContain('shell input tap 540 450');
+  });
+
+  it('formats dump nodes for "recapture --dump"', () => {
+    const lines = formatUiNodes(parseUiDumpXml(XML));
+    expect(lines).toContain(
+      'content-desc="Nuevo" resource-id="com.app:id/fab" clickable=true bounds=[900,1700][1040,1840]',
+    );
+    expect(lines.some((l) => l.startsWith('text="Medidor 123"'))).toBe(true);
+    expect(lines.every((l) => /bounds=\[/.test(l))).toBe(true);
+  });
+});
+
+describe('runRecapture android: fresh app between roles and recipe files, login timeout, --dump', () => {
+  const baseApp = (roles: Array<Record<string, unknown>> = []) => ({
+    viewport: { width: 800, height: 600 },
+    roles: roles as never,
+    android: { package: 'com.demo.app', demoMode: false, adb: process.execPath },
+  });
+
+  it('restarts the app per role and per recipe file unless fresh: false', async () => {
+    const dir = await makeManual({
+      'a.capture.mjs': `export default { platform: 'android', shots: [{ name: 'a1' }] };`,
+      'b.capture.mjs': `export default { platform: 'android', shots: [{ name: 'b1' }] };`,
+      'c.capture.mjs': `export default { platform: 'android', fresh: false, shots: [{ name: 'c1' }] };`,
+      'd.capture.mjs': `export default { platform: 'android', role: 'x', shots: [{ name: 'd1' }] };`,
+    });
+    const fake = makeFakeAdb();
+    const result = await runRecapture({
+      manualDir: dir,
+      app: baseApp([{ id: 'x', name: 'X' }]),
+      adbExecutor: fake.executor,
+      sleep: async () => {},
+    });
+    expect(result.failed).toEqual([]);
+    expect(result.captured).toEqual(['a1', 'b1', 'c1', 'd1']);
+    const timeline = fake.cmds.filter((c) => c.includes('force-stop') || c.includes('screencap'));
+    expect(timeline).toEqual([
+      'shell am force-stop com.demo.app', // start of the unauthenticated role
+      'exec-out screencap -p', // a1
+      'shell am force-stop com.demo.app', // before b.capture.mjs
+      'exec-out screencap -p', // b1
+      // c.capture.mjs has fresh: false -> no restart
+      'exec-out screencap -p', // c1
+      'shell am force-stop com.demo.app', // new role
+      'exec-out screencap -p', // d1
+    ]);
+    expect(fake.cmds.join('\n')).not.toContain('pm clear');
+  });
+
+  it('applies the recipe timeout to the login step', async () => {
+    process.env.HANDOVER_AT_USER = 'u';
+    process.env.HANDOVER_AT_PASS = 'p';
+    try {
+      const dir = await makeManual({
+        '_login.android.mjs': `export async function login(device) { await device.waitFor('Nunca existe'); }`,
+        'a.capture.mjs': `export default { platform: 'android', role: 'x', timeout: 40, shots: [{ name: 'a1' }] };`,
+      });
+      const fake = makeFakeAdb();
+      const started = Date.now();
+      const result = await runRecapture({
+        manualDir: dir,
+        app: baseApp([{ id: 'x', name: 'X', userEnv: 'HANDOVER_AT_USER', passwordEnv: 'HANDOVER_AT_PASS' }]),
+        adbExecutor: fake.executor,
+        sleep: async () => {},
+      });
+      expect(result.failed[0].error).toMatch(/Timed out after 40ms/);
+      expect(Date.now() - started).toBeLessThan(5000);
+    } finally {
+      delete process.env.HANDOVER_AT_USER;
+      delete process.env.HANDOVER_AT_PASS;
+    }
+  });
+
+  it('defaults the Android timeout to 20 s', async () => {
+    const { DEFAULT_ANDROID_TIMEOUT_MS } = await import('../src/recapture/android.js');
+    expect(DEFAULT_ANDROID_TIMEOUT_MS).toBe(20000);
+  });
+
+  it('prints the current screen nodes with recapture --dump and needs app.android', async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'handover-cli-dump-'));
+    tempDirs.push(dir);
+    await fs.writeFile(
+      path.join(dir, 'handover.config.yaml'),
+      'locale: en\norganization: "Demo"\napp:\n  android:\n    package: com.demo.app\n',
+      'utf8',
+    );
+    const logs: string[] = [];
+    const errors: string[] = [];
+    const io: CliIo = { log: (m) => logs.push(m), warn: (m) => logs.push(m), error: (m) => errors.push(m) };
+    const androidDump = vi.fn(async () => parseUiDumpXml(SAMPLE_XML));
+    const recapture = vi.fn(async () => ({ captured: [], failed: [] }));
+    const code = await runCli(['recapture', '--dump', '--dir', dir], { io, androidDump, recapture });
+    expect(code).toBe(0);
+    expect(recapture).not.toHaveBeenCalled();
+    expect(logs.join('\n')).toContain('resource-id="btn_save_1" clickable=true bounds=[100,200][300,280]');
+
+    const webDir = await fs.mkdtemp(path.join(os.tmpdir(), 'handover-cli-dump-web-'));
+    tempDirs.push(webDir);
+    await fs.writeFile(
+      path.join(webDir, 'handover.config.yaml'),
+      'locale: en\norganization: "Demo"\napp:\n  baseUrl: http://localhost:3000\n',
+      'utf8',
+    );
+    expect(await runCli(['recapture', '--dump', '--dir', webDir], { io, androidDump })).toBe(1);
+    expect(errors.join('\n')).toContain('--dump requires app.android');
   });
 });

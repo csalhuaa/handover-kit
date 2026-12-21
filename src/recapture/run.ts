@@ -37,10 +37,11 @@ const NETWORK_IDLE_TIMEOUT_MS = 5_000;
 const LOCATOR_TIMEOUT_MS = 10_000;
 const DEFAULT_WAIT_MS = 300;
 const DEFAULT_MASK_COLOR = '#9ca3af';
+const APP_SETTLE_MS = 1000;
 const EXPECTED_RECIPE_SHAPE =
   '{ platform?: "web", role?: string, timeout?: number, maskColor?: string, shots: Array<{ name: string, path: string, before?: (page) => Promise<void>, clip?: { locator: string, padding?: number }, mask?: string[], fullPage?: boolean, waitMs?: number }> }';
 const EXPECTED_ANDROID_RECIPE_SHAPE =
-  '{ platform: "android", role?: string, timeout?: number, maskColor?: string, shots: Array<{ name: string, steps?: (device) => Promise<void>, waitMs?: number, crop?: { x, y, width, height } | { text, padding? }, mask?: Array<string | { x, y, width, height }>, timeout?: number }> }';
+  '{ platform: "android", role?: string, timeout?: number, maskColor?: string, fresh?: boolean, shots: Array<{ name: string, steps?: (device) => Promise<void>, waitMs?: number, crop?: { x, y, width, height } | { text, padding?, container? }, mask?: Array<string | { x, y, width, height }>, timeout?: number }> }';
 
 const shotNameSchema = z
   .string()
@@ -96,6 +97,7 @@ const androidCropTextSchema = z
   .object({
     text: z.string().min(1),
     padding: z.number().finite().nonnegative().optional(),
+    container: z.boolean().optional(),
   })
   .strict();
 
@@ -120,12 +122,20 @@ const androidCaptureRecipeSchema = z
     role: z.string().min(1).optional(),
     timeout: z.number().finite().positive().optional(),
     maskColor: z.string().min(1).optional(),
+    fresh: z.boolean().optional(),
     shots: z.array(androidShotSchema),
   })
   .strict();
 
 type RunnableShot = CaptureShot & { timeout?: number; maskColor?: string };
 type RunnableAndroidShot = AndroidCaptureShot & { timeout?: number; maskColor?: string };
+
+/** Shots of one recipe file: the app is restarted before them unless fresh is false. */
+interface AndroidBatch {
+  fresh: boolean;
+  timeout?: number;
+  shots: RunnableAndroidShot[];
+}
 
 type SessionEntries = Array<[string, string]>;
 
@@ -482,7 +492,7 @@ export async function runRecapture(options: RecaptureOptions): Promise<Recapture
 
   // Group filtered shots by platform and role id (undefined = unauthenticated).
   const webShotsByRole = new Map<string | undefined, RunnableShot[]>();
-  const androidShotsByRole = new Map<string | undefined, RunnableAndroidShot[]>();
+  const androidShotsByRole = new Map<string | undefined, AndroidBatch[]>();
 
   for (const { recipe } of loadedRecipes) {
     if (roleFilter !== undefined && recipe.role !== roleFilter) {
@@ -495,13 +505,15 @@ export async function runRecapture(options: RecaptureOptions): Promise<Recapture
         continue;
       }
       const existing = androidShotsByRole.get(recipe.role) ?? [];
-      existing.push(
-        ...matchingShots.map((shot) => ({
+      existing.push({
+        fresh: recipe.fresh !== false,
+        timeout: recipe.timeout,
+        shots: matchingShots.map((shot) => ({
           ...shot,
           timeout: shot.timeout ?? recipe.timeout,
           maskColor: recipe.maskColor,
         })),
-      );
+      });
       androidShotsByRole.set(recipe.role, existing);
     } else {
       const matchingShots = recipe.shots.filter((shot) => !onlyRegex || onlyRegex.test(shot.name));
@@ -687,54 +699,87 @@ export async function runRecapture(options: RecaptureOptions): Promise<Recapture
     try {
       await androidSession.setup();
 
-      for (const [roleId, shots] of androidShotsByRole.entries()) {
+      for (const [roleId, batches] of androidShotsByRole.entries()) {
         const creds = roleId !== undefined ? roleCredentials.get(roleId) : undefined;
         const secrets = creds ? [creds.password] : [];
+        const allShots = batches.flatMap((b) => b.shots);
+        const roleTimeout = batches.find((b) => b.timeout !== undefined)?.timeout;
+
+        try {
+          // Every role starts from a freshly started app (data and session are kept).
+          await androidSession.device.resetApp();
+          await sleep(APP_SETTLE_MS);
+        } catch (err: unknown) {
+          const message = sanitizeSecrets(formatError(err), secrets);
+          for (const shot of allShots) {
+            failed.push({ name: shot.name, error: message });
+          }
+          continue;
+        }
+
         if (roleId !== undefined && creds) {
           try {
-            const loginDevice = androidSession.withSensitiveValues(secrets);
+            const loginDevice = withDefaultTimeout(
+              androidSession.withSensitiveValues(secrets),
+              roleTimeout ?? DEFAULT_ANDROID_TIMEOUT_MS,
+            );
             await androidLoginFn!(loginDevice, creds);
           } catch (err: unknown) {
             const message = sanitizeSecrets(formatError(err), secrets);
-            for (const shot of shots) {
+            for (const shot of allShots) {
               failed.push({ name: shot.name, error: message });
             }
             continue;
           }
         }
 
-        for (const shot of shots) {
-          try {
-            validateShotName(shot.name);
-            const timeout = shot.timeout ?? DEFAULT_ANDROID_TIMEOUT_MS;
-            const shotDevice = withDefaultTimeout(
-              secrets.length > 0 ? androidSession.withSensitiveValues(secrets) : androidSession.device,
-              timeout,
-            );
-            if (shot.steps) {
-              await shot.steps(shotDevice);
+        for (const [batchIndex, batch] of batches.entries()) {
+          if (batch.fresh && batchIndex > 0) {
+            try {
+              await androidSession.device.resetApp();
+              await sleep(APP_SETTLE_MS);
+            } catch (err: unknown) {
+              const message = sanitizeSecrets(formatError(err), secrets);
+              for (const shot of batch.shots) {
+                failed.push({ name: shot.name, error: message });
+              }
+              continue;
             }
+          }
 
-            const waitMs = shot.waitMs ?? DEFAULT_WAIT_MS;
-            if (waitMs > 0) {
-              await sleep(waitMs);
+          for (const shot of batch.shots) {
+            try {
+              validateShotName(shot.name);
+              const timeout = shot.timeout ?? DEFAULT_ANDROID_TIMEOUT_MS;
+              const shotDevice = withDefaultTimeout(
+                secrets.length > 0 ? androidSession.withSensitiveValues(secrets) : androidSession.device,
+                timeout,
+              );
+              if (shot.steps) {
+                await shot.steps(shotDevice);
+              }
+
+              const waitMs = shot.waitMs ?? DEFAULT_WAIT_MS;
+              if (waitMs > 0) {
+                await sleep(waitMs);
+              }
+
+              const nodes: UiNode[] | undefined = shotNeedsUiDump(shot)
+                ? await shotDevice.dump()
+                : undefined;
+              const rawPng = await androidSession.screenshot();
+              const finalPng = processAndroidScreenshot(rawPng, {
+                crop: shot.crop,
+                mask: shot.mask,
+                maskColor: shot.maskColor,
+                nodes,
+              });
+              const outputPath = path.join(assetsDir, `${shot.name}.png`);
+              await fs.writeFile(outputPath, finalPng);
+              captured.push(shot.name);
+            } catch (err: unknown) {
+              failed.push({ name: shot.name, error: sanitizeSecrets(formatError(err), secrets) });
             }
-
-            const nodes: UiNode[] | undefined = shotNeedsUiDump(shot)
-              ? await shotDevice.dump()
-              : undefined;
-            const rawPng = await androidSession.screenshot();
-            const finalPng = processAndroidScreenshot(rawPng, {
-              crop: shot.crop,
-              mask: shot.mask,
-              maskColor: shot.maskColor,
-              nodes,
-            });
-            const outputPath = path.join(assetsDir, `${shot.name}.png`);
-            await fs.writeFile(outputPath, finalPng);
-            captured.push(shot.name);
-          } catch (err: unknown) {
-            failed.push({ name: shot.name, error: sanitizeSecrets(formatError(err), secrets) });
           }
         }
       }
@@ -744,4 +789,28 @@ export async function runRecapture(options: RecaptureOptions): Promise<Recapture
   }
 
   return { captured, failed };
+}
+
+export interface DumpAndroidOptions {
+  app: RecaptureOptions['app'];
+  adbExecutor?: RecaptureOptions['adbExecutor'];
+  adbEnv?: RecaptureOptions['adbEnv'];
+  sleep?: RecaptureOptions['sleep'];
+}
+
+/** Reads the nodes of the screen currently shown on the device (for `recapture --dump`). */
+export async function dumpAndroidScreen(options: DumpAndroidOptions): Promise<UiNode[]> {
+  const android = options.app.android;
+  if (!android) {
+    throw new Error(getStrings('en').cli.recaptureMissingAndroid());
+  }
+  const resolvedAdb = getAdbOrThrow(android.adb, { env: options.adbEnv });
+  const session = createAndroidSession({
+    adbPath: resolvedAdb.path,
+    config: android,
+    executor: options.adbExecutor,
+    sleep: options.sleep,
+  });
+  await session.prepare();
+  return session.device.dump();
 }

@@ -160,6 +160,7 @@ export interface SchemaStrings {
   roomNoSchema: (dir: string) => string;
   roomJsonInvalid: (file: string, details: string) => string;
   roomImplNote: (files: string[]) => string;
+  roomImplStale: (files: string[], commitDate: string) => string;
   roomStatementSkipped: (statement: string, details: string) => string;
   mysqlSourceRequired: string;
   mysqlConnectFailed: (details: string) => string;
@@ -337,6 +338,8 @@ export interface CliStrings {
   recaptureNoShots: string;
   recaptureCaptured: (count: number) => string;
   recaptureFailed: (count: number) => string;
+  recaptureDumpHeader: (count: number) => string;
+  recaptureDumpRequiresAndroid: string;
   resultsMissingSubcommand: string;
   resultsRequiresManifest: string;
   extractMissingSubcommand: string;
@@ -770,6 +773,8 @@ const STRINGS: Record<Locale, I18nStrings> = {
       roomNoSchema: (dir) =>
         `No se encontró el esquema de Room en "${dir}": ni JSON exportado (schemas/<Database>/<versión>.json) ni la clase generada *_Impl en build/generated/ksp|kapt. Compile el módulo primero (por ejemplo ./gradlew :app:kspDebugKotlin), o active exportSchema con room.schemaLocation.`,
       roomJsonInvalid: (file, details) => `El esquema exportado de Room (${file}) es inválido: ${details}`,
+      roomImplStale: (files, commitDate) =>
+        `ADVERTENCIA Room: la clase generada (${files.join(', ')}) es más antigua que el commit de la entrega (${commitDate}); puede no reflejar el esquema actual. Vuelva a compilar el módulo (por ejemplo ./gradlew :app:kspDebugKotlin) antes de extraer.`,
       roomImplNote: (files) =>
         `Room: no hay JSON exportado; se lee el esquema de la clase generada (${files.join(', ')}). Requiere una compilación previa y puede quedar desactualizado respecto al código.`,
       roomStatementSkipped: (statement, details) => `Room: se omitió una sentencia (${statement}...): ${details}`,
@@ -1203,6 +1208,8 @@ const STRINGS: Record<Locale, I18nStrings> = {
       recaptureNoShots: 'No se encontraron recetas de captura que coincidan con los filtros.',
       recaptureCaptured: (count) => `Capturadas (${count}):`,
       recaptureFailed: (count) => `Fallidas (${count}):`,
+      recaptureDumpHeader: (count) => `Pantalla actual del dispositivo Android (${count} nodos con texto, descripción o id):`,
+      recaptureDumpRequiresAndroid: '--dump requiere app.android en la configuración.',
       resultsMissingSubcommand:
         'Uso: handover results import <nombre> <archivo> [--commit <sha>] [--dir docs/handover]',
       resultsRequiresManifest:
@@ -1350,7 +1357,7 @@ Comandos:
   build [<tipo>] [--all] [--dir docs/handover] [--out <ruta>] [--no-pdf]
                                                             Compila documento(s) a Word (.docx) y PDF
   diagrams [--dir docs/handover] [--force] [--prune]          Genera las imágenes de los diagramas (.mmd/.drawio) desactualizados
-  recapture [<tipo>] [--dir docs/handover] [--only <glob>] [--role <id>] [--headed]
+  recapture [<tipo>] [--dir docs/handover] [--only <glob>] [--role <id>] [--headed] [--dump]
                                                             Ejecuta las recetas de captura
   results import <nombre> <archivo> [--commit <sha>] [--dir docs/handover]
                                                             Importa resumen de pruebas (JUnit/Vitest/Jest/Playwright)
@@ -1562,6 +1569,8 @@ Comandos:
       roomNoSchema: (dir) =>
         `No Room schema found in "${dir}": neither exported JSON (schemas/<Database>/<version>.json) nor a generated *_Impl class under build/generated/ksp|kapt. Build the module first (for example ./gradlew :app:kspDebugKotlin), or enable exportSchema with room.schemaLocation.`,
       roomJsonInvalid: (file, details) => `The exported Room schema (${file}) is invalid: ${details}`,
+      roomImplStale: (files, commitDate) =>
+        `Room WARNING: the generated class (${files.join(', ')}) is older than the delivery commit (${commitDate}); it may not reflect the current schema. Rebuild the module (for example ./gradlew :app:kspDebugKotlin) before extracting.`,
       roomImplNote: (files) =>
         `Room: no exported JSON; reading the schema from the generated class (${files.join(', ')}). It needs a prior build and may be out of date with the code.`,
       roomStatementSkipped: (statement, details) => `Room: a statement was skipped (${statement}...): ${details}`,
@@ -1995,6 +2004,8 @@ Comandos:
       recaptureNoShots: 'No capture recipes matched the provided filters.',
       recaptureCaptured: (count) => `Captured (${count}):`,
       recaptureFailed: (count) => `Failed (${count}):`,
+      recaptureDumpHeader: (count) => `Current Android device screen (${count} nodes with text, description or id):`,
+      recaptureDumpRequiresAndroid: '--dump requires app.android in the configuration.',
       resultsMissingSubcommand:
         'Usage: handover results import <name> <file> [--dir docs/handover]',
       resultsRequiresManifest:
@@ -2142,7 +2153,7 @@ Commands:
   build [<type>] [--all] [--dir docs/handover] [--out <path>] [--no-pdf]
                                                             Compile document(s) to Word (.docx) and PDF
   diagrams [--dir docs/handover] [--force] [--prune]          Render the images of outdated diagrams (.mmd/.drawio)
-  recapture [<type>] [--dir docs/handover] [--only <glob>] [--role <id>] [--headed]
+  recapture [<type>] [--dir docs/handover] [--only <glob>] [--role <id>] [--headed] [--dump]
                                                             Run Playwright capture recipes
   results import <name> <file> [--commit <sha>] [--dir docs/handover]
                                                             Import test summary (JUnit/Vitest/Jest/Playwright)

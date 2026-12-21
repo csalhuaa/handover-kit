@@ -74,8 +74,9 @@ import {
   type DiagramOutcome,
   type DiagramRenderers,
 } from './diagrams/index.js';
-import { listRecipeShots, runRecapture } from './recapture/run.js';
-import type { RecaptureOptions, RecaptureResult } from './recapture/types.js';
+import { formatUiNodes } from './recapture/android.js';
+import { dumpAndroidScreen, listRecipeShots, runRecapture, type DumpAndroidOptions } from './recapture/run.js';
+import type { RecaptureOptions, RecaptureResult, UiNode } from './recapture/types.js';
 import {
   formatResultDate,
   importTestResults,
@@ -94,6 +95,8 @@ export interface CliDeps {
   io?: CliIo;
   convertPdf?: (docxPath: string, pdfPath: string) => Promise<PdfConvertResult>;
   recapture?: (options: RecaptureOptions) => Promise<RecaptureResult>;
+  /** Reads the current Android screen for `recapture --dump` (tests inject fakes). */
+  androidDump?: (options: DumpAndroidOptions) => Promise<UiNode[]>;
   /** Diagram renderers (tests inject fakes; default: Playwright + mermaid, draw.io desktop). */
   diagrams?: DiagramRenderers;
   templatePath?: string;
@@ -419,13 +422,14 @@ function parseLintArgs(
 function parseRecaptureArgs(
   args: string[],
   locale: Locale,
-): { type?: string; dir: string; only?: string; role?: string; headed: boolean; help: boolean } {
+): { type?: string; dir: string; only?: string; role?: string; headed: boolean; dump: boolean; help: boolean } {
   const cli = getStrings(locale).cli;
   let type: string | undefined;
   let dir = DEFAULT_DIR;
   let only: string | undefined;
   let role: string | undefined;
   let headed = false;
+  let dump = false;
   let help = false;
 
   for (let i = 0; i < args.length; i++) {
@@ -459,6 +463,8 @@ function parseRecaptureArgs(
       role = arg.slice('--role='.length);
     } else if (arg === '--headed') {
       headed = true;
+    } else if (arg === '--dump') {
+      dump = true;
     } else if (arg === '--help' || arg === '-h') {
       help = true;
     } else if (arg.startsWith('-')) {
@@ -470,7 +476,7 @@ function parseRecaptureArgs(
     }
   }
 
-  return { type, dir, only, role, headed, help };
+  return { type, dir, only, role, headed, dump, help };
 }
 
 function parseResultsArgs(
@@ -1481,7 +1487,7 @@ export async function runDiagrams(args: string[], deps: CliDeps = {}): Promise<n
 
 export async function runRecaptureCommand(args: string[], deps: CliDeps = {}): Promise<number> {
   const io = deps.io ?? DEFAULT_IO;
-  const { type, dir, only, role, headed, help } = parseRecaptureArgs(args, 'es');
+  const { type, dir, only, role, headed, dump, help } = parseRecaptureArgs(args, 'es');
   if (help) {
     io.log(getStrings('es').cli.usage);
     return 0;
@@ -1493,6 +1499,25 @@ export async function runRecaptureCommand(args: string[], deps: CliDeps = {}): P
 
   const cli = getStrings(pkg.config.locale).cli;
   const docType = type ?? 'manual-usuario';
+
+  if (dump) {
+    if (!pkg.config.app.android) {
+      io.error(cli.recaptureDumpRequiresAndroid);
+      return 1;
+    }
+    const dumpFn = deps.androidDump ?? dumpAndroidScreen;
+    const nodes = await dumpFn({
+      app: {
+        viewport: pkg.config.app.viewport,
+        roles: pkg.config.app.roles,
+        android: pkg.config.app.android,
+      },
+    });
+    const lines = formatUiNodes(nodes);
+    io.log(cli.recaptureDumpHeader(lines.length));
+    for (const line of lines) io.log(`  ${line}`);
+    return 0;
+  }
 
   if (!pkg.config.app.baseUrl && !pkg.config.app.android) {
     io.error(cli.recaptureMissingBaseUrl(pkg.configFile));

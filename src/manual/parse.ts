@@ -63,6 +63,8 @@ export type BlockNode =
       inlines: InlineNode[];
       path: string;
       images: FigureImageRef[];
+      /** Figures from the same line share a row id and render side by side. */
+      rowId?: number;
       /** Diagram generated in memory by a data block; its source file is written only by build/diagrams. */
       generated?: boolean;
       line: number;
@@ -110,6 +112,9 @@ const HEADING_RE = /^(#{1,6})\s+(.*?)(?:\s*\{#([\w-]+)\})?$/;
 const NUM_LIST_RE = /^(\s*)(\d+)\.\s+(.*)$/;
 const BUL_LIST_RE = /^(\s*)[-*]\s+(.*)$/;
 const IMG_RE = /^!\[(.*?)\]\((.+?)\)\s*$/;
+/** Two or more images on one line (`![a](x.png) ![b](y.png)`): rendered side by side. */
+const IMG_ROW_RE = /^(?:!\[[^\]]*\]\([^()]+\)\s*){2,}$/;
+const IMG_ROW_ITEM_RE = /!\[([^\]]*)\]\(([^()]+)\)/g;
 const CALLOUT_RE = /^>\s*\*\*([^:*]+):\*\*\s*(.*)$/;
 const TABLE_CAPTION_RE = /^(?:Tabla|Table):\s*(.+)$/;
 const TABLE_SEP_RE = /^\|?[\s:|-]+\|?$/;
@@ -653,6 +658,25 @@ export function parseManual(markdown: string): ParsedManual {
           ...(hashes >= 5 ? { code: 'heading-level-unsupported' } : {}),
           message: `Unsupported heading level ${hashes} ("${trimmed}"). Use ##, ###, or #### in body.`,
         });
+      }
+      i++;
+      continue;
+    }
+
+    if (IMG_ROW_RE.test(trimmed)) {
+      flushPara();
+      warnDanglingTableCaption();
+      const rowId = lineNum;
+      for (const item of trimmed.matchAll(IMG_ROW_ITEM_RE)) {
+        const caption = item[1].trim();
+        const imgPath = item[2].trim();
+        if (!caption) {
+          problems.push({ line: lineNum, message: `Figure "${imgPath}" is missing a caption.` });
+        }
+        const images = parseFigureImages(imgPath, lineNum, problems);
+        const inlines = parseInline(caption);
+        collectInternalLinks(inlines, lineNum, internalLinks);
+        blocks.push({ type: 'figure', caption, inlines, path: imgPath, images, rowId, line: lineNum });
       }
       i++;
       continue;
