@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -90,6 +91,7 @@ import {
   runTestCommand,
   type StoredTestResult,
 } from './results.js';
+import { startUiServer } from './ui/server.js';
 
 export interface CliIo {
   log: (msg: string) => void;
@@ -2558,6 +2560,116 @@ export function usageForCommand(command: string, usage: string): string | undefi
   return `${head}\n\n${out.join('\n')}`;
 }
 
+function parseUiArgs(
+  args: string[],
+  locale: Locale,
+): { dir: string; port: number; noOpen: boolean; help: boolean } {
+  const strings = getStrings(locale);
+  const cli = strings.cli;
+  let dir = DEFAULT_DIR;
+  let port = 0;
+  let noOpen = false;
+  let help = false;
+
+  const parsePort = (raw: string): number => {
+    if (!/^\d+$/.test(raw)) throw new Error(strings.ui.invalidPort(raw));
+    const n = Number(raw);
+    if (!Number.isInteger(n) || n < 0 || n > 65535) {
+      throw new Error(strings.ui.invalidPort(raw));
+    }
+    return n;
+  };
+
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === '--dir') {
+      const next = args[i + 1];
+      if (!next || next.startsWith('--')) throw new Error(cli.optionRequiresArg('--dir'));
+      dir = next;
+      i++;
+    } else if (arg.startsWith('--dir=')) {
+      dir = arg.slice('--dir='.length);
+    } else if (arg === '--port') {
+      const next = args[i + 1];
+      if (!next || next.startsWith('--')) throw new Error(cli.optionRequiresArg('--port'));
+      port = parsePort(next);
+      i++;
+    } else if (arg.startsWith('--port=')) {
+      port = parsePort(arg.slice('--port='.length));
+    } else if (arg === '--no-open') {
+      noOpen = true;
+    } else if (arg === '--help' || arg === '-h') {
+      help = true;
+    } else {
+      throw new Error(cli.unknownOption('ui', arg));
+    }
+  }
+
+  return { dir, port, noOpen, help };
+}
+
+function openBrowser(url: string): void {
+  try {
+    const child =
+      process.platform === 'win32'
+        ? spawn('cmd', ['/c', 'start', '', url], {
+            detached: true,
+            stdio: 'ignore',
+            windowsHide: true,
+          })
+        : process.platform === 'darwin'
+          ? spawn('open', [url], { detached: true, stdio: 'ignore' })
+          : spawn('xdg-open', [url], { detached: true, stdio: 'ignore' });
+    child.on('error', () => {
+      // Browser auto-open is best-effort; the URL is already printed to stdout.
+    });
+    child.unref();
+  } catch {
+    // Ignore spawn errors; the user can open the printed URL manually.
+  }
+}
+
+export async function runUi(args: string[], deps: CliDeps = {}): Promise<number> {
+  const io = deps.io ?? DEFAULT_IO;
+  const { dir, port, noOpen, help } = parseUiArgs(args, 'es');
+  if (help) {
+    const own = usageForCommand('ui', getStrings('es').cli.usage);
+    io.log(own ?? getStrings('es').cli.usage);
+    return 0;
+  }
+
+  const pkgDir = path.resolve(dir);
+  const pkg = loadPackage(pkgDir);
+  const locale = pkg.config.locale;
+  const uiStrings = getStrings(locale).ui;
+  const sourceRepo = pkg.manifest?.delivery.source?.repo;
+  const repoDir = sourceRepo
+    ? path.resolve(pkg.dir, sourceRepo)
+    : fs.existsSync(path.join(pkg.dir, '..', '..', '.git'))
+      ? path.resolve(pkg.dir, '..', '..')
+      : pkg.dir;
+
+  const uiServer = await startUiServer({ packageDir: pkg.dir, repoDir, port, locale });
+  io.log(uiStrings.started(uiServer.url));
+  io.log(uiStrings.stopHint);
+
+  if (!noOpen) {
+    openBrowser(uiServer.url);
+  }
+
+  await new Promise<void>((resolve) => {
+    const shutdown = () => {
+      process.off('SIGINT', shutdown);
+      process.off('SIGTERM', shutdown);
+      void uiServer.close().finally(resolve);
+    };
+    process.once('SIGINT', shutdown);
+    process.once('SIGTERM', shutdown);
+  });
+
+  return 0;
+}
+
 export async function runCli(argv: string[], deps: CliDeps = {}): Promise<number> {
   const io = deps.io ?? DEFAULT_IO;
   const [command, ...rest] = argv;
@@ -2622,6 +2734,8 @@ export async function runCli(argv: string[], deps: CliDeps = {}): Promise<number
         return await runCheck(rest, deps);
       case 'status':
         return await runStatus(rest, deps);
+      case 'ui':
+        return await runUi(rest, deps);
       default:
         io.error(defaultCli.unknownCommand(command));
         io.log(defaultCli.usage);

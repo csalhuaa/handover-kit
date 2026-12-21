@@ -1,0 +1,182 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import type { CheckResult } from '../../check.js';
+import { loadDependenciesData } from '../../dependencies.js';
+import { listDiagramSourcesInDir } from '../../diagrams/index.js';
+import { FINDINGS_FILENAME, loadFindings } from '../../findings.js';
+import { readGitInfo, sameCodeTree } from '../../git.js';
+import { getDocumentOutputFilename, type LoadedPackage } from '../../manifest.js';
+import { listRecipeShots } from '../../recapture/run.js';
+import { loadAllResults } from '../../results.js';
+import type { FolioInfo, Freshness, InboxResponse, SealState, StateResponse } from '../contract.js';
+
+function safeCountFindings(pkg: LoadedPackage): { total: number; open: number } {
+  if (pkg.mode !== 'manifest') return { total: 0, open: 0 };
+  try {
+    const findings = loadFindings(path.join(pkg.dir, FINDINGS_FILENAME), pkg.config.locale);
+    return {
+      total: findings.length,
+      open: findings.filter((f) => f.status === 'open').length,
+    };
+  } catch {
+    return { total: 0, open: 0 };
+  }
+}
+
+function safeCountResults(pkg: LoadedPackage): number {
+  if (pkg.mode !== 'manifest') return 0;
+  try {
+    return loadAllResults(pkg.dir, pkg.config.locale).length;
+  } catch {
+    return 0;
+  }
+}
+
+function safeCountDependencies(pkg: LoadedPackage): number {
+  if (pkg.mode !== 'manifest') return 0;
+  try {
+    return loadDependenciesData(pkg.dir, pkg.config.locale)?.packages.length ?? 0;
+  } catch {
+    return 0;
+  }
+}
+
+async function safeCountEvidence(pkg: LoadedPackage): Promise<number> {
+  let count = 0;
+  for (const doc of pkg.documents) {
+    try {
+      count += listDiagramSourcesInDir(doc.dir).length;
+    } catch {
+      // Ignore unreadable diagram folders
+    }
+    const capturesDir = path.join(doc.dir, 'captures');
+    if (fs.existsSync(capturesDir)) {
+      try {
+        const shots = await listRecipeShots(doc.dir, pkg.config.locale);
+        count += shots.length;
+      } catch {
+        // Ignore broken capture recipes when computing dashboard counts
+      }
+    }
+  }
+  return count;
+}
+
+export async function buildStateResponse(options: {
+  pkg: LoadedPackage;
+  repoDir: string;
+  normalCheck: CheckResult;
+  finalCheck: CheckResult;
+  inbox: InboxResponse;
+}): Promise<StateResponse> {
+  const { pkg, repoDir, normalCheck, finalCheck, inbox } = options;
+  const locale = pkg.config.locale;
+  const deliveredCommit = pkg.manifest?.delivery.source?.commit ?? null;
+
+  let head: string | null = null;
+  let dirty = false;
+  try {
+    const gitInfo = readGitInfo(repoDir, locale, pkg.dir);
+    head = gitInfo.commit;
+    dirty = gitInfo.dirty;
+  } catch {
+    head = null;
+    dirty = false;
+  }
+
+  let sameTree: boolean | null = null;
+  if (deliveredCommit && head) {
+    sameTree = sameCodeTree(repoDir, head, deliveredCommit, pkg.dir);
+  }
+
+  const sealState: SealState =
+    finalCheck.errors > 0
+      ? 'blocked'
+      : normalCheck.warnings > 0 || finalCheck.warnings > 0
+        ? 'observations'
+        : 'ready';
+
+  const issuesByArea = new Map<string, CheckResult['issues']>();
+  for (const issue of normalCheck.issues) {
+    const list = issuesByArea.get(issue.area);
+    if (list) list.push(issue);
+    else issuesByArea.set(issue.area, [issue]);
+  }
+
+  const pendingByDoc = new Map<string, number>();
+  for (const item of inbox.items) {
+    if (item.document) {
+      pendingByDoc.set(item.document, (pendingByDoc.get(item.document) ?? 0) + 1);
+    }
+  }
+
+  const folios: FolioInfo[] = pkg.documents.map((doc, idx) => {
+    const outFileName = getDocumentOutputFilename(doc, pkg.mode);
+    const outPath = path.join(doc.dir, 'dist', outFileName);
+    const docIssues = issuesByArea.get(doc.type) ?? [];
+
+    let lastBuildAt: string | null = null;
+    let build: Freshness = 'missing';
+    if (fs.existsSync(outPath)) {
+      try {
+        lastBuildAt = fs.statSync(outPath).mtime.toISOString();
+      } catch {
+        lastBuildAt = null;
+      }
+      build = docIssues.some((i) => i.code === 'doc-stale') ? 'stale' : 'fresh';
+    }
+
+    let lintWarnings = 0;
+    let lintErrors = 0;
+    for (const issue of docIssues) {
+      if (issue.level === 'error') lintErrors += 1;
+      else lintWarnings += 1;
+    }
+
+    return {
+      order: idx + 1,
+      type: doc.type,
+      code: doc.code || null,
+      title: doc.title,
+      version: doc.version,
+      status: doc.status,
+      lastBuildAt,
+      build,
+      pending: pendingByDoc.get(doc.type) ?? 0,
+      lintWarnings,
+      lintErrors,
+    };
+  });
+
+  const findings = safeCountFindings(pkg);
+  const evidence = await safeCountEvidence(pkg);
+
+  return {
+    product: {
+      name: pkg.manifest?.delivery.product.name ?? pkg.documents[0]?.title ?? pkg.config.organization,
+      version: pkg.manifest?.delivery.product.version ?? pkg.documents[0]?.version ?? '1.0',
+      client: pkg.manifest?.delivery.client.organization ?? null,
+      prefix: pkg.manifest?.delivery.codePrefix ?? null,
+    },
+    seal: {
+      state: sealState,
+      errors: normalCheck.errors,
+      warnings: normalCheck.warnings,
+      blocking: finalCheck.errors,
+      deliveredCommit,
+      head,
+      sameCodeTree: sameTree,
+      dirty,
+      checkedAt: new Date().toISOString(),
+    },
+    folios,
+    counts: {
+      inbox: inbox.items.length,
+      findingsOpen: findings.open,
+      findings: findings.total,
+      results: safeCountResults(pkg),
+      dependencies: safeCountDependencies(pkg),
+      evidence,
+    },
+  };
+}
