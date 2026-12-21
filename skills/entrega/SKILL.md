@@ -35,7 +35,7 @@ Five documents in one context pass 300k tokens, re-read at every step. Split:
 1. **You (the coordinator)** run the interview, `handover sync`, `handover context` and the tests, keeping only the plan, paths and short summaries. Do not draft documents in this context.
 2. **One agent per document**, each with a fresh context, in section 3's order, at most two at a time, and never two on the same document. Brief each with: the package path and its type (it edits only `documents/<tipo>/`, plus `findings.yaml` if its skill says so); "read `data/context.md` first, then only the skill `<tipo>` and the guide topics it points to"; its open review items (`handover review list --open`); what to return (pages, `[por confirmar]` left with reasons, proposed findings, kit defects; No more than 30 lines).
 3. Without subagents, work one document at a time, re-reading `data/context.md` rather than keeping earlier files in mind.
-4. **Look at pages, not at whole documents** (`handover guide layout`).
+4. **Look at pages, not at whole documents:** only the cover, TOC and flagged pages, one at a time at 60 dpi; never contact sheets (`handover guide layout`).
 
 ## Facts, context and review
 
