@@ -36,6 +36,8 @@ export interface CaptureShot {
 
 export interface CaptureRecipe {
   role?: string;
+  timeout?: number;
+  maskColor?: string;
   shots: CaptureShot[];
 }
 

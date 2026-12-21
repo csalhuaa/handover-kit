@@ -1285,3 +1285,71 @@ describe('turn 2 refinements: manifest vars, catalog titles, chapterPageBreak, o
     expect(xml).toMatch(/<w:tc>[\s\S]*?<w:p>[\s\S]*?H-001[\s\S]*?<\/w:p>\s*<w:p>[\s\S]*?Hallazgo 3[\s\S]*?<\/w:p>[\s\S]*?<\/w:tc>/);
   });
 });
+
+describe('delivery fixes: cross-document refs, verified findings, lookup procedures, heading levels', () => {
+  it('resolves {{ref:doc#anchor}} to "apartado n.n del <título>" and reports missing doc/anchor as errors', () => {
+    const dir = makeTempDir();
+    fs.writeFileSync(path.join(dir, 'handover.yaml'), buildManifest('es', dir, 'abcdef1'), 'utf8');
+    const pkg = loadPackage(dir);
+    const manual = pkg.documents[0];
+    const acta = pkg.documents[1];
+    fs.mkdirSync(manual.dir, { recursive: true });
+    fs.mkdirSync(acta.dir, { recursive: true });
+    fs.writeFileSync(
+      path.join(manual.dir, '01-m.md'),
+      '# M\n\n## 1. Uno\n\n### 1.1 Sub {#sub-uno}\n\n### Sin numero {#sin-num}\n',
+      'utf8',
+    );
+    fs.writeFileSync(
+      path.join(acta.dir, '01-a.md'),
+      [
+        '## 1. Ref',
+        '',
+        'Ver {{ref:manual-usuario#sub-uno}}.',
+        'Mal {{ref:manual-usuario#nope}} y {{ref:no-doc#x}} y {{ref:manual-usuario#sin-num}}.',
+      ].join('\n'),
+      'utf8',
+    );
+    const source = loadDocumentSource(acta.dir, acta.relDir)!;
+    const { markdown, errors } = resolveVariables(source, buildVariableContext(pkg, acta), 'es');
+    expect(markdown).toContain(`Ver apartado 1.1 del ${manual.title}.`);
+    expect(errors).toHaveLength(3);
+    expect(errors[0].message).toContain('#nope');
+    expect(errors[1].message).toContain('no-doc');
+    expect(errors[2].message).toContain('no tiene número');
+  });
+
+  it('accepts and renders verified in findings, rejects a malformed one', () => {
+    const dir = makeTempDir();
+    fs.writeFileSync(path.join(dir, 'handover.yaml'), buildManifest('es', dir, 'abcdef1'), 'utf8');
+    const pkg = loadPackage(dir);
+    const doc = pkg.documents[1];
+    fs.mkdirSync(doc.dir, { recursive: true });
+    fs.writeFileSync(path.join(doc.dir, '01-a.md'), '## 1. H\n\n[[HALLAZGOS]]\n', 'utf8');
+    const f = path.join(dir, 'findings.yaml');
+    fs.writeFileSync(
+      f,
+      `- id: H-001\n  title: T\n  severity: low\n  where: x\n  found: { date: 2026-12-01 }\n  status: open\n  verified: { date: 2026-12-10, method: "ejecutado en entorno desechable" }\n`,
+      'utf8',
+    );
+    const findings = loadFindings(f);
+    expect(findings[0].verified).toEqual({ date: '2026-12-10', method: 'ejecutado en entorno desechable' });
+    const prepared = prepareDocument(pkg, doc, loadDocumentSource(doc.dir, doc.relDir)!, { findings, results: [] });
+    const t = prepared.parsed.blocks.find((b) => b.type === 'table');
+    expect(t && t.type === 'table' ? t.rows[0][3].raw : '').toContain('Verificado: 2026-12-10');
+
+    fs.writeFileSync(f, `- id: H-001\n  title: T\n  severity: low\n  where: x\n  found: { date: 2026-12-01 }\n  status: open\n  verified: { date: 2026-12-10 }\n`, 'utf8');
+    expect(() => loadFindings(f)).toThrow(FindingsError);
+  });
+
+  it('parse: lookup marker is hidden, level 5+ headings get a dedicated code, chapters count numbered ones only', () => {
+    const parsed = parseManual(
+      '# T\n\n## Índice\n\n## 1. A\n\n### 1.1 Consultar\n\nTipo: consulta\n\n**Pasos:**\n\n1. x\n\n##### Profundo\n\n## Anexo A\n',
+    );
+    const h = parsed.blocks.find((b) => b.type === 'heading' && b.text === '1.1 Consultar');
+    expect(h && h.type === 'heading' && h.lookup).toBe(true);
+    expect(JSON.stringify(parsed.blocks)).not.toContain('Tipo: consulta');
+    expect(parsed.problems.some((p) => p.code === 'heading-level-unsupported')).toBe(true);
+    expect(parsed.counts.chapters).toBe(1);
+  });
+});

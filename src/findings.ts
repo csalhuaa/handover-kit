@@ -45,6 +45,12 @@ export function createFindingSchema(locale: Locale) {
             .optional(),
         })
         .optional(),
+      verified: z
+        .object({
+          date: stringOrDateSchema,
+          method: z.string().min(1),
+        })
+        .optional(),
       note: z.string().optional(),
     })
     .superRefine((finding, ctx) => {

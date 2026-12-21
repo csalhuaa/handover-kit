@@ -21,8 +21,9 @@ const GOTO_TIMEOUT_MS = 30_000;
 const NETWORK_IDLE_TIMEOUT_MS = 5_000;
 const LOCATOR_TIMEOUT_MS = 10_000;
 const DEFAULT_WAIT_MS = 300;
+const DEFAULT_MASK_COLOR = '#9ca3af';
 const EXPECTED_RECIPE_SHAPE =
-  '{ role?: string, shots: Array<{ name: string, path: string, before?: (page) => Promise<void>, clip?: { locator: string, padding?: number }, mask?: string[], fullPage?: boolean, waitMs?: number }> }';
+  '{ role?: string, timeout?: number, maskColor?: string, shots: Array<{ name: string, path: string, before?: (page) => Promise<void>, clip?: { locator: string, padding?: number }, mask?: string[], fullPage?: boolean, waitMs?: number }> }';
 
 const shotClipSchema = z
   .object({
@@ -56,9 +57,20 @@ const captureShotSchema = z
 const captureRecipeSchema = z
   .object({
     role: z.string().min(1).optional(),
+    timeout: z.number().finite().positive().optional(),
+    maskColor: z.string().min(1).optional(),
     shots: z.array(captureShotSchema),
   })
   .strict();
+
+type RunnableShot = CaptureShot & { timeout?: number; maskColor?: string };
+
+type SessionEntries = Array<[string, string]>;
+
+interface RoleSession {
+  storageStatePath: string;
+  sessionStorage: { origin: string; entries: SessionEntries } | null;
+}
 
 interface LoadedRecipe {
   filePath: string;
@@ -220,9 +232,38 @@ async function waitForNetworkIdleSafe(page: Page): Promise<void> {
   });
 }
 
+async function addSessionInitScript(
+  context: BrowserContext,
+  session: RoleSession | undefined,
+): Promise<void> {
+  const ss = session?.sessionStorage;
+  if (!ss || ss.entries.length === 0) {
+    return;
+  }
+  await context.addInitScript(
+    (arg: { origin: string; entries: Array<[string, string]> }) => {
+      if (window.location.origin !== arg.origin) {
+        return;
+      }
+      for (const [key, value] of arg.entries) {
+        window.sessionStorage.setItem(key, value);
+      }
+    },
+    { origin: ss.origin, entries: ss.entries },
+  );
+}
+
+async function hasVisiblePasswordField(page: Page): Promise<boolean> {
+  try {
+    return await page.locator('input[type="password"]:visible').count().then((n) => n > 0);
+  } catch {
+    return false;
+  }
+}
+
 async function captureSingleShot(
   context: BrowserContext,
-  shot: CaptureShot,
+  shot: RunnableShot,
   baseUrl: string,
   viewport: { width: number; height: number },
   assetsDir: string,
@@ -231,6 +272,9 @@ async function captureSingleShot(
 
   const page = await context.newPage();
   try {
+    if (shot.timeout !== undefined) {
+      page.setDefaultTimeout(shot.timeout);
+    }
     const targetUrl = new URL(shot.path, baseUrl).toString();
     await page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: GOTO_TIMEOUT_MS });
     await waitForNetworkIdleSafe(page);
@@ -282,6 +326,7 @@ async function captureSingleShot(
       path: outputPath,
       fullPage,
       mask,
+      maskColor: shot.maskColor ?? DEFAULT_MASK_COLOR,
       clip,
       animations: 'disabled',
     });
@@ -307,7 +352,7 @@ export async function runRecapture(options: RecaptureOptions): Promise<Recapture
   const onlyRegex = only ? globToRegExp(only) : null;
 
   // Group filtered shots by role id (undefined = unauthenticated).
-  const shotsByRole = new Map<string | undefined, CaptureShot[]>();
+  const shotsByRole = new Map<string | undefined, RunnableShot[]>();
   for (const { recipe } of loadedRecipes) {
     if (roleFilter !== undefined && recipe.role !== roleFilter) {
       continue;
@@ -319,7 +364,9 @@ export async function runRecapture(options: RecaptureOptions): Promise<Recapture
     }
 
     const existing = shotsByRole.get(recipe.role) ?? [];
-    existing.push(...matchingShots);
+    existing.push(
+      ...matchingShots.map((shot) => ({ ...shot, timeout: recipe.timeout, maskColor: recipe.maskColor })),
+    );
     shotsByRole.set(recipe.role, existing);
   }
 
@@ -374,8 +421,9 @@ export async function runRecapture(options: RecaptureOptions): Promise<Recapture
 
   try {
     for (const [roleId, shots] of shotsByRole.entries()) {
-      let storageStatePath: string | undefined;
+      let session: RoleSession | undefined;
       const creds = roleId !== undefined ? roleCredentials.get(roleId) : undefined;
+      let loginError: string | undefined;
 
       if (roleId !== undefined && creds) {
         const loginContext = await browser.newContext({
@@ -384,32 +432,69 @@ export async function runRecapture(options: RecaptureOptions): Promise<Recapture
         });
         try {
           const loginPage = await loginContext.newPage();
+          let firstUrl: string | undefined;
+          loginPage.on('framenavigated', (frame) => {
+            if (!firstUrl && frame === loginPage.mainFrame() && frame.url() !== 'about:blank') {
+              firstUrl = frame.url();
+            }
+          });
           await loginFn!(loginPage, creds);
           await waitForNetworkIdleSafe(loginPage);
-          storageStatePath = path.join(tmpDir, `storage-${sanitizeFilenameSegment(roleId)}.json`);
-          await loginContext.storageState({ path: storageStatePath });
+
+          const origin = new URL(app.baseUrl).origin;
+          const storagePath = path.join(tmpDir, `storage-${sanitizeFilenameSegment(roleId)}.json`);
+          const state = await loginContext.storageState({ path: storagePath });
+          let sessionStorageData: RoleSession['sessionStorage'] = null;
+          try {
+            if (new URL(loginPage.url()).origin === origin) {
+              const entries = await loginPage.evaluate(() =>
+                Object.entries(window.sessionStorage) as Array<[string, string]>,
+              );
+              sessionStorageData = { origin, entries };
+            }
+          } catch {
+            // Page without accessible sessionStorage (about:blank, closed page).
+          }
+
+          const host = new URL(app.baseUrl).hostname;
+          const hasCookies = state.cookies.some((c) => c.domain.replace(/^\./, '') === host || host.endsWith(c.domain.replace(/^\./, '')));
+          const hasLocal = state.origins.some((o) => o.origin === origin && o.localStorage.length > 0);
+          const hasSession = (sessionStorageData?.entries.length ?? 0) > 0;
+          const stuckOnLogin =
+            firstUrl !== undefined && loginPage.url() === firstUrl && (await hasVisiblePasswordField(loginPage));
+
+          if ((!hasCookies && !hasLocal && !hasSession) || stuckOnLogin) {
+            loginError = getStrings(locale).recapture.loginNoSession(roleId);
+          } else {
+            session = { storageStatePath: storagePath, sessionStorage: sessionStorageData };
+          }
         } finally {
           await loginContext.close();
         }
       }
 
-      const context = await browser.newContext({
-        viewport: app.viewport,
-        baseURL: app.baseUrl,
-        storageState: storageStatePath,
-      });
-
-      try {
+      if (loginError) {
         for (const shot of shots) {
-          try {
-            await captureSingleShot(context, shot, app.baseUrl, app.viewport, assetsDir);
-            captured.push(shot.name);
-          } catch (err: unknown) {
-            failed.push({ name: shot.name, error: formatError(err) });
-          }
+          failed.push({ name: shot.name, error: loginError });
         }
-      } finally {
-        await context.close();
+        continue;
+      }
+
+      for (const shot of shots) {
+        const context = await browser.newContext({
+          viewport: app.viewport,
+          baseURL: app.baseUrl,
+          storageState: session?.storageStatePath,
+        });
+        try {
+          await addSessionInitScript(context, session);
+          await captureSingleShot(context, shot, app.baseUrl, app.viewport, assetsDir);
+          captured.push(shot.name);
+        } catch (err: unknown) {
+          failed.push({ name: shot.name, error: formatError(err) });
+        } finally {
+          await context.close();
+        }
       }
     }
   } finally {

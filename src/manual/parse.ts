@@ -46,7 +46,7 @@ export type BlockNode =
   | { type: 'toc'; line: number }
   | { type: 'list_of_figures'; line: number }
   | { type: 'list_of_tables'; line: number }
-  | { type: 'heading'; level: 2 | 3 | 4; text: string; anchor?: string; line: number }
+  | { type: 'heading'; level: 2 | 3 | 4; text: string; anchor?: string; /** Read-only procedure (marker `Tipo: consulta` / `Type: lookup` right after the heading). */ lookup?: boolean; line: number }
   | { type: 'paragraph'; inlines: InlineNode[]; line: number }
   | {
       type: 'list_item';
@@ -83,6 +83,8 @@ export type BlockNode =
 
 export interface ParseProblem {
   line: number;
+  /** Optional dedicated lint code (default: parse-warning). */
+  code?: string;
   message: string;
 }
 
@@ -103,6 +105,7 @@ export interface ParsedManual {
 }
 
 const META_RE = /^\*\*(.+?):\*\*\s*(.+)$/;
+const LOOKUP_MARKER_RE = /^(?:Tipo:\s*consulta|Type:\s*lookup)$/i;
 const HEADING_RE = /^(#{1,6})\s+(.*?)(?:\s*\{#([\w-]+)\})?$/;
 const NUM_LIST_RE = /^(\s*)(\d+)\.\s+(.*)$/;
 const BUL_LIST_RE = /^(\s*)[-*]\s+(.*)$/;
@@ -609,6 +612,15 @@ export function parseManual(markdown: string): ParsedManual {
       continue;
     }
 
+    if (paraBuf.length === 0 && LOOKUP_MARKER_RE.test(trimmed)) {
+      const prev = blocks[blocks.length - 1];
+      if (prev && prev.type === 'heading' && !prev.lookup) {
+        prev.lookup = true;
+        i++;
+        continue;
+      }
+    }
+
     const headingMatch = HEADING_RE.exec(trimmed);
     if (headingMatch) {
       flushPara();
@@ -638,6 +650,7 @@ export function parseManual(markdown: string): ParsedManual {
       } else {
         problems.push({
           line: lineNum,
+          ...(hashes >= 5 ? { code: 'heading-level-unsupported' } : {}),
           message: `Unsupported heading level ${hashes} ("${trimmed}"). Use ##, ###, or #### in body.`,
         });
       }
@@ -820,7 +833,8 @@ export function parseManual(markdown: string): ParsedManual {
   }
 
   const counts: ManualCounts = {
-    chapters: blocks.filter((b) => b.type === 'heading' && b.level === 2).length,
+    // Only numbered top-level chapters ("1. Intro"); indexes, annexes and front matter are not counted.
+    chapters: blocks.filter((b) => b.type === 'heading' && b.level === 2 && /^\d+(?:\.\d+)*\.?\s/.test(b.text.trim())).length,
     figures: blocks.filter((b) => b.type === 'figure').length,
     tables: blocks.filter((b) => b.type === 'table').length,
     callouts: blocks.filter((b) => b.type === 'callout').length,

@@ -214,7 +214,7 @@ describe('parseManual', () => {
     });
 
     expect(parsed.counts).toEqual({
-      chapters: 4,
+      chapters: 2,
       figures: 2,
       tables: 1,
       callouts: 4,
