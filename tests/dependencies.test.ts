@@ -770,3 +770,13 @@ exceptions:
     expect(xml).toContain('Approved internal fixture exception');
   });
 });
+
+describe('lookupPackagePurpose', () => {
+  it('prefers name@version over name', async () => {
+    const { lookupPackagePurpose } = await import('../src/dependencies.js');
+    const purposes = { react: 'UI', 'react@18.2.0': 'UI legado' };
+    expect(lookupPackagePurpose(purposes, 'react', '18.2.0')).toBe('UI legado');
+    expect(lookupPackagePurpose(purposes, 'react', '19.0.0')).toBe('UI');
+    expect(lookupPackagePurpose(purposes, 'vue', '3.0.0')).toBeUndefined();
+  });
+});

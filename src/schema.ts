@@ -521,7 +521,7 @@ export async function extractSchema(options: ExtractSchemaOptions): Promise<{ ou
       engine: 'postgres',
       method: engine === 'url' ? 'url' : engine === 'docker' ? 'container' : 'pglite',
       migrate: cfg.migrate ?? null,
-      serverVersion: catalog.serverVersion,
+      serverVersion: cfg.serverVersion ?? catalog.serverVersion,
     },
     commit: git.commit,
     dirty: git.dirty,

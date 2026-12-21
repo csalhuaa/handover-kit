@@ -238,4 +238,58 @@ fs.writeFileSync(report, '<testsuite tests="1" failures="0"><testcase name="a"/>
       process.env.PATH = savedPath;
     }
   });
+  it('creates the report parent directory before running and hints at --cwd when the report is missing', async () => {
+    const { repoDir, pkgDir } = setup();
+    const probe = path.join(mkTemp('handover-tcmd-probe-'), 'probe.mjs');
+    fs.writeFileSync(
+      probe,
+      `import fs from 'node:fs';
+import path from 'node:path';
+const report = process.argv[2];
+if (!fs.existsSync(path.dirname(report))) { console.error('parent missing'); process.exit(3); }
+`,
+      'utf8',
+    );
+    const cap = capture();
+    const code = await runCli(
+      ['test', 'unit', '--report', 'deep/er/junit.xml', '--dir', pkgDir, '--', 'node', probe, 'deep/er/junit.xml'],
+      { io: cap.io },
+    );
+    expect(code).toBe(1);
+    expect(fs.existsSync(path.join(repoDir, 'deep', 'er'))).toBe(true);
+    expect(cap.err.join('\n')).toContain('--cwd');
+  });
+
+  it('flags suites that could not run as failures with a warning', async () => {
+    const { pkgDir } = setup();
+    const report = path.join(mkTemp('handover-tcmd-jest-'), 'jest.json');
+    const broken = (n: string) => ({
+      name: n,
+      status: 'failed',
+      assertionResults: [],
+      message: 'Cannot find module ./x',
+    });
+    fs.writeFileSync(
+      report,
+      JSON.stringify({
+        numTotalTests: 5,
+        numPassedTests: 5,
+        numFailedTests: 0,
+        numPendingTests: 0,
+        numTotalTestSuites: 9,
+        numFailedTestSuites: 8,
+        numRuntimeErrorTestSuites: 8,
+        testResults: [
+          { name: 'ok', status: 'passed', assertionResults: [{ status: 'passed' }] },
+          ...Array.from({ length: 8 }, (_, i) => broken(`b${i}`)),
+        ],
+      }),
+      'utf8',
+    );
+    const cap = capture();
+    expect(await runCli(['results', 'import', 'jest', report, '--dir', pkgDir], { io: cap.io })).toBe(0);
+    const stored = JSON.parse(fs.readFileSync(path.join(pkgDir, 'results', 'jest.json'), 'utf8'));
+    expect(stored).toMatchObject({ total: 13, passed: 5, failed: 8, suiteErrors: 8 });
+    expect(cap.out.join('\n')).toContain('8 suites de pruebas no pudieron ejecutarse');
+  });
 });

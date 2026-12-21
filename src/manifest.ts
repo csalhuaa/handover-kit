@@ -231,6 +231,8 @@ export const schemaConfigSchema = z.object({
   urlEnv: z.string().min(1).optional(),
   /** Schemas to read. */
   schemas: z.array(z.string().min(1)).min(1).default(['public']),
+  /** Server version to record instead of the one reported by the extraction engine (PGlite reports its own). */
+  serverVersion: z.string().min(1).optional(),
   /** Tables to leave out (migration bookkeeping, for example). */
   excludeTables: z.array(z.string().min(1)).default([]),
   /** Extra env vars for the migration command; values may use {host} {port} {user} {password} {database} {url}. */
@@ -317,10 +319,15 @@ function createDeliverySchema(locale: Locale) {
     client: z.object({
       organization: z.string().min(1),
       representative: personRefSchema.optional(),
+      /** Tax identifier of the organization (shown in [[PARTES]]). */
+      taxId: z.string().min(1).optional(),
+      address: z.string().min(1).optional(),
     }),
     approver: personRefSchema.optional(),
     provider: z.object({
       name: z.string().min(1),
+      taxId: z.string().min(1).optional(),
+      address: z.string().min(1).optional(),
       members: z
         .array(z.string({ invalid_type_error: m.providerMembersFormat }).min(1), {
           invalid_type_error: m.providerMembersFormat,

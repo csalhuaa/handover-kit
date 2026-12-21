@@ -345,7 +345,7 @@ export async function runSync(options: SyncOptions): Promise<number> {
     }
     for (const r of results) {
       const resolved = resolveCommit(repoDir, r.commit) ?? r.commit.toLowerCase();
-      if (delivered && resolved !== delivered) {
+      if (delivered && resolved !== delivered && !sameCodeTree(repoDir, resolved, delivered, packageDir)) {
         options.warn(
           t.staleResult(r.name, r.commit.slice(0, 7), delivered.slice(0, 7), `handover results import ${r.name} <archivo>`),
         );

@@ -482,6 +482,18 @@ describe('computeTableColumnWidthsTwips', () => {
   });
 });
 
+describe('test-results table widths', () => {
+  it('fits the eight-column PRUEBAS table in the text width without squeezing the date column', () => {
+    const cell = (text: string) => ({ raw: text, inlines: [{ type: 'text' as const, text }] });
+    const headers = ['Conjunto', 'Archivos', 'Total', 'Aprobadas', 'Fallidas', 'Omitidas', 'Commit', 'Fecha'].map(cell);
+    const twipsToCm = (t: number) => t / 566.929133858;
+    const rows = [['backend-integration-tests', '9', '120', '118', '2', '0', 'abc1234', '20/12/2026'].map(cell)];
+    const widthsCm = computeTableColumnWidthsTwips(headers, rows).map(twipsToCm);
+    expect(widthsCm.reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(16.01);
+    expect(widthsCm[7]).toBeGreaterThanOrEqual(2.3);
+  });
+});
+
 describe('renderDocx with brand.referenceDoc', () => {
   it('reuses reference .docx styles, page size, and margins without overriding them', async () => {
     const tmpDir = makeTempDir();

@@ -7,7 +7,7 @@ export type InlineNode =
   | { type: 'text'; text: string }
   | { type: 'bold'; text: string }
   | { type: 'italic'; text: string }
-  | { type: 'code'; text: string }
+  | { type: 'code'; text: string; bold?: boolean; italic?: boolean }
   | { type: 'link'; text: string; url: string };
 
 export interface FigureCrop {
@@ -38,6 +38,8 @@ export interface CoverData {
 export interface TableCellNode {
   raw: string;
   inlines: InlineNode[];
+  /** Never insert break opportunities inside identifiers of this cell (role names). */
+  noBreak?: boolean;
 }
 
 export type BlockNode =
@@ -202,6 +204,26 @@ function matchLink(text: string, start: number): { label: string; url: string; e
   return { label, url, end: closeParen + 1 };
 }
 
+/** `\{{` inside code renders as a literal `{{` (for example Docker's `{{.Names}}`). */
+function unescapeBraces(text: string): string {
+  return text.replace(/\\\{\{/g, '{{');
+}
+
+/** Splits emphasized text so `code` spans inside it stay code (bold/italic code) instead of showing literal backticks. */
+function emphasisNodes(inner: string, kind: 'bold' | 'italic'): InlineNode[] {
+  const out: InlineNode[] = [];
+  const re = /`([^`]+)`/g;
+  let last = 0;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(inner)) !== null) {
+    if (m.index > last) out.push({ type: kind, text: unescapeAsterisks(inner.slice(last, m.index)) });
+    out.push({ type: 'code', text: unescapeBraces(m[1]), ...(kind === 'bold' ? { bold: true } : { italic: true }) });
+    last = m.index + m[0].length;
+  }
+  if (last < inner.length) out.push({ type: kind, text: unescapeAsterisks(inner.slice(last)) });
+  return out.length > 0 ? out : [{ type: kind, text: unescapeAsterisks(inner) }];
+}
+
 export function parseInline(text: string): InlineNode[] {
   const nodes: InlineNode[] = [];
   let textBuf = '';
@@ -229,7 +251,7 @@ export function parseInline(text: string): InlineNode[] {
       const closeTick = text.indexOf('`', i + 1);
       if (closeTick !== -1) {
         flushText();
-        nodes.push({ type: 'code', text: text.slice(i + 1, closeTick) });
+        nodes.push({ type: 'code', text: unescapeBraces(text.slice(i + 1, closeTick)) });
         i = closeTick + 1;
         continue;
       }
@@ -262,7 +284,7 @@ export function parseInline(text: string): InlineNode[] {
         const closeIdx = findClosingAsterisks(text, i + 2, 2);
         if (closeIdx !== -1 && closeIdx > i + 2) {
           flushText();
-          nodes.push({ type: 'bold', text: unescapeAsterisks(text.slice(i + 2, closeIdx)) });
+          nodes.push(...emphasisNodes(text.slice(i + 2, closeIdx), 'bold'));
           i = closeIdx + 2;
           continue;
         }
@@ -272,7 +294,7 @@ export function parseInline(text: string): InlineNode[] {
         const closeIdx = findClosingAsterisks(text, i + 1, 1);
         if (closeIdx !== -1 && closeIdx > i + 1) {
           flushText();
-          nodes.push({ type: 'italic', text: unescapeAsterisks(text.slice(i + 1, closeIdx)) });
+          nodes.push(...emphasisNodes(text.slice(i + 1, closeIdx), 'italic'));
           i = closeIdx + 1;
           continue;
         }
@@ -552,7 +574,7 @@ export function parseManual(markdown: string): ParsedManual {
       const fenceChar = fenceMarker[0];
       const fenceLen = fenceMarker.length;
       const closeFenceRe = new RegExp(`^${fenceChar}{${fenceLen},}\\s*$`);
-      const language = trimmed.slice(fenceLen).trim() || undefined;
+      const language = trimmed.slice(fenceLen).trim().split(/\s+/)[0] || undefined;
       const codeLines: string[] = [];
       const startLine = lineNum;
       i++;

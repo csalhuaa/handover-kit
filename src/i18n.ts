@@ -104,7 +104,8 @@ export interface ResultsStrings {
   testCommandRequired: string;
   testReportRequired: string;
   testDirtyTree: (files: string[]) => string;
-  testReportMissing: (report: string, exitCode: number | null) => string;
+  testReportMissing: (report: string, exitCode: number | null, cwd: string) => string;
+  suiteErrorsWarning: (count: number) => string;
   testHeadChanged: (before: string, after: string) => string;
   testStarting: (command: string, cwd: string) => string;
   testNonZeroExit: (exitCode: number) => string;
@@ -194,6 +195,7 @@ export interface BlocksStrings {
   emptyBlock: string;
   depsKindTransitiveDev: string;
   defaultClientRole: string;
+  taxIdLabel: string;
   defaultProviderRole: string;
   errors: {
     unknownBlock: (raw: string) => string;
@@ -209,6 +211,7 @@ export interface BlocksStrings {
   };
   schema: {
     summaryCaption: string;
+    pgliteNote: (serverVersion: string) => string;
     summaryHeaders: [string, string];
     summaryRows: { tables: string; columns: string; foreignKeys: string; checks: string; indexes: string; triggers: string; functions: string };
     columnsCaption: (table: string) => string;
@@ -252,7 +255,7 @@ export interface CheckStrings {
   depsNotesInvalid: (details: string) => string;
   depsMissingPurpose: (pkgName: string, version: string) => string;
   depsAttentionLicense: (pkgName: string, version: string, license: string) => string;
-  depsNoAssertion: (pkgName: string, version: string) => string;
+  depsNoAssertion: (workspace: string, count: number, names: string[]) => string;
   schemaUndescribed: (table: string, count: number, columns: string[]) => string;
   schemaNoteUnknownTable: (table: string) => string;
   schemaNoteAmbiguousTable: (table: string) => string;
@@ -463,6 +466,8 @@ export interface DiagramsStrings {
   rendered: (name: string) => string;
   cached: (name: string) => string;
   noDiagrams: string;
+  orphaned: (paths: string[]) => string;
+  pruned: (count: number) => string;
   summary: (rendered: number, cached: number, problems: number) => string;
   checkStale: (name: string) => string;
   checkMissing: (name: string) => string;
@@ -664,8 +669,10 @@ const STRINGS: Record<Locale, I18nStrings> = {
         'Falta --report <archivo>: el comando de pruebas debe escribir un informe JUnit/Vitest/Jest/Playwright y se indica aquí su ruta.',
       testDirtyTree: (files) =>
         `El árbol de trabajo tiene cambios fuera de docs/handover${files.length > 0 ? `: ${files.join(', ')}` : ''}. Confirme los cambios para que las pruebas queden atadas a un commit, o use --allow-dirty (el resultado quedará marcado como dirty).`,
-      testReportMissing: (report, exitCode) =>
-        `El comando terminó${exitCode === null ? '' : ` con código ${exitCode}`} sin generar el informe ${report}. Revise que el comando escriba el informe en esa ruta.`,
+      testReportMissing: (report, exitCode, cwd) =>
+        `El comando terminó${exitCode === null ? '' : ` con código ${exitCode}`} sin generar el informe ${report}. Revise que el comando escriba el informe en esa ruta. --report se resuelve respecto a --cwd (o a la raíz del repositorio); aquí es ${cwd}. Si el informe se escribe en otro directorio, use --cwd <dir>.`,
+      suiteErrorsWarning: (count) =>
+        `${count} ${count === 1 ? 'suite de pruebas no pudo ejecutarse' : 'suites de pruebas no pudieron ejecutarse'} (error al cargarlas, por ejemplo un módulo inexistente); se cuentan como fallos. Revise la salida del comando.`,
       testHeadChanged: (before, after) =>
         `HEAD cambió durante la ejecución de las pruebas (${before} -> ${after}); no se registra el resultado.`,
       testStarting: (command, cwd) => `Ejecutando pruebas: ${command} (en ${cwd})`,
@@ -765,6 +772,7 @@ const STRINGS: Record<Locale, I18nStrings> = {
       emptyBlock: 'Sin registros',
       depsKindTransitiveDev: 'Transitiva (dev)',
       defaultClientRole: 'Representante del cliente',
+      taxIdLabel: 'ID fiscal',
       defaultProviderRole: 'Proveedor',
       errors: {
         unknownBlock: (raw) =>
@@ -788,6 +796,8 @@ const STRINGS: Record<Locale, I18nStrings> = {
       },
       schema: {
         summaryCaption: 'Resumen del esquema',
+      pgliteNote: (v) =>
+        `El esquema se extrajo con PGlite (PostgreSQL embebido, versión ${v}), no con el servidor de producción: la versión real del servidor puede diferir. Puede declararla con schema.serverVersion en handover.yaml.`,
         summaryHeaders: ['Concepto', 'Cantidad'],
         summaryRows: {
           tables: 'Tablas',
@@ -858,8 +868,8 @@ const STRINGS: Record<Locale, I18nStrings> = {
         `La dependencia directa de producción "${pkgName}" (${version}) no tiene propósito en docs/handover/notes/dependencies.yaml.`,
       depsAttentionLicense: (pkgName, version, license) =>
         `La dependencia "${pkgName}" (${version}) tiene licencia de atención "${license}" sin justificación en docs/handover/notes/dependencies.yaml.`,
-      depsNoAssertion: (pkgName, version) =>
-        `La dependencia de producción "${pkgName}" (${version}) tiene licencia indeterminada (NOASSERTION).`,
+      depsNoAssertion: (workspace, count, names) =>
+        `${count} dependencia(s) de producción de "${workspace}" tienen licencia indeterminada (NOASSERTION): ${names.join(', ')}${count > names.length ? '…' : ''}. Instale las dependencias (pnpm install / npm ci / yarn install) y vuelva a ejecutar handover sync, o declare la licencia en notes/dependencies.yaml.`,
       schemaUndescribed: (table, count, columns) =>
         `La tabla "${table}" tiene ${count} columna(s) sin descripción: ${columns.slice(0, 5).join(', ')}${columns.length > 5 ? '…' : ''}. Descríbalas en docs/handover/notes/schema.yaml o márquelas en undocumented.`,
       apiMissing:
@@ -973,7 +983,7 @@ const STRINGS: Record<Locale, I18nStrings> = {
         multilineVariableValue: (varPath) =>
           `La variable "{{${varPath}}}" contiene saltos de línea y no puede usarse en línea.`,
         variableInCode: (varPath) =>
-          `La variable "{{${varPath}}}" está dentro de código en línea y se mantendrá literal. Quite las comillas invertidas si desea reemplazarla o escápela como "\\{{${varPath}}}" si es intencional.`,
+          `La variable "{{${varPath}}}" está dentro de código en línea y se mantendrá literal. Quite las comillas invertidas o use un bloque de código con "vars" (\`\`\`text vars) si desea reemplazarla; escápela como "\\{{${varPath}}}" (se muestra como "{{") si el literal es intencional.`,
         templatePlaceholder: (placeholder) =>
           `Marcador de plantilla sin completar: "${placeholder}". Reemplácelo con el valor real antes de entregar el manual.`,
         groupedTemplatePlaceholders: (count, examples) =>
@@ -1020,6 +1030,9 @@ const STRINGS: Record<Locale, I18nStrings> = {
       rendered: (name) => `generado  ${name}`,
       cached: (name) => `vigente   ${name}`,
       noDiagrams: 'No hay diagramas (.mmd/.drawio) en el paquete.',
+      orphaned: (paths) =>
+        `Diagramas ER huérfanos (ya no se generan y ningún documento los usa): ${paths.join(', ')}. Elimínelos o ejecute "handover diagrams --prune".`,
+      pruned: (count) => `Eliminados ${count} diagrama(s) huérfano(s) (fuente, PNG y sidecar).`,
       summary: (rendered, cached, problems) =>
         `Diagramas: ${rendered} generado(s), ${cached} vigente(s), ${problems} con problemas.`,
       checkStale: (name) =>
@@ -1239,7 +1252,7 @@ Comandos:
   lint [<tipo>] [--dir docs/handover] [--refs] [--verbose]  Valida documento(s), variables, imágenes y estructura
   build [<tipo>] [--all] [--dir docs/handover] [--out <ruta>] [--no-pdf]
                                                             Compila documento(s) a Word (.docx) y PDF
-  diagrams [--dir docs/handover] [--force]                  Genera las imágenes de los diagramas (.mmd/.drawio) desactualizados
+  diagrams [--dir docs/handover] [--force] [--prune]          Genera las imágenes de los diagramas (.mmd/.drawio) desactualizados
   recapture [<tipo>] [--dir docs/handover] [--only <glob>] [--role <id>] [--headed]
                                                             Ejecuta las recetas de captura
   results import <nombre> <archivo> [--commit <sha>] [--dir docs/handover]
@@ -1382,8 +1395,10 @@ Comandos:
         'Missing --report <file>: the test command must write a JUnit/Vitest/Jest/Playwright report and its path is given here.',
       testDirtyTree: (files) =>
         `The working tree has changes outside docs/handover${files.length > 0 ? `: ${files.join(', ')}` : ''}. Commit them so the tests are tied to a commit, or use --allow-dirty (the result will be marked dirty).`,
-      testReportMissing: (report, exitCode) =>
-        `The command finished${exitCode === null ? '' : ` with exit code ${exitCode}`} without writing the report ${report}. Check that it writes the report at that path.`,
+      testReportMissing: (report, exitCode, cwd) =>
+        `The command finished${exitCode === null ? '' : ` with exit code ${exitCode}`} without writing the report ${report}. Check that it writes the report at that path. --report is resolved relative to --cwd (or the repository root); here that is ${cwd}. If the report is written elsewhere, use --cwd <dir>.`,
+      suiteErrorsWarning: (count) =>
+        `${count} test ${count === 1 ? 'suite' : 'suites'} could not run (load error, for example a missing module); counted as failures. Check the command output.`,
       testHeadChanged: (before, after) =>
         `HEAD changed while the tests ran (${before} -> ${after}); the result is not recorded.`,
       testStarting: (command, cwd) => `Running tests: ${command} (in ${cwd})`,
@@ -1483,6 +1498,7 @@ Comandos:
       emptyBlock: 'No entries',
       depsKindTransitiveDev: 'Transitive (dev)',
       defaultClientRole: 'Client representative',
+      taxIdLabel: 'Tax ID',
       defaultProviderRole: 'Provider',
       errors: {
         unknownBlock: (raw) =>
@@ -1506,6 +1522,8 @@ Comandos:
       },
       schema: {
         summaryCaption: 'Schema summary',
+      pgliteNote: (v) =>
+        `The schema was extracted with PGlite (embedded PostgreSQL, version ${v}), not with the production server: the real server version may differ. You can declare it with schema.serverVersion in handover.yaml.`,
         summaryHeaders: ['Item', 'Count'],
         summaryRows: {
           tables: 'Tables',
@@ -1576,8 +1594,8 @@ Comandos:
         `Direct production dependency "${pkgName}" (${version}) is missing a purpose in docs/handover/notes/dependencies.yaml.`,
       depsAttentionLicense: (pkgName, version, license) =>
         `Dependency "${pkgName}" (${version}) uses attention license "${license}" without justification in docs/handover/notes/dependencies.yaml.`,
-      depsNoAssertion: (pkgName, version) =>
-        `Production dependency "${pkgName}" (${version}) has an undetermined license (NOASSERTION).`,
+      depsNoAssertion: (workspace, count, names) =>
+        `${count} production ${count === 1 ? 'dependency' : 'dependencies'} of "${workspace}" ${count === 1 ? 'has' : 'have'} an undetermined license (NOASSERTION): ${names.join(', ')}${count > names.length ? '…' : ''}. Install the dependencies (pnpm install / npm ci / yarn install) and re-run handover sync, or declare the license in notes/dependencies.yaml.`,
       schemaUndescribed: (table, count, columns) =>
         `Table "${table}" has ${count} column(s) without a description: ${columns.slice(0, 5).join(', ')}${columns.length > 5 ? '…' : ''}. Describe them in docs/handover/notes/schema.yaml or list them in undocumented.`,
       apiMissing:
@@ -1691,7 +1709,7 @@ Comandos:
         multilineVariableValue: (varPath) =>
           `Variable "{{${varPath}}}" contains line breaks and cannot be used inline.`,
         variableInCode: (varPath) =>
-          `Variable "{{${varPath}}}" is inside an inline code span and will be kept verbatim. Remove the backticks to resolve it, or escape it as "\\{{${varPath}}}" if intentional.`,
+          `Variable "{{${varPath}}}" is inside an inline code span and will be kept verbatim. Remove the backticks or use a code block marked "vars" (\`\`\`text vars) to resolve it; escape it as "\\{{${varPath}}}" (shown as "{{") if the literal is intentional.`,
         templatePlaceholder: (placeholder) =>
           `Unfilled template placeholder: "${placeholder}". Replace it with the real value before delivering the manual.`,
         groupedTemplatePlaceholders: (count, examples) =>
@@ -1738,6 +1756,9 @@ Comandos:
       rendered: (name) => `rendered  ${name}`,
       cached: (name) => `current   ${name}`,
       noDiagrams: 'There are no diagrams (.mmd/.drawio) in the package.',
+      orphaned: (paths) =>
+        `Orphaned ER diagrams (no longer generated and not used by any document): ${paths.join(', ')}. Delete them or run "handover diagrams --prune".`,
+      pruned: (count) => `Deleted ${count} orphaned diagram(s) (source, PNG and sidecar).`,
       summary: (rendered, cached, problems) =>
         `Diagrams: ${rendered} rendered, ${cached} current, ${problems} with problems.`,
       checkStale: (name) =>
@@ -1957,7 +1978,7 @@ Commands:
   lint [<type>] [--dir docs/handover] [--refs] [--verbose]  Validate document(s), variables, images, and structure
   build [<type>] [--all] [--dir docs/handover] [--out <path>] [--no-pdf]
                                                             Compile document(s) to Word (.docx) and PDF
-  diagrams [--dir docs/handover] [--force]                  Render the images of outdated diagrams (.mmd/.drawio)
+  diagrams [--dir docs/handover] [--force] [--prune]          Render the images of outdated diagrams (.mmd/.drawio)
   recapture [<type>] [--dir docs/handover] [--only <glob>] [--role <id>] [--headed]
                                                             Run Playwright capture recipes
   results import <name> <file> [--commit <sha>] [--dir docs/handover]

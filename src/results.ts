@@ -22,6 +22,8 @@ export const storedTestResultSchema = z.object({
   skipped: z.number().int().nonnegative(),
   files: z.number().int().nonnegative().optional(),
   durationMs: z.number().int().nonnegative().optional(),
+  /** Test suites that could not run at all (syntax error, missing module...); each one is counted as a failure. */
+  suiteErrors: z.number().int().positive().optional(),
   commit: z.string().min(1),
   dirty: z.boolean(),
   dirtyFiles: z.array(z.string()).max(20).optional(),
@@ -45,6 +47,7 @@ export interface ParsedTestCounts {
   skipped: number;
   files?: number;
   durationMs?: number;
+  suiteErrors?: number;
 }
 
 export class ResultsError extends Error {
@@ -309,6 +312,29 @@ function computeSuiteDurationMs(obj: Record<string, unknown>): number | undefine
   return undefined;
 }
 
+/** Counts Jest/Vitest suites that failed to load: no assertions at all plus an error message (a bare failed status is not enough). */
+function countBrokenSuites(raw: Record<string, unknown>): number {
+  let fromResults = 0;
+  if (Array.isArray(raw.testResults)) {
+    for (const item of raw.testResults) {
+      if (!isRecord(item)) continue;
+      const assertions = Array.isArray(item.assertionResults) ? item.assertionResults.length : 0;
+      if (assertions > 0) continue;
+      const hasExecError = isRecord(item.testExecError) || item.testExecError === true;
+      const hasMessage = typeof item.message === 'string' && item.message.trim() !== '';
+      const hasFailure = typeof item.failureMessage === 'string' && item.failureMessage.trim() !== '';
+      if (hasExecError || hasFailure || (hasMessage && item.status !== 'passed')) {
+        fromResults++;
+      }
+    }
+  }
+  const runtime =
+    typeof raw.numRuntimeErrorTestSuites === 'number' && raw.numRuntimeErrorTestSuites > 0
+      ? Math.round(raw.numRuntimeErrorTestSuites)
+      : 0;
+  return Math.max(fromResults, runtime);
+}
+
 function parseJsonResults(content: string, sourceFile: string, locale: Locale): ParsedTestCounts {
   let raw: unknown;
   try {
@@ -373,9 +399,10 @@ function parseJsonResults(content: string, sourceFile: string, locale: Locale): 
         ? 'vitest'
         : 'jest';
 
-    const total = Math.max(0, Math.round(raw.numTotalTests));
+    const suiteErrors = countBrokenSuites(raw);
+    const total = Math.max(0, Math.round(raw.numTotalTests)) + suiteErrors;
     const passed = Math.max(0, Math.round(raw.numPassedTests));
-    const failed = Math.max(0, Math.round(raw.numFailedTests));
+    const failed = Math.max(0, Math.round(raw.numFailedTests)) + suiteErrors;
     const pending = Math.max(0, Math.round(raw.numPendingTests));
     const todo =
       typeof raw.numTodoTests === 'number' ? Math.max(0, Math.round(raw.numTodoTests)) : 0;
@@ -396,6 +423,7 @@ function parseJsonResults(content: string, sourceFile: string, locale: Locale): 
       skipped,
       ...(files !== undefined ? { files } : {}),
       ...(durationMs !== undefined ? { durationMs } : {}),
+      ...(suiteErrors > 0 ? { suiteErrors } : {}),
     };
   }
 
@@ -502,6 +530,7 @@ export function importTestResults(
     skipped: counts.skipped,
     ...(counts.files !== undefined ? { files: counts.files } : {}),
     ...(counts.durationMs !== undefined ? { durationMs: counts.durationMs } : {}),
+    ...(counts.suiteErrors ? { suiteErrors: counts.suiteErrors } : {}),
     commit: git.commit,
     dirty: git.dirty,
     ...(git.dirtyFiles && git.dirtyFiles.length > 0 ? { dirtyFiles: git.dirtyFiles } : {}),
@@ -703,6 +732,8 @@ export async function runTestCommand(options: RunTestCommandOptions): Promise<Ru
   const commandLine = formatCommandLine(options.command);
   options.onStart?.(commandLine, cwd);
 
+  fs.mkdirSync(path.dirname(reportPath), { recursive: true });
+
   const started = Date.now();
   const startedAt = new Date(started).toISOString();
   const run = await runCommand(options.command, cwd);
@@ -714,7 +745,7 @@ export async function runTestCommand(options: RunTestCommandOptions): Promise<Ru
     fs.existsSync(reportPath) &&
     fs.statSync(reportPath).isFile() &&
     fs.statSync(reportPath).mtimeMs >= started - 2000;
-  if (!fresh) throw new ResultsError(rStrings.testReportMissing(reportPath, run.exitCode));
+  if (!fresh) throw new ResultsError(rStrings.testReportMissing(reportPath, run.exitCode, cwd));
 
   const after = readGitInfo(repoDir, locale).commit;
   if (after !== git.commit) {

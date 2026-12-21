@@ -61,6 +61,15 @@ export const dependenciesNotesSchema = z.object({
 
 export type DependenciesNotes = z.infer<typeof dependenciesNotesSchema>;
 
+/** Purpose of a package: a `name@version` key takes precedence over a plain `name` key. */
+export function lookupPackagePurpose(
+  purposes: Record<string, string>,
+  name: string,
+  version: string,
+): string | undefined {
+  return purposes[`${name}@${version}`]?.trim() || purposes[name]?.trim() || undefined;
+}
+
 export class DependenciesError extends Error {
   constructor(message: string) {
     super(message);

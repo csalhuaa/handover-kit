@@ -9,6 +9,7 @@ import {
   applyGeneratedCover,
   buildVariableContext,
   loadDocumentSource,
+  prepareDocument,
   resolveDataBlocks,
   resolveVariables,
   type VariableIssue,
@@ -530,6 +531,54 @@ describe('variables, blocks, docx rendering, and status', () => {
     expect(errors[0].file).toBe('documents/acta-entrega/02-error.md');
     expect(errors[0].line).toBe(2);
     expect(errors[0].path).toBe('results.desconocido.total');
+  });
+
+  it('resolves variables only in code blocks marked vars (inline \\{{ is unescaped later by the parser)', () => {
+    const dir = makeTempDir();
+    fs.writeFileSync(path.join(dir, 'handover.yaml'), buildManifest('es', dir, 'abcdef1234567'), 'utf8');
+    const pkg = loadPackage(dir);
+    const doc = pkg.documents[1];
+    fs.mkdirSync(doc.dir, { recursive: true });
+    fs.writeFileSync(
+      path.join(doc.dir, '01-codigo.md'),
+      [
+        '```text vars',
+        'git checkout {{source.commit}} `x` \\{{.Names}}',
+        '```',
+        '',
+        '```text',
+        'literal {{source.commit}}',
+        '```',
+        '',
+        'Docker: `docker ps --format \\{{.Names}}` y `{{source.commit}}`.',
+      ].join('\n'),
+      'utf8',
+    );
+    const source = loadDocumentSource(doc.dir, doc.relDir)!;
+    const context = buildVariableContext(pkg, doc, [], []);
+    const { markdown, errors } = resolveVariables(source, context, 'es');
+    expect(errors).toEqual([]);
+    expect(markdown).toContain('git checkout abcdef1234567 `x` {{.Names}}');
+    expect(markdown).toContain('literal {{source.commit}}');
+    expect(markdown).toContain('`docker ps --format \\{{.Names}}` y `{{source.commit}}`');
+  });
+
+  it('shows client and provider tax data under the party name in [[PARTES]]', () => {
+    const dir = makeTempDir();
+    const yaml = buildManifest('es', dir, 'abcdef1234567')
+      .replace('organization: "GRUTA S.A.C."', 'organization: "GRUTA S.A.C."\n    taxId: "20123456789"\n    address: "Av. Lima 123"')
+      .replace('name: "Equipo Handover"', 'name: "Equipo Handover"\n    taxId: "20999999999"');
+    fs.writeFileSync(path.join(dir, 'handover.yaml'), yaml, 'utf8');
+    const pkg = loadPackage(dir);
+    const doc = pkg.documents[1];
+    fs.mkdirSync(doc.dir, { recursive: true });
+    fs.writeFileSync(path.join(doc.dir, '01-partes.md'), '# Acta\n\n## 1. Partes\n\n[[PARTES]]\n', 'utf8');
+    const prepared = prepareDocument(pkg, doc, loadDocumentSource(doc.dir, doc.relDir)!, { findings: [], results: [] });
+    const t = prepared.parsed.blocks.find((b) => b.type === 'table');
+    const first = t && t.type === 'table' ? t.rows.map((r) => r[0].raw) : [];
+    expect(first[0]).toBe('GRUTA S.A.C.\nID fiscal: 20123456789\nAv. Lima 123');
+    expect(first[1]).toBe('Equipo Handover\nID fiscal: 20999999999');
+    expect(first[2]).toBe('Equipo Handover');
   });
 
   it('reports unknown block and invalid filter argument with file:line in multi-file documents', () => {
