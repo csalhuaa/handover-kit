@@ -1569,7 +1569,8 @@ Comandos:
   ui [--dir docs/handover] [--port <n>] [--no-open]         Abre la interfaz web local del paquete
   review list [--open] [--json] [--dir docs/handover]       Lista las notas de review.yaml
   review resolve <id> --note "<texto>" [--dir docs/handover] Marca una nota de review.yaml como resuelta
-  doctor [--dir docs/handover] [--json]                     Comprueba el entorno (Node, PDF, Chromium, Docker, git)`,
+  doctor [--dir docs/handover] [--json]                     Comprueba el entorno (Node, PDF, Chromium, Docker, git)
+  guide [<tema>]                                            Guías de casos poco comunes para agentes (sin tema: lista los temas)`,
     },
   },
   en: {
@@ -2471,7 +2472,8 @@ Commands:
   ui [--dir docs/handover] [--port <n>] [--no-open]         Open the local web interface for the package
   review list [--open] [--json] [--dir docs/handover]       List notes in review.yaml
   review resolve <id> --note "<note>" [--dir docs/handover] Mark a review.yaml note as resolved
-  doctor [--dir docs/handover] [--json]                     Check the environment (Node, PDF, Chromium, Docker, git)`,
+  doctor [--dir docs/handover] [--json]                     Check the environment (Node, PDF, Chromium, Docker, git)
+  guide [<topic>]                                           Guides for uncommon cases, written for agents (no topic: list them)`,
     },
   },
 };

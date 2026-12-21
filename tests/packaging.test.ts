@@ -64,8 +64,8 @@ describe('packaging & plugin metadata', () => {
     }
   });
 
-  it('includes dist, templates, and skills in package.json files', () => {
-    expect(pkg.files).toEqual(expect.arrayContaining(['dist', 'templates', 'skills']));
+  it('includes dist, templates, skills and guide in package.json files', () => {
+    expect(pkg.files).toEqual(expect.arrayContaining(['dist', 'templates', 'skills', 'guide']));
   });
 
   it('points bin.handover to an existing built file when dist is present', () => {

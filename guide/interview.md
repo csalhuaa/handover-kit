@@ -1,0 +1,17 @@
+---
+description: The one-round interview that fills delivery in handover.yaml (product, client, provider, contacts, environments, deliverables, documents)
+---
+
+# Interview for the whole package
+
+Ask only what the repository cannot tell you, in a single round, and fill in `delivery:` in `handover.yaml`:
+
+- Product: the official name the client uses, and the version being delivered.
+- Client: organization, legal representative with their role, and who approves the documents.
+- Provider: team name and members (they appear in the signatures).
+- Contacts after delivery: support, administrator, escalation.
+- Environments that are delivered (URLs) and the delivery date.
+- Technical deliverables besides the documents: source code, built application, database, credentials handed over through a secure channel.
+- Which documents the client or the contract requires.
+
+Never put credentials in any file: say how they are delivered, never what they are.

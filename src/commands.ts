@@ -40,6 +40,7 @@ import {
 } from './layout.js';
 import { resolveRef, staleArtifacts, writeDeliveredCommit } from './set-commit.js';
 import { readGitInfo } from './git.js';
+import { findGuideTopic, formatGuideList, listGuideTopics } from './guide.js';
 import { runSync as runSyncExtractors, SYNC_EXTRACTORS, type SyncDeps } from './sync.js';
 import { defaultDoctorProbes, formatDoctorReport, runDoctorChecks, type DoctorProbes } from './doctor.js';
 import { buildInitManifest, detectRepoFacts, type GitProbe } from './init-detect.js';
@@ -2809,6 +2810,23 @@ export async function runReview(args: string[], deps: CliDeps = {}): Promise<num
   }
 }
 
+/** `handover guide [topic]`: rare-path detail for agents, kept out of the skills to save tokens. */
+export function runGuide(args: string[], io: CliIo): number {
+  const topics = listGuideTopics();
+  if (args.length === 0) {
+    for (const line of formatGuideList(topics)) io.log(line);
+    return 0;
+  }
+  const topic = findGuideTopic(args[0]);
+  if (!topic) {
+    io.error(`Unknown guide topic: "${args[0]}".`);
+    for (const line of formatGuideList(topics)) io.error(line);
+    return 1;
+  }
+  io.log(topic.body.trimEnd());
+  return 0;
+}
+
 export async function runCli(argv: string[], deps: CliDeps = {}): Promise<number> {
   const io = deps.io ?? DEFAULT_IO;
   const [command, ...rest] = argv;
@@ -2877,6 +2895,8 @@ export async function runCli(argv: string[], deps: CliDeps = {}): Promise<number
         return await runUi(rest, deps);
       case 'review':
         return await runReview(rest, deps);
+      case 'guide':
+        return runGuide(rest, io);
       default:
         io.error(defaultCli.unknownCommand(command));
         io.log(defaultCli.usage);

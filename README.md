@@ -445,6 +445,17 @@ Otras opciones del formato Markdown: un procedimiento de solo lectura se marca c
 | `notas-version` | Redacta las notas de versión para el cliente desde el historial de Git, los PR y los hallazgos. |
 | `guias-rapidas` | Condensa el manual de usuario en guías de una o dos páginas por rol, con sus mismas capturas. |
 
+### Guías para agentes (`handover guide`)
+
+Las skills solo llevan lo que toda ejecución necesita (reglas, orden, comandos de la ruta principal, listas de «nunca»). El detalle de los casos poco frecuentes (stacks que no son Node y generadores de SBOM, motores de esquema, sintaxis de recetas de capturas, diagramas, protocolo de `review.yaml`, qué revisa `check --layout`…) vive en `guide/<tema>.md`, dentro del paquete, y el agente lo lee solo cuando le toca:
+
+```bash
+handover guide            # lista los temas con una línea de descripción
+handover guide sbom       # imprime el Markdown de un tema
+```
+
+Un tema desconocido devuelve error (código 1) y lista los temas disponibles. Las guías están en inglés, igual que las skills. Cada skill remite a su tema con una línea («`handover guide <tema>`»).
+
 ## Compatibilidad
 
 El CLI es TypeScript puro (Node ≥ 22) y se prueba en CI en Linux, Windows y macOS. Generar el `.docx` no necesita ninguna herramienta externa; lo demás es opcional.
