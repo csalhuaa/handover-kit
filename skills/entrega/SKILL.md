@@ -66,6 +66,19 @@ Recommended, depending on the project. Propose them with a one-line reason each:
 
 Once the user approves, run `handover new <tipo>` for each document.
 
+## How to split the work: one agent per document
+
+Measured on a real delivery: a single agent that writes five documents grows its context past 300k tokens, and every later step re-reads all of it (18 to 24 million tokens read for five documents). Most of the cost is that re-reading, not exploring the repository. Split the work:
+
+1. **You (the coordinator)** run the interview, `handover sync`, `handover context` and the tests, and keep only the plan, the paths and short summaries. Do not draft documents in this context.
+2. **One agent per document**, each with a fresh context. If your platform has subagents (Claude Code: the Task/Agent tool; others: a new session), start one per document in the order of section 3, at most two at a time, and never two on the same document. Brief each one with:
+   - the package path and the document type it owns (it edits only `documents/<tipo>/`, plus `findings.yaml` when the skill says so);
+   - "read `data/context.md` first, then only the skill `<tipo>` and the sections of this skill it points to";
+   - the open review items for its document (`handover review list --open`);
+   - what to return: pages, remaining `[por confirmar]` with the reason, proposed findings, and any kit defect found. No more than 30 lines.
+3. Without subagents, work one document at a time and, between documents, drop what you no longer need: re-read `data/context.md` instead of keeping earlier source files in mind.
+4. **Look at pages, not at whole documents.** Render only the cover, the table of contents and the pages `handover check --layout` flags, one page at a time at 60 dpi (`pdftoppm -f N -l N -r 60 -png …`). Never build contact sheets of every page: each page image costs about 1,500 tokens every time the context is re-read.
+
 ## Shared project context and extracted facts
 
 Repetitive repository facts (environment variables, compose services, scripts, migrations, CI jobs, commits since the previous delivery) are extracted once by the kit into `data/facts.json`; you do not re-discover them in every document.
@@ -112,7 +125,7 @@ For documents that have no skill of their own yet, follow their template and the
 Outputs land in `documents/<tipo>/dist/` (`.docx` and `.pdf`). Rebuild the documents after the last change to `findings.yaml` or the results, otherwise `handover check` reports `doc-stale`. `handover sync` writes `data/sbom.spdx.json` and `data/sbom.cdx.json` whenever it extracts dependencies (`handover extract dependencies` writes them only with `--spdx`/`--cyclonedx`): list them in `technicalDeliverables` when they are delivered.
 
 1. Run `handover sync`, `handover build --all`, then `handover check` (use `handover check --brief` for routine checks). Fix every error; each issue with an obvious fix prints it after the message as `→ <command>`. They indicate a real inconsistency: test results from another commit, a fix that is not in the delivered version, an out-of-date document, a non-existent finding.
-2. **Run `handover check --layout` after building and visually inspect flagged pages + cover + TOC.** It analyzes each `.docx` (and PDF when present with `pdftotext` on PATH) for wide tables, overflowing cell tokens, oversized/tiny images, orphan headings, sparse pages and long split tables. `--layout` only points to pages; it does not approve layout. Always render and inspect the cover, the table of contents, and every page flagged by `--layout` (plus any skipped checks noted in its output).
+2. **Run `handover check --layout` after building and visually inspect only the flagged pages, the cover and the TOC** (see "Look at pages" above). It analyzes each `.docx` (and PDF when present with `pdftotext` on PATH) for wide tables, overflowing cell tokens, oversized/tiny images, orphan headings, sparse pages and long split tables. `--layout` only points to pages; it does not approve layout. Always render and inspect the cover, the table of contents, and every page flagged by `--layout` (plus any skipped checks noted in its output).
 3. Show the user a summary per document (pages, status), plus the open findings and the remaining `[por confirmar]` items, which are usually data the client still has to provide.
 4. When the client provides the missing data, set the documents to `status: final`. Then `handover check --final` must pass with no errors before anything is sent to be signed.
 5. Keep previous versions. A correction raises the document version (`documents[].version`) and adds a line to its version history.
