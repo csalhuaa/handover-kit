@@ -7,7 +7,7 @@ description: Prepara el diccionario de datos de una base relacional (tablas, col
 
 Whoever maintains the system needs to know what each table stores, what each column means, and which rules the database enforces on its own. The machine extracts the structure; you explain its meaning. Never write a type, a column or a count by hand: they come from the database.
 
-It is part of the delivery package (skill `entrega`). PostgreSQL only for now.
+It is part of the delivery package (skill `entrega`). Engines: PostgreSQL, SQLite (database file, SQL files or Android Room) and MySQL.
 
 ## 1. Extract
 
@@ -16,6 +16,9 @@ It is part of the delivery package (skill `entrega`). PostgreSQL only for now.
    - `engine`: where the migrations run. `pglite` (default; Postgres embedded in Node, no Docker or install needed, PostgreSQL 17+ semantics and common contrib extensions such as pgcrypto, uuid-ossp, citext, pg_trgm), `docker` (a disposable container; use it for unsupported extensions like PostGIS or to match the exact production version) or `url` (an existing database, see `urlEnv` below). Existing manifests with `engine: postgres` keep working: pglite, or url when `urlEnv` is set.
    - `image`: only for `engine: docker`: the PostgreSQL version used in production (default `postgres:16-alpine`). Use the same major version: defaults and generated SQL change between versions.
    - `excludeTables`: the migration tool's own tables (for example `_prisma_migrations`, `__drizzle_migrations`), if you do not want them in the document.
+   - **SQLite** (`engine: sqlite`, no Docker, read-only): `database: <file>` reads an existing database file; `sql: [<files or globs>]` applies SQL files in order to an in-memory database; `room: <module dir>` reads an Android Room module (see below). Paths are relative to the repository.
+   - **MySQL** (`engine: mysql`): `urlEnv` with the name of an environment variable holding the URL of an existing database you may read, or no `urlEnv` and a disposable `mysql:8` container (override with `image`) where `migrate` runs; the container needs Docker. `schemas` lists the databases to read (default: the connected one).
+   - **Android Room** (`engine: sqlite`, `room: app`): the preferred input is the exported schema JSON (`<module>/schemas/<Database>/<version>.json`, the highest version is used). If the project does not export it, suggest to the user enabling `exportSchema = true` and the `room.schemaLocation` option as an option; **never edit their build files without approval**. Without the JSON the fallback reads the generated `*_Impl` classes, which requires a prior build of the module (`handover init` hints at Room when it detects `androidx.room`).
 2. Check out the delivered commit with the dependencies installed, so the migration command works.
 3. `handover extract schema`. It starts a disposable database on a random local port (embedded PGlite by default, a Docker container with `engine: docker`), applies the migrations through the project's own command, reads the catalog and removes the database. Docker is required only for `engine: docker`. If the migration fails under pglite, retry with `schema.engine: docker`. If the project cannot migrate against an empty database, use `schema.urlEnv` with the name of an environment variable holding the URL of a database **you are allowed to read**, already migrated to the delivered commit. Never write the URL or its password in a file.
 
@@ -54,7 +57,7 @@ undocumented:
 
 With more than 25 tables and no `groups`, the ER diagram is auto-grouped by foreign keys (tables without relations are listed under the figure) and `handover check` warns with `er-auto-grouped`: define `groups` for a grouping that makes business sense.
 
-Comments in the database (`COMMENT ON`) are used when there is no note; the note wins when both exist.
+Comments in the database (`COMMENT ON`) are used when there is no note; the note wins when both exist. **SQLite (and Room) has no column or table comments**, so every description comes from the code: entities, DAOs, repositories and the UI that shows the data. For Room, read the `@Entity`/`@ColumnInfo` classes and the DAO queries to state meaning, units and what a null means.
 
 ## 3. Write and check
 
@@ -68,7 +71,7 @@ Comments in the database (`COMMENT ON`) are used when there is no note; the note
    - the extraction comes from the delivered commit without uncommitted changes;
    - each table with undescribed columns is reported, with their names;
    - a note about a table or column that no longer exists is an error: the note is stale, fix or remove it.
-3. The schema extracted with PGlite reflects the migrations, not the version of the production server: write the production PostgreSQL version as `[por confirmar]` unless the user gives it.
+3. For PostgreSQL, the schema extracted with PGlite reflects the migrations, not the version of the production server: write the production PostgreSQL version as `[por confirmar]` unless the user gives it.
 4. After regrouping tables in `groups`, run `handover diagrams --prune` to remove the orphaned generated ER diagrams.
 5. Look at the PDF. Long types and defaults must not break the tables.
 

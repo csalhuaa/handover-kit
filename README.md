@@ -156,13 +156,31 @@ delivery:
   dates: { delivery: "2026-12-19", signature: "2026-12-20" }
 documents:                      # el orden es el del acta de entrega
   - { type: manual-usuario, version: "1.0", status: draft }   # status: draft | review | final
-dependencies: { attention: [GPL-3.0-only], exclude: [apps/mobile] }
-schema: { migrate: "npx prisma migrate deploy", env: { DATABASE_URL: "{url}" } }   # engine: pglite (por defecto) | docker | url (urlEnv); serverVersion: "16" para declarar la versión de producción
+dependencies:
+  attention: [GPL-3.0-only]
+  exclude: [apps/mobile]
+  sbom: build/reports/cyclonedx/bom.json   # SBOM CycloneDX o SPDX (JSON), relativo al repositorio; una ruta o una lista
+  sbomCommand: "./gradlew --init-script <ruta>/cyclonedx-init.gradle cyclonedxBom"   # lo ejecuta `handover sync` en el repositorio antes de leer el SBOM (texto = línea de shell; lista = argv sin shell)
+schema:
+  engine: pglite                # pglite (defecto) | docker | url | sqlite | mysql
+  migrate: "npx prisma migrate deploy"   # comando propio del proyecto (postgres, mysql con contenedor)
+  env: { DATABASE_URL: "{url}" }
+  # serverVersion: "16"         # versión de producción que se declara (pglite informa la suya)
+  # image: postgres:16-alpine   # engine: docker (mysql: por defecto mysql:8)
+  # urlEnv: DATABASE_URL        # engine: url o mysql: variable con la URL de una base existente
+  # database: app/data/app.db   # engine: sqlite: archivo de base de datos (solo lectura)
+  # sql: [db/schema/*.sql]      # engine: sqlite: archivos SQL, aplicados en orden a una base en memoria
+  # room: app                   # engine: sqlite: módulo Android Room (JSON exportado o *_Impl compilado)
+  # schemas: [public]           # MySQL: nombres de base de datos
+  # excludeTables: []
+tools:                          # rutas de herramientas externas (opcional; HANDOVER_DRAWIO / HANDOVER_SOFFICE ganan)
+  drawio: C:/Program Files/draw.io/draw.io.exe
+  soffice: C:/Program Files/LibreOffice/program/soffice.exe
 api: { openapi: openapi.yaml, basePath: /api }   # archivo (relativo al repositorio) o URL
 pdf: { engine: auto }           # auto | word | libreoffice | docker | none (image: imagen para docker)
 ```
 
-Rutas: `api.openapi` es relativa al **repositorio**; `brand.logo` y `brand.referenceDoc` son relativas a **`docs/handover/`**. Con `brand.referenceDoc` se heredan estilos, tamaño de página y márgenes del documento de referencia, pero el color de los encabezados de tabla sale de `brand.tableHeaderColor` o, si no se indica, del color del estilo `Heading1` de la plantilla (y en último término de `brand.primaryColor`).
+Rutas: `api.openapi`, `dependencies.sbom`, `schema.database`, `schema.sql` y `schema.room` son relativas al **repositorio** (`tools.*` se resuelve respecto a `docs/handover/` si es relativa); `brand.logo` y `brand.referenceDoc` son relativas a **`docs/handover/`**. Con `brand.referenceDoc` se heredan estilos, tamaño de página y márgenes del documento de referencia, pero el color de los encabezados de tabla sale de `brand.tableHeaderColor` o, si no se indica, del color del estilo `Heading1` de la plantilla (y en último término de `brand.primaryColor`).
 
 ## Estructura
 
@@ -365,7 +383,37 @@ Otras opciones del formato Markdown: un procedimiento de solo lectura se marca c
 
 ## Compatibilidad
 
-El CLI es TypeScript puro (Node ≥ 22) y se prueba en CI en Linux, Windows y macOS. Generar el `.docx` no necesita ninguna herramienta externa; lo demás es opcional:
+El CLI es TypeScript puro (Node ≥ 22) y se prueba en CI en Linux, Windows y macOS. Generar el `.docx` no necesita ninguna herramienta externa; lo demás es opcional.
+
+### Qué funciona según el stack del proyecto
+
+El kit no depende del lenguaje del proyecto entregado (Kotlin, Python, Node, Java, Go, .NET…): documenta lo que se extrae de forma verificable y el resto lo redacta el agente a partir del código.
+
+| Área | Qué soporta | Notas |
+|---|---|---|
+| Documentos, formato y PDF | Cualquier proyecto | Independiente del lenguaje |
+| Pruebas | Cualquier runner que produzca **JUnit XML** (`handover test` / `results import`) | JUnit, pytest, Vitest, Gradle, Maven, dotnet… |
+| API | **OpenAPI** (archivo o URL) de cualquier lenguaje | `api.openapi` |
+| Dependencias | Node: lockfile (`pnpm-lock.yaml`, `package-lock.json`, `yarn.lock`) de forma nativa. **Cualquier otro ecosistema** (Gradle/Android, Maven, Python, Go, .NET, Rust…) mediante un SBOM **CycloneDX o SPDX** en JSON | `dependencies.sbom`, `dependencies.sbomCommand` o `handover extract dependencies --from <archivo>`; el generador depende del ecosistema, `handover init` y `handover sync` sugieren el comando |
+| Esquema de datos | **PostgreSQL** (`pglite`, `docker` o `url`), **SQLite** (`database` archivo, `sql` archivos o `room` Android Room) y **MySQL** (`url`/`urlEnv` o contenedor `docker` con `migrate`) | `schema.engine: sqlite` o `mysql`; imagen MySQL por defecto `mysql:8` |
+| Capturas | **Web** con Playwright; **Android** con `adb` (emulador o dispositivo) | `platform: 'android'` en la receta; no hay iOS |
+| Diagramas | Mermaid (incluido) y draw.io | draw.io desktop opcional |
+
+Generadores de SBOM por ecosistema (lo que propone el kit; se ejecutan desde la raíz del repositorio):
+
+| Ecosistema | Generador | Salida habitual |
+|---|---|---|
+| Gradle (Kotlin/Java/Android) | init script incluido `scripts/cyclonedx-init.gradle` (`./gradlew --init-script <ruta> cyclonedxBom`; no modifica el proyecto; Gradle 8.4+ y Java 8+) | `build/reports/cyclonedx/bom.json` |
+| Maven | `mvn org.cyclonedx:cyclonedx-maven-plugin:makeAggregateBom` | `target/bom.json` |
+| Python | `cyclonedx-py` (`pip install cyclonedx-bom`) | `sbom.json` |
+| Go | `cyclonedx-gomod` | `sbom.json` |
+| .NET | `dotnet-CycloneDX` | `sbom.json` |
+| Rust | `cargo-cyclonedx` | junto a cada `Cargo.toml` |
+| Otros | `cdxgen` o `syft` | `sbom.json` |
+
+Guarde el SBOM generado en una carpeta ignorada por git (`build/`, `target/`) para no ensuciar el árbol. Con licencias `NOASSERTION` (por ejemplo, POMs inaccesibles de un repositorio Maven privado) hay que resolverlas a mano con la fuente.
+
+### PDF según el sistema
 
 | Sistema | `.docx`, `lint`, `check`, `sync` | PDF con Word | PDF con LibreOffice | PDF con Docker |
 |---|---|---|---|---|
@@ -373,15 +421,30 @@ El CLI es TypeScript puro (Node ≥ 22) y se prueba en CI en Linux, Windows y ma
 | Linux | sí | no | sí (`apt install libreoffice-writer python3-uno`) | sí (`pdf.engine: docker`) |
 | macOS | sí | no | sí (`brew install --cask libreoffice`) | sí (`pdf.engine: docker`) |
 
-| Herramienta | Para qué | Cuándo se necesita |
-|---|---|---|
-| Microsoft Word (Windows) | PDF con índices y campos actualizados | Opcional; `auto` lo usa primero en Windows |
-| LibreOffice (`soffice`) | PDF | Opcional; actualiza índices y campos (números de página en el contenido) mediante su Python con UNO: incluido en Windows/macOS, en Linux requiere `python3-uno`. Sin él, el PDF sale sin números de página en el índice y se avisa |
-| Docker | `pdf.engine: docker` (LibreOffice en contenedor) y `extract schema` con Postgres | Solo si se pide de forma explícita; `auto` nunca usa Docker |
-| Playwright Chromium | `handover recapture` (capturas) y renderizado de diagramas | Solo para capturas/diagramas: `npx playwright install chromium` |
-| draw.io | Diagramas `.drawio` | Opcional |
-
 Sin ningún motor de PDF, `handover build` genera igualmente el `.docx`, termina con éxito e imprime cómo obtener el PDF. `handover check --final` exige el PDF de cada documento (`pdf-missing`) salvo con `pdf.engine: none`. `pdf.engine: docker` exige `pdf.image`: no hay imagen oficial de LibreOffice, así que indica una en la que tu organización confíe y que tenga `soffice` en el PATH. `handover doctor` muestra qué hay disponible.
+
+## Herramientas opcionales
+
+**El kit nunca instala nada.** `handover doctor` solo diagnostica y muestra el comando de instalación; el agente (skill `entrega`) debe pedir permiso al usuario antes de instalar cualquier cosa. Solo Node 22+ y git son obligatorios.
+
+| Herramienta | Para qué | Instalación |
+|---|---|---|
+| Microsoft Word (Windows) | PDF con índices y campos actualizados; `auto` lo usa primero en Windows | Instalado por el usuario |
+| LibreOffice (`soffice`) | PDF; actualiza índices y números de página mediante su Python con UNO (en Linux requiere `python3-uno`; sin él el PDF sale sin números de página en el índice y se avisa) | Windows: `winget install --id TheDocumentFoundation.LibreOffice -e`<br>macOS: `brew install --cask libreoffice`<br>Linux: `sudo apt install libreoffice-writer python3-uno` |
+| draw.io desktop | Diagramas `.drawio` (sin él se usa el PNG ya confirmado en git) | Windows: `winget install --id JGraph.Draw -e`<br>macOS: `brew install --cask drawio`<br>Linux: `sudo snap install drawio` |
+| Playwright Chromium | `handover recapture` web y diagramas Mermaid | `npx playwright install chromium` |
+| `adb` (Android SDK platform-tools) | Capturas de apps Android (`platform: 'android'`) | Instalar platform-tools del Android SDK (o Android Studio); `doctor` muestra la ruta, el origen y los dispositivos |
+| Docker | `pdf.engine: docker`, `schema.engine: docker` y MySQL con contenedor | Solo si se pide de forma explícita; `auto` nunca usa Docker |
+
+Rutas personalizadas (si la herramienta no está en el PATH ni en una ubicación conocida):
+
+| Herramienta | Variable de entorno (gana) | `handover.yaml` |
+|---|---|---|
+| draw.io | `HANDOVER_DRAWIO` | `tools.drawio` |
+| LibreOffice | `HANDOVER_SOFFICE` | `tools.soffice` |
+| adb | `HANDOVER_ADB` | `app.android.adb` |
+
+Una ruta explícita que no existe se informa como inválida en `handover doctor` y no se reemplaza en silencio por la detección automática. Para `adb` el orden es `app.android.adb` > `HANDOVER_ADB` > `ANDROID_HOME`/`ANDROID_SDK_ROOT` > `PATH`.
 
 ## Desarrollo
 
