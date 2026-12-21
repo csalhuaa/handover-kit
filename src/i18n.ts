@@ -583,7 +583,37 @@ export interface I18nStrings {
   recapture: RecaptureStrings;
   sync: SyncStrings;
   diagrams: DiagramsStrings;
+  ui: UiStrings;
   cli: CliStrings;
+}
+
+export interface UiStrings {
+  notBuiltTitle: string;
+  notBuiltBody: string;
+  started: (url: string) => string;
+  stopHint: string;
+  invalidPort: (value: string) => string;
+  unauthorized: string;
+  invalidHost: string;
+  invalidOrigin: string;
+  notFound: string;
+  methodNotAllowed: string;
+  invalidQuery: (detail: string) => string;
+  pathDenied: string;
+  fileNotFound: string;
+  fileTooLarge: string;
+  markerTitle: (marker: string) => string;
+  groupedOccurrences: (count: number) => string;
+  actions: {
+    sync: string;
+    syncForce: string;
+    buildAll: string;
+    buildDoc: (doc: string) => string;
+    diagrams: string;
+    check: string;
+    lint: string;
+    extractFacts: string;
+  };
 }
 
 const PDF_MESSAGES: Record<Locale, Record<PdfConversionMethod, string>> = {
@@ -1192,6 +1222,35 @@ const STRINGS: Record<Locale, I18nStrings> = {
         `Tablas sin relaciones con otras (${tables.length}): ${tables.join(', ')}.`,
       erEmpty: 'No hay tablas extraídas para generar el diagrama entidad-relación.',
     },
+    ui: {
+      notBuiltTitle: 'Interfaz web no compilada',
+      notBuiltBody:
+        'La carpeta dist/ui no está disponible todavía. Ejecute "pnpm build" para compilar la interfaz web y vuelva a abrir esta URL.',
+      started: (url) => `Interfaz web disponible en: ${url}`,
+      stopHint: 'Pulse Ctrl+C para detener el servidor.',
+      invalidPort: (value) => `Puerto inválido "${value}". Use un número entre 0 y 65535.`,
+      unauthorized: 'Sesión no autorizada. Abra la URL con el token impreso por "handover ui".',
+      invalidHost: 'Cabecera Host no permitida.',
+      invalidOrigin: 'Cabecera Origin no permitida.',
+      notFound: 'Ruta no encontrada.',
+      methodNotAllowed: 'Método HTTP no permitido.',
+      invalidQuery: (detail) => `Parámetros de consulta inválidos: ${detail}`,
+      pathDenied: 'Ruta de archivo denegada.',
+      fileNotFound: 'Archivo no encontrado.',
+      fileTooLarge: 'El archivo es demasiado grande para previsualizarlo.',
+      markerTitle: (marker) => `Marcador sin resolver: ${marker}`,
+      groupedOccurrences: (count) => `${count} en este folio`,
+      actions: {
+        sync: 'Actualizar datos (sync)',
+        syncForce: 'Forzar extracción de datos (sync --force)',
+        buildAll: 'Recompilar documentos',
+        buildDoc: (doc) => `Recompilar ${doc}`,
+        diagrams: 'Regenerar diagramas',
+        check: 'Verificar paquete',
+        lint: 'Validar contenido (lint)',
+        extractFacts: 'Extraer hechos del proyecto',
+      },
+    },
     sync: {
       line: {
         'up-to-date': (n) => `  ${n}: al día`,
@@ -1434,6 +1493,7 @@ Comandos:
                                                             Verifica consistencia del paquete de entrega
   check --layout [<tipo>] [--json] [--dir docs/handover]    Revisión automática de maquetación (.docx y PDF si existe)
   status [--dir docs/handover]                              Muestra el estado del paquete
+  ui [--dir docs/handover] [--port <n>] [--no-open]         Abre la interfaz web local del paquete
   doctor [--dir docs/handover] [--json]                     Comprueba el entorno (Node, PDF, Chromium, Docker, git)`,
     },
   },
@@ -2021,6 +2081,35 @@ Comandos:
         `Tables with no relations to others (${tables.length}): ${tables.join(', ')}.`,
       erEmpty: 'No extracted tables to build the entity-relationship diagram from.',
     },
+    ui: {
+      notBuiltTitle: 'Web interface not built',
+      notBuiltBody:
+        'The dist/ui directory is not available yet. Run "pnpm build" to build the web interface and reload this URL.',
+      started: (url) => `Web interface available at: ${url}`,
+      stopHint: 'Press Ctrl+C to stop the server.',
+      invalidPort: (value) => `Invalid port "${value}". Use a number between 0 and 65535.`,
+      unauthorized: 'Unauthorized session. Open the URL with the token printed by "handover ui".',
+      invalidHost: 'Host header not allowed.',
+      invalidOrigin: 'Origin header not allowed.',
+      notFound: 'Not found.',
+      methodNotAllowed: 'HTTP method not allowed.',
+      invalidQuery: (detail) => `Invalid query parameters: ${detail}`,
+      pathDenied: 'File path denied.',
+      fileNotFound: 'File not found.',
+      fileTooLarge: 'File is too large to preview.',
+      markerTitle: (marker) => `Unresolved marker: ${marker}`,
+      groupedOccurrences: (count) => `${count} in this folio`,
+      actions: {
+        sync: 'Refresh data (sync)',
+        syncForce: 'Force data extraction (sync --force)',
+        buildAll: 'Rebuild documents',
+        buildDoc: (doc) => `Rebuild ${doc}`,
+        diagrams: 'Regenerate diagrams',
+        check: 'Check package',
+        lint: 'Lint content',
+        extractFacts: 'Extract project facts',
+      },
+    },
     sync: {
       line: {
         'up-to-date': (n) => `  ${n}: up to date`,
@@ -2263,6 +2352,7 @@ Commands:
                                                             Verify delivery package consistency
   check --layout [<type>] [--json] [--dir docs/handover]    Automatic layout check (.docx and PDF if present)
   status [--dir docs/handover]                              Show delivery package status summary
+  ui [--dir docs/handover] [--port <n>] [--no-open]         Open the local web interface for the package
   doctor [--dir docs/handover] [--json]                     Check the environment (Node, PDF, Chromium, Docker, git)`,
     },
   },
