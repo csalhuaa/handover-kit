@@ -186,6 +186,7 @@ facts:                          # opcional: extracción de hechos del repositori
   codeEnv: true                 # lectura heurística de process.env.X, os.getenv... en el código (defecto: true)
   migrations: [infra/db]        # carpetas de migraciones adicionales (relativas al repositorio)
   exclude: [vendor, examples]   # prefijos de ruta que nunca se escanean
+  compose: [infra/prod/*.yml]  # opcional: globs de los compose que se leen (por defecto, todos)
 pdf: { engine: auto }           # auto | word | libreoffice | docker | none (image: imagen para docker)
 ```
 
@@ -203,8 +204,8 @@ handover context --refresh # vuelve a extraer los hechos antes
 
 | Bloque | Qué inserta | Filtros |
 |---|---|---|
-| `[[VARIABLES]]` | Variable, servicio, requerida, valor por defecto, valor de ejemplo | `servicio=api`, `requeridas`, `origen=si`, `codigo=si` (variables leídas solo en código, marcadas «heurístico») |
-| `[[SERVICIOS]]` | Servicios de docker compose: imagen o build, puertos, volúmenes, `depends_on` (con condición), healthcheck, reinicio y usuario | `origen=si` |
+| `[[VARIABLES]]` | Variable, servicio, requerida, valor por defecto, valor de ejemplo | `servicio=api`, `requeridas`, `archivo=<ruta\|glob>` (solo esos compose y `.env.example`; la ambigüedad se recalcula), `origen=si`, `codigo=si` (variables leídas solo en código, marcadas «heurístico») |
+| `[[SERVICIOS]]` | Servicios de docker compose: imagen o build, puertos, volúmenes, `depends_on` (con condición), healthcheck, reinicio y usuario | `archivo=<ruta\|glob>`, `origen=si` |
 | `[[MIGRACIONES]]` | Archivos de migración por carpeta, con su número literal y orden | `origen=si` |
 | `[[SCRIPTS]]` | Scripts de todos los `package.json` (workspaces), objetivos de Makefile, justfile y Taskfile | `tipo=npm\|make\|just\|task`, `origen=si` |
 | `[[CAMBIOS]]` | Commits entre `delivery.previousCommit` (o la última etiqueta) y `delivery.source.commit`, agrupados por tipo de Conventional Commits; los mensajes sin convenio van a «otros» sin modificar; los merge commits no se listan | `tipos=feat,fix,perf,security,refactor,docs,chore,other` |

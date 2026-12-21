@@ -280,6 +280,8 @@ export const factsConfigSchema = z.object({
   migrations: z.array(z.string().min(1)).default([]),
   /** Paths (prefixes, relative to the repository) never scanned. */
   exclude: z.array(z.string().min(1)).default([]),
+  /** Globs (relative to the repository) of the compose files the extractor reads. Empty: all of them. */
+  compose: z.array(z.string().min(1)).default([]),
 });
 
 export type FactsConfig = z.infer<typeof factsConfigSchema>;

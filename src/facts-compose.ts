@@ -252,24 +252,42 @@ export function parseCompose(text: string, file: string, knownFiles: ReadonlySet
 
   // `${VAR}` references anywhere in the file (compose interpolates the whole file).
   const clean = blankComments(text).replace(/\$\$/g, '  ');
-  const refRe = /\$\{([A-Za-z_][A-Za-z0-9_]*)(?:(:?[-?+])([^}]*))?\}|\$([A-Za-z_][A-Za-z0-9_]*)/g;
+  const refRe = /\$\{([A-Za-z_][A-Za-z0-9_]*)|\$([A-Za-z_][A-Za-z0-9_]*)/g;
   let m: RegExpExecArray | null;
   while ((m = refRe.exec(clean))) {
-    const name = m[1] ?? m[4];
-    const op = m[2];
-    const occ: EnvOccurrence = { name, type: 'compose-reference', file, line: lineAt(clean, m.index), expr: m[0] };
+    const name = m[1] ?? m[2];
+    let op: string | undefined;
+    let fallbackText = '';
+    let expr = m[0];
+    if (m[1] !== undefined) {
+      // `${NAME}` or `${NAME<op>word}`: the closing brace is the balanced one, so `${X:-a${Y}}` keeps its full text.
+      const afterName = m.index + m[0].length;
+      const opMatch = /^(:?[-?+])/.exec(clean.slice(afterName, afterName + 2));
+      const bodyStart = afterName + (opMatch ? opMatch[1].length : 0);
+      let depth = 1;
+      let end = -1;
+      for (let i = bodyStart; i < clean.length && end < 0; i++) {
+        if (clean[i] === '{' && clean[i - 1] === '$') depth++;
+        else if (clean[i] === '}' && --depth === 0) end = i;
+      }
+      // Not a well-formed reference (or an unsupported operator such as `${X#p}`): ignored, as before.
+      if (end < 0 || (!opMatch && end !== afterName)) continue;
+      op = opMatch?.[1];
+      fallbackText = clean.slice(bodyStart, end);
+      expr = clean.slice(m.index, end + 1);
+      if (!fallbackText.includes('$')) refRe.lastIndex = end + 1;
+    }
+    const occ: EnvOccurrence = { name, type: 'compose-reference', file, line: lineAt(clean, m.index), expr };
     const svcName = serviceAt(m.index);
     if (svcName) occ.service = svcName;
     if (op?.endsWith('?')) occ.requiredMarker = true;
     else if (op?.endsWith('-')) {
       // The fallback is literally written: it is the default of the variable unless it is itself interpolated.
       occ.fallbackInExpr = true;
-      const fallback = m[3] ?? '';
-      if (fallback.includes('$')) {
-        // Nested expression (`${X:-a${Y}}`): the fallback is not a literal and the inner reference is scanned next.
-        occ.interpolated = true;
-        refRe.lastIndex = m.index + 2;
-      } else occ.literalDefault = fallback;
+      const fallback = fallbackText;
+      // Nested expression (`${X:-a${Y}}`): the fallback is not a literal and the inner reference is scanned next.
+      if (fallback.includes('$')) occ.interpolated = true;
+      else occ.literalDefault = fallback;
     }
     result.occurrences.push(occ);
   }

@@ -21,6 +21,8 @@ export interface EnvOccurrence {
   /** Declared without a value (`- KEY` in compose, `KEY=` in env files). */
   passthrough?: boolean;
   heuristic?: boolean;
+  /** Set when rebuilding from stored sources: the variable was already known to be secret. */
+  secretHint?: boolean;
 }
 
 const ENV_FILE_RE = /^\.?env(\.[^/]+)?\.(example|sample|template)$|^(example|sample)\.env$|^env\.(example|sample|template)$/i;
@@ -149,7 +151,7 @@ export function buildEnvFacts(occurrences: EnvOccurrence[], fileServices: Map<st
   for (const [name, occs] of [...byName.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
     occs.sort((a, b) => ORIGIN_PRIORITY[a.type] - ORIGIN_PRIORITY[b.type] || a.file.localeCompare(b.file) || a.line - b.line);
     const nameSecret = isSecretName(name);
-    const valueSecret = occs.some((o) => [o.example, o.literalDefault, o.expr].some((v) => v !== undefined && valueLooksSecret(v)));
+    const valueSecret = occs.some((o) => [o.example, o.literalDefault, o.expr].some((v) => v !== undefined && valueLooksSecret(v))) || occs.some((o) => o.secretHint);
     const secret = nameSecret || valueSecret;
     const u = certain();
     const show = (v: string): string => (secret ? '(valor oculto)' : v);
@@ -216,6 +218,8 @@ export function buildEnvFacts(occurrences: EnvOccurrence[], fileServices: Map<st
       for (const s of fileServices.get(o.file) ?? []) if (o.type === 'env-file') services.add(s);
     }
 
+    // Literal values get an ordinal so secrets (never stored) can still be compared when facts are rebuilt for a file filter.
+    const literalIds = [...new Set(occs.flatMap((o) => [o.example, o.literalDefault].filter((v): v is string => v !== undefined && v !== '')))];
     const sources: EnvSource[] = occs.map((o) => ({
       type: o.type,
       file: o.file,
@@ -226,6 +230,10 @@ export function buildEnvFacts(occurrences: EnvOccurrence[], fileServices: Map<st
       hasValue: o.example !== undefined || o.literalDefault !== undefined || o.expr !== undefined,
       ...(o.requiredMarker ? { requiredMarker: true } : {}),
       ...(o.heuristic ? { heuristic: true } : {}),
+      ...(o.interpolated ? { interpolated: true } : {}),
+      ...(o.fallbackInExpr ? { fallback: true } : {}),
+      ...(o.passthrough ? { passthrough: true } : {}),
+      ...((o.example ?? o.literalDefault) ? { valueId: literalIds.indexOf((o.example ?? o.literalDefault)!) } : {}),
     }));
 
     const first = occs[0];

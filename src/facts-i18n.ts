@@ -13,6 +13,7 @@ export interface FactsStrings {
   blocks: {
     invalidArg: (raw: string, usage: string) => string;
     unknownService: (name: string, known: string[]) => string;
+    noFileMatch: (pattern: string, known: string[]) => string;
     uncertain: (block: string, what: string, reasons: string[]) => string;
     incompleteEnvFile: (service: string, files: string[]) => string;
     missing: (block: string) => string;
@@ -84,6 +85,7 @@ const es: FactsStrings = {
   blocks: {
     invalidArg: (raw, usage) => `Argumentos no válidos en ${raw}. Uso: ${usage}`,
     unknownService: (name, known) => `El servicio "${name}" no existe en data/facts.json. Servicios: ${known.join(', ') || '(ninguno)'}`,
+    noFileMatch: (pattern, known) => `Ningún archivo compose ni de variables coincide con archivo=${pattern}. Archivos conocidos: ${known.join(', ') || '(ninguno)'}`,
     uncertain: (block, what, reasons) => `${block}: ${what} se muestra como [por confirmar]: ${reasons.join('; ')}`,
     incompleteEnvFile: (service, files) =>
       `[[VARIABLES]]: el servicio "${service}" usa env_file (${files.join(', ')}) que no está en el repositorio: la lista de sus variables puede estar incompleta`,
@@ -105,8 +107,8 @@ const es: FactsStrings = {
       origin: 'Origen',
     },
     usage: {
-      variables: '[[VARIABLES servicio=<nombre> requeridas origen=si codigo=si]]',
-      services: '[[SERVICIOS origen=si]]',
+      variables: '[[VARIABLES servicio=<nombre> archivo=<ruta|glob> requeridas origen=si codigo=si]]',
+      services: '[[SERVICIOS archivo=<ruta|glob> origen=si]]',
       migrations: '[[MIGRACIONES origen=si]]',
       scripts: '[[SCRIPTS tipo=npm|make|just|task origen=si]]',
       changes: '[[CAMBIOS tipos=feat,fix,perf,security,refactor,docs,chore,other]]',
@@ -173,6 +175,7 @@ const en: FactsStrings = {
   blocks: {
     invalidArg: (raw, usage) => `Invalid arguments in ${raw}. Usage: ${usage}`,
     unknownService: (name, known) => `Service "${name}" does not exist in data/facts.json. Services: ${known.join(', ') || '(none)'}`,
+    noFileMatch: (pattern, known) => `No compose or variables file matches file=${pattern}. Known files: ${known.join(', ') || '(none)'}`,
     uncertain: (block, what, reasons) => `${block}: ${what} is shown as [to be confirmed]: ${reasons.join('; ')}`,
     incompleteEnvFile: (service, files) =>
       `[[VARIABLES]]: service "${service}" uses env_file (${files.join(', ')}) which is not in the repository: its variable list may be incomplete`,
@@ -194,8 +197,8 @@ const en: FactsStrings = {
       origin: 'Source',
     },
     usage: {
-      variables: '[[VARIABLES service=<name> required source=yes code=yes]]',
-      services: '[[SERVICES source=yes]]',
+      variables: '[[VARIABLES service=<name> file=<path|glob> required source=yes code=yes]]',
+      services: '[[SERVICES file=<path|glob> source=yes]]',
       migrations: '[[MIGRATIONS source=yes]]',
       scripts: '[[SCRIPTS kind=npm|make|just|task source=yes]]',
       changes: '[[CHANGES types=feat,fix,perf,security,refactor,docs,chore,other]]',

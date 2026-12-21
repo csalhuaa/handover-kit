@@ -16,7 +16,7 @@ import {
   type ScriptFact,
   type ServiceFact,
 } from './facts-types.js';
-import { listRepoFiles, markUncertain, readText } from './facts-util.js';
+import { listRepoFiles, markUncertain, matchesAnyGlob, readText } from './facts-util.js';
 import { readGitInfo } from './git.js';
 import type { FactsConfig } from './manifest.js';
 
@@ -44,7 +44,7 @@ export interface ExtractFactsOptions {
 /** Reads the repository once and returns the literal facts, each with file:line and its uncertainty. */
 export function buildFacts(options: ExtractFactsOptions): FactsData {
   const { repoDir, packageDir } = options;
-  const cfg = { codeEnv: true, migrations: [] as string[], exclude: [] as string[], ...options.config };
+  const cfg = { codeEnv: true, migrations: [] as string[], exclude: [] as string[], compose: [] as string[], ...options.config };
   let git;
   try {
     git = readGitInfo(repoDir, options.locale, packageDir);
@@ -65,6 +65,7 @@ export function buildFacts(options: ExtractFactsOptions): FactsData {
     const wanted =
       isEnvExampleFile(rel) || isComposeFile(rel) || isPackageJson(rel) || isMakefile(rel) || isJustfile(rel) || isTaskfile(rel) || isGithubWorkflow(rel) || isGitlabCi(rel) || (cfg.codeEnv && (isCodeFile(rel) || isSpringConfig(rel)));
     if (!wanted) continue;
+    if (isComposeFile(rel) && cfg.compose.length > 0 && !matchesAnyGlob(rel, cfg.compose)) continue;
     const text = readText(repoDir, rel);
     if (text === null) {
       if (!isCodeFile(rel)) problems.push(`${rel}: no se pudo leer (binario, demasiado grande o ilegible)`);
@@ -101,11 +102,10 @@ export function buildFacts(options: ExtractFactsOptions): FactsData {
   for (const group of byName.values()) {
     if (group.length < 2) continue;
     for (const s of group) {
-      markUncertain(
-        s,
-        `el servicio esta definido en varios archivos compose del mismo directorio (${group.map((g) => `${g.file}:${g.line}`).join(', ')}): compose los combina y aqui no se resuelve`,
-        ['image', 'ports', 'volumes', 'dependsOn', 'healthcheck', 'restart', 'user'],
-      );
+      const reason = `el servicio esta definido en varios archivos compose del mismo directorio (${group.map((g) => `${g.file}:${g.line}`).join(', ')}): compose los combina y aqui no se resuelve`;
+      markUncertain(s, reason, ['image', 'ports', 'volumes', 'dependsOn', 'healthcheck', 'restart', 'user']);
+      s.mergedWith = group.filter((g) => g !== s).map((g) => g.file);
+      s.mergeReason = reason;
     }
   }
   services.sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line);
