@@ -273,6 +273,17 @@ export const apiConfigSchema = z.object({
 
 export type ApiConfig = z.infer<typeof apiConfigSchema>;
 
+export const factsConfigSchema = z.object({
+  /** Heuristic scan of code for environment reads (process.env.X, os.getenv...). Default on. */
+  codeEnv: z.boolean().default(true),
+  /** Extra directories (relative to the repository) with migrations. */
+  migrations: z.array(z.string().min(1)).default([]),
+  /** Paths (prefixes, relative to the repository) never scanned. */
+  exclude: z.array(z.string().min(1)).default([]),
+});
+
+export type FactsConfig = z.infer<typeof factsConfigSchema>;
+
 export const pdfConfigSchema = z.object({
   /** auto: Word (Windows) o LibreOffice; docker solo si se pide aquí de forma explícita. */
   engine: z.enum(['auto', 'word', 'libreoffice', 'docker', 'none']).default('auto'),
@@ -337,6 +348,8 @@ function createDeliverySchema(locale: Locale) {
         branch: z.string().min(1).optional(),
       })
       .optional(),
+    /** Commit of the previous delivery: the start of the range listed by [[CAMBIOS]] (last tag when absent). */
+    previousCommit: z.string().min(1).optional(),
     client: z.object({
       organization: z.string().min(1),
       representative: personRefSchema.optional(),
@@ -397,6 +410,7 @@ export function createManifestSchema(locale: Locale) {
       dependencies: dependenciesConfigSchema.optional(),
       schema: schemaConfigSchema.optional(),
       api: apiConfigSchema.optional(),
+      facts: factsConfigSchema.optional(),
       pdf: pdfConfigSchema.optional(),
       tools: toolsConfigSchema.optional(),
       documents: z.array(documentEntrySchema).default([]),

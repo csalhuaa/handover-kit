@@ -28,13 +28,14 @@ In `notes/api.yaml`:
 ## 3. Write and check
 
 1. `handover new manual-tecnico`. The catalog comes from `[[ENDPOINTS resumen]]` and `[[ENDPOINTS]]`; `[[ENDPOINTS etiqueta=<área>]]` shows a single area. Versions come from `[[DEPENDENCIAS directas]]`, tests from `[[PRUEBAS]]`, and open debt from `[[HALLAZGOS estado=abierto]]`.
-2. For each chapter, read the code first: the entry point and global configuration, one module end to end, the auth guards, the migration runner, the CI workflow. Cite paths (`apps/api/src/main.ts`) and symbols.
-3. Technical debt: only what is still true in the delivered commit. Check every item against the code and `findings.yaml`; something fixed is not debt. Keep it separate from the product defects of `findings.yaml`. Use a short table: item, evidence verified in the code (`file:line`), impact, and suggested handling.
-4. `handover check`:
+2. Start from `handover context` (the shared index of services, scripts, migrations, endpoint and table counts; an index, not a substitute for reading the code). Scripts, development variables and the compose services come from `[[SCRIPTS]]`, `[[VARIABLES codigo=si]]` and `[[SERVICIOS]]` instead of being copied by hand; `[por confirmar]` cells and `(heurístico)` variables are ambiguous or heuristic facts you must verify in the code before relying on them. Verify a sample of the extracted facts against the source and report mismatches as kit defects.
+3. For each chapter, read the code first: the entry point and global configuration, one module end to end, the auth guards, the migration runner, the CI workflow. Cite paths (`apps/api/src/main.ts`) and symbols.
+4. Technical debt: only what is still true in the delivered commit. Check every item against the code and `findings.yaml`; something fixed is not debt. Keep it separate from the product defects of `findings.yaml`. Use a short table: item, evidence verified in the code (`file:line`), impact, and suggested handling.
+5. `handover check`:
    - the extraction comes from the delivered commit without uncommitted changes;
    - operations without a description are listed;
    - a note about an operation that no longer exists is an error.
-5. Look at the PDF: long paths must stay readable.
+6. Look at the PDF: long paths must stay readable.
 
 ## Diagrams
 

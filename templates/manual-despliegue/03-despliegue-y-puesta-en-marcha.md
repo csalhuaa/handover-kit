@@ -36,6 +36,10 @@
 
 ### 5.3 Ejecución de migraciones de base de datos
 
+<!-- guía: [[MIGRACIONES]] lista los archivos de migración encontrados en el repositorio con su número literal y su orden. No infiere qué hace cada una: explique en los pasos cómo se aplican y cuál es la última. Un número marcado como ambiguo es una numeración duplicada: verifíquela en el repositorio. -->
+
+[[MIGRACIONES]]
+
 **Quién:** Administrador de infraestructura o responsable técnico.
 
 **Antes de empezar:** El servicio de base de datos debe estar activo y saludable, y las variables de conexión deben estar configuradas.

@@ -48,6 +48,9 @@ import {
   type ApiNotes,
 } from './api.js';
 import { loadDocumentSource, prepareDocument, type DocumentSource } from './document.js';
+import { checkFacts } from './facts-check.js';
+import { FACTS_BLOCK_NAMES } from './facts-blocks.js';
+import { FACTS_REL_PATH } from './facts-types.js';
 import {
   createFindingSchema,
   FINDINGS_FILENAME,
@@ -571,6 +574,7 @@ export function collectDocumentInputs(
   addFile(path.join(pkg.dir, SCHEMA_NOTES_REL_PATH));
   addFile(path.join(pkg.dir, API_REL_PATH));
   addFile(path.join(pkg.dir, API_NOTES_REL_PATH));
+  addFile(path.join(pkg.dir, FACTS_REL_PATH));
 
   const resultsDir = path.join(pkg.dir, RESULTS_DIRNAME);
   if (fs.existsSync(resultsDir) && fs.statSync(resultsDir).isDirectory()) {
@@ -675,7 +679,7 @@ function findNewestSource(
   if (fs.existsSync(depsNotesPath)) {
     candidates.push(depsNotesPath);
   }
-  for (const rel of [SCHEMA_REL_PATH, SCHEMA_NOTES_REL_PATH, API_REL_PATH, API_NOTES_REL_PATH]) {
+  for (const rel of [SCHEMA_REL_PATH, SCHEMA_NOTES_REL_PATH, API_REL_PATH, API_NOTES_REL_PATH, FACTS_REL_PATH]) {
     const p = path.join(pkg.dir, rel);
     if (fs.existsSync(p)) candidates.push(p);
   }
@@ -1349,6 +1353,21 @@ export async function checkPackage(options: CheckPackageOptions): Promise<CheckR
         }
       }
     }
+
+    // Rule 3e: data/facts.json (missing, invalid, dirty, other commit, ambiguous facts)
+    issues.push(
+      ...(await checkFacts({
+        packageDir: pkg.dir,
+        locale,
+        usesFactsBlocks: pkg.documents.some((doc) => documentUsesDataBlock(doc, FACTS_BLOCK_NAMES)),
+        final,
+        repoDir,
+        isGitRepo,
+        deliveredFullSha,
+        deliveredShortSha,
+        resolveCommit: (sha) => resolveCommitSha(repoDir, sha),
+      })),
+    );
 
     // Rule 4 & Rule 8: findings checks
     for (const f of findingsState.findings) {

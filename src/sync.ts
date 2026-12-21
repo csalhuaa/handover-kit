@@ -4,13 +4,15 @@ import path from 'node:path';
 import { API_REL_PATH, extractApi, loadApiData } from './api.js';
 import { DependenciesError, extractDependencies, loadDependenciesData, mostlyUnlicensed, DEPENDENCIES_REL_PATH } from './dependencies.js';
 import { readGitInfo, sameCodeTree, type GitInfo } from './git.js';
+import { FACTS_REL_PATH } from './facts-types.js';
+import { countUncertain, extractFacts, loadFactsData } from './facts.js';
 import { getStrings } from './i18n.js';
 import type { LoadedPackage } from './manifest.js';
 import { loadAllResults, runCommand } from './results.js';
 import { detectSbomRecommendations, formatSbomRecommendations, resolveSbomCommand } from './sbom-hints.js';
 import { extractSchema, loadSchemaData, schemaNeedsDocker, SCHEMA_REL_PATH } from './schema.js';
 
-export const SYNC_EXTRACTORS = ['dependencies', 'schema', 'api'] as const;
+export const SYNC_EXTRACTORS = ['dependencies', 'schema', 'api', 'facts'] as const;
 export type SyncExtractor = (typeof SYNC_EXTRACTORS)[number];
 
 export interface SyncDeps {
@@ -362,6 +364,23 @@ export async function runSync(options: SyncOptions): Promise<number> {
         return t.detail(res.data.commit, res.data.dirty);
       });
     }
+  }
+
+  // facts: literal repository facts (env, services, scripts, migrations, CI, changes); cheap, no configuration needed.
+  if (selected('facts')) {
+    await handle('facts', staleReason(() => loadFactsData(packageDir)), () => {
+      const res = extractFacts({
+        packageDir,
+        repoDir,
+        locale,
+        config: manifest.facts,
+        sourceCommit: deliveredRef,
+        previousCommit: manifest.delivery.previousCommit,
+      });
+      const uncertain = countUncertain(res.data).total;
+      if (uncertain > 0) options.warn(`facts: ${uncertain} hecho(s) ambiguo(s) se mostraran como [por confirmar] (vea ${FACTS_REL_PATH}; "handover extract facts" los lista).`);
+      return t.detail(res.data.commit, res.data.dirty);
+    });
   }
 
   // Stale test results: sync cannot regenerate them.

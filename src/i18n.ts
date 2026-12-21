@@ -1276,7 +1276,7 @@ const STRINGS: Record<Locale, I18nStrings> = {
       resultsRequiresManifest:
         'El comando "results import" requiere handover.yaml. Ejecute "handover migrate" primero.',
       extractMissingSubcommand:
-        'Uso: handover extract dependencies [--from <sbom.json>] [--dir docs/handover] [--spdx <archivo>] [--cyclonedx <archivo>] | handover extract schema [--dir docs/handover] | handover extract api [--from <archivo|url>] [--dir docs/handover]',
+        'Uso: handover extract dependencies [--from <sbom.json>] [--dir docs/handover] [--spdx <archivo>] [--cyclonedx <archivo>] | handover extract schema [--dir docs/handover] | handover extract api [--from <archivo|url>] [--dir docs/handover] | handover extract facts [--dir docs/handover]',
       extractRequiresManifest:
         'El comando "extract" requiere handover.yaml. Ejecute "handover migrate" primero.',
       setCommitRequiresManifest:
@@ -1425,10 +1425,11 @@ Comandos:
   test <nombre> --report <archivo|carpeta|glob> [--allow-dirty] [--cwd <ruta>] [--dir docs/handover] -- <comando...>
                                                             Ejecuta las pruebas del proyecto y registra el resultado atado al commit
   sync [--only <extractores>] [--skip <extractores>] [--force] [--dry-run] [--dir docs/handover]
-                                                            Extrae/actualiza dependencies, schema y api solo lo que cambió
+                                                            Extrae/actualiza dependencies, schema, api y facts solo lo que cambió
   set-commit [<ref>] [--dir docs/handover]                  Fija delivery.source.commit (por defecto HEAD) y avisa de lo que queda desactualizado
-  extract dependencies|schema|api [--dir docs/handover] [--spdx <archivo>] [--cyclonedx <archivo>] [--from <ruta>]
+  extract dependencies|schema|api|facts [--dir docs/handover] [--spdx <archivo>] [--cyclonedx <archivo>] [--from <ruta>]
                                                             Extracción individual (avanzado)
+  context [--refresh] [--dir docs/handover]                 Resumen compacto del proyecto (índice para agentes) y lo guarda en data/context.md
   check [--final] [--brief] [--json] [--verbose] [--dir docs/handover]
                                                             Verifica consistencia del paquete de entrega
   check --layout [<tipo>] [--json] [--dir docs/handover]    Revisión automática de maquetación (.docx y PDF si existe)
@@ -2104,7 +2105,7 @@ Comandos:
       resultsRequiresManifest:
         'The "results import" command requires handover.yaml. Run "handover migrate" first.',
       extractMissingSubcommand:
-        'Usage: handover extract dependencies [--from <sbom.json>] [--dir docs/handover] [--spdx <file>] [--cyclonedx <file>] | handover extract schema [--dir docs/handover] | handover extract api [--from <file|url>] [--dir docs/handover]',
+        'Usage: handover extract dependencies [--from <sbom.json>] [--dir docs/handover] [--spdx <file>] [--cyclonedx <file>] | handover extract schema [--dir docs/handover] | handover extract api [--from <file|url>] [--dir docs/handover] | handover extract facts [--dir docs/handover]',
       extractRequiresManifest:
         'The "extract" command requires handover.yaml. Run "handover migrate" first.',
       setCommitRequiresManifest:
@@ -2253,10 +2254,11 @@ Commands:
   test <name> --report <file|dir|glob> [--allow-dirty] [--cwd <path>] [--dir docs/handover] -- <command...>
                                                             Run the project's tests and record the result tied to the commit
   sync [--only <extractors>] [--skip <extractors>] [--force] [--dry-run] [--dir docs/handover]
-                                                            Extract/refresh dependencies, schema and api only when changed
+                                                            Extract/refresh dependencies, schema, api and facts only when changed
   set-commit [<ref>] [--dir docs/handover]                  Set delivery.source.commit (default HEAD) and report what is now stale
-  extract dependencies|schema|api [--dir docs/handover] [--spdx <file>] [--cyclonedx <file>] [--from <path>]
+  extract dependencies|schema|api|facts [--dir docs/handover] [--spdx <file>] [--cyclonedx <file>] [--from <path>]
                                                             Single extractor (advanced)
+  context [--refresh] [--dir docs/handover]                 Compact project summary (index for agents); also saved to data/context.md
   check [--final] [--brief] [--json] [--verbose] [--dir docs/handover]
                                                             Verify delivery package consistency
   check --layout [<type>] [--json] [--dir docs/handover]    Automatic layout check (.docx and PDF if present)
