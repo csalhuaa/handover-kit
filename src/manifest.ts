@@ -280,6 +280,8 @@ export const factsConfigSchema = z.object({
   migrations: z.array(z.string().min(1)).default([]),
   /** Paths (prefixes, relative to the repository) never scanned. */
   exclude: z.array(z.string().min(1)).default([]),
+  /** Globs (relative to the repository) of the compose files the extractor reads. Empty: all of them. */
+  compose: z.array(z.string().min(1)).default([]),
 });
 
 export type FactsConfig = z.infer<typeof factsConfigSchema>;
@@ -348,7 +350,7 @@ function createDeliverySchema(locale: Locale) {
         branch: z.string().min(1).optional(),
       })
       .optional(),
-    /** Commit of the previous delivery: the start of the range listed by [[CAMBIOS]] (last tag when absent). */
+    /** Commit of the previous delivery: the start of the range listed by [[CAMBIOS]] (last tag when absent). `root`: first delivery, the whole history up to the delivered commit. */
     previousCommit: z.string().min(1).optional(),
     client: z.object({
       organization: z.string().min(1),

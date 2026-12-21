@@ -53,12 +53,14 @@ export function collectChanges(repoDir: string, options: CollectChangesOptions =
   let from: string | null = null;
   let fromSource: ChangesFact['fromSource'] = 'none';
   let tag: string | undefined;
-  if (options.previous) {
+  // `root`: first delivery, the range is the whole history up to the delivered commit (nothing is missing).
+  const fromRoot = options.previous?.trim().toLowerCase() === 'root';
+  if (options.previous && !fromRoot) {
     from = resolve(repoDir, options.previous);
     if (from) fromSource = 'manifest';
     else markUncertain(u, `delivery.previousCommit (${options.previous}) no resuelve a un commit`, ['commits']);
   }
-  if (!from) {
+  if (!from && !fromRoot) {
     const tagged = git(repoDir, ['describe', '--tags', '--abbrev=0', to]);
     let found = tagged;
     if (tagged && resolve(repoDir, tagged) === to) found = git(repoDir, ['describe', '--tags', '--abbrev=0', `${to}^`]);
@@ -67,6 +69,10 @@ export function collectChanges(repoDir: string, options: CollectChangesOptions =
       from = resolve(repoDir, found);
       fromSource = from ? 'tag' : 'none';
     }
+  }
+  if (fromRoot) {
+    const all = git(repoDir, ['log', '--no-merges', '-n', String(MAX_COMMITS + 1), '--format=%H%x1f%s%x1e', to]);
+    return finish('root', null, all);
   }
   if (!from) {
     markUncertain(u, 'no hay delivery.previousCommit ni ningun tag anterior: no se puede delimitar el rango de cambios', ['commits']);
@@ -77,13 +83,17 @@ export function collectChanges(repoDir: string, options: CollectChangesOptions =
     markUncertain(u, `el commit previo ${from.slice(0, 7)} no es ancestro de ${to.slice(0, 7)}: el rango puede no representar la entrega`, ['commits']);
   }
   const out = git(repoDir, ['log', '--no-merges', `-n`, String(MAX_COMMITS + 1), '--format=%H%x1f%s%x1e', `${from}..${to}`]);
-  const records = (out ?? '').split('\x1e').map((r) => r.trim()).filter(Boolean);
-  const truncated = records.length > MAX_COMMITS;
-  if (truncated) markUncertain(u, `hay mas de ${MAX_COMMITS} commits en el rango: la lista esta recortada`, ['commits']);
-  const commits: ChangeFact[] = records.slice(0, MAX_COMMITS).map((r) => {
-    const [hash, ...rest] = r.split('\x1f');
-    const subject = rest.join('\x1f').trim();
-    return { hash, subject, ...classifySubject(subject) };
-  });
-  return { from, fromSource, ...(tag ? { tag } : {}), to, truncated, commits, ...u };
+  return finish(fromSource, from, out);
+
+  function finish(source: ChangesFact['fromSource'], base: string | null, out: string | null): ChangesFact {
+    const records = (out ?? '').split('\x1e').map((r) => r.trim()).filter(Boolean);
+    const truncated = records.length > MAX_COMMITS;
+    if (truncated) markUncertain(u, `hay mas de ${MAX_COMMITS} commits en el rango: la lista esta recortada`, ['commits']);
+    const commits: ChangeFact[] = records.slice(0, MAX_COMMITS).map((r) => {
+      const [hash, ...rest] = r.split('\x1f');
+      const subject = rest.join('\x1f').trim();
+      return { hash, subject, ...classifySubject(subject) };
+    });
+    return { from: base, fromSource: source, ...(tag ? { tag } : {}), to, truncated, commits, ...u };
+  }
 }

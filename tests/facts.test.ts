@@ -465,6 +465,21 @@ describe('facts: changes', () => {
     expect(classifySubject('Feature: not a conventional type').type).toBe('other');
   });
 
+  it('previousCommit: root lists the whole history up to the delivered commit without uncertainty', () => {
+    const { repoDir, pkgDir } = makeRepo();
+    commit(repoDir, 'feat: second', 'a.txt');
+    commit(repoDir, 'fix: third', 'b.txt');
+    commit(repoDir, 'feat: after the delivered one', 'c.txt');
+    const to = git(repoDir, 'rev-parse', 'HEAD~1');
+    const d = facts(repoDir, pkgDir, { sourceCommit: to, previousCommit: 'root' });
+    expect(d.changes).toMatchObject({ from: null, fromSource: 'root', to, uncertain: false, truncated: false, reasons: [] });
+    expect(d.changes.commits.map((c) => c.subject)).toEqual(['fix: third', 'feat: second', 'init']);
+    const blocks = renderFactsBlock('CAMBIOS', undefined, d, 'es', '[[CAMBIOS]]')!;
+    expect(blocks.ok && blocks.table.notices).toEqual([]);
+    // The same facts without `root` and without tags stay uncertain.
+    expect(facts(repoDir, pkgDir, { sourceCommit: to }).changes).toMatchObject({ fromSource: 'none', uncertain: true });
+  });
+
   it('lists commits between delivery.previousCommit and source.commit grouped by type', () => {
     const { repoDir, pkgDir } = makeRepo();
     const prev = git(repoDir, 'rev-parse', 'HEAD');

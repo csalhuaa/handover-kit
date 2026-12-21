@@ -1,4 +1,5 @@
 import type { Locale } from './config.js';
+import { filterFactsByFile, knownDeclaringFiles, parseFileGlobs } from './facts-filter.js';
 import { getFactsStrings } from './facts-i18n.js';
 import {
   CHANGE_TYPES,
@@ -9,6 +10,7 @@ import {
   type ScriptFact,
   type ServiceFact,
 } from './facts-types.js';
+import { matchesAnyGlob } from './facts-util.js';
 
 export type FactsBlockKind = 'variables' | 'services' | 'migrations' | 'scripts' | 'changes';
 
@@ -60,6 +62,8 @@ const KEY_ALIASES: Record<string, string> = {
   kind: 'kind',
   tipos: 'types',
   types: 'types',
+  archivo: 'file',
+  file: 'file',
 };
 
 function parseArgs(raw: string | undefined, allowed: string[]): ParsedArgs | null {
@@ -88,7 +92,7 @@ const originOf = (file: string, line: number): string => `${file}:${line}`;
 export function renderFactsBlock(
   name: string,
   rawArgs: string | undefined,
-  facts: FactsData | undefined,
+  allFacts: FactsData | undefined,
   locale: Locale,
   rawBlock: string,
 ): FactsBlockResult | null {
@@ -98,8 +102,8 @@ export function renderFactsBlock(
   const b = s.blocks;
   const bad = (): FactsBlockResult => ({ ok: false, error: b.invalidArg(rawBlock, b.usage[kind]) });
   const allowedByKind: Record<FactsBlockKind, string[]> = {
-    variables: ['service', 'required', 'source', 'code'],
-    services: ['source'],
+    variables: ['service', 'file', 'required', 'source', 'code'],
+    services: ['file', 'source'],
     migrations: ['source'],
     scripts: ['kind', 'source'],
     changes: ['types', 'source'],
@@ -117,7 +121,16 @@ export function renderFactsBlock(
     if (fact.uncertain) notices.push(b.uncertain(blockLabel, id, fact.reasons));
   };
   // Without extracted data the block renders an explicit empty row; check reports the missing extraction.
-  if (!facts) return { ok: true, table: { caption: b.captions[kind], headers: headersOf(b.headers[kind]), rows: [], notices: [] } };
+  if (!allFacts) return { ok: true, table: { caption: b.captions[kind], headers: headersOf(b.headers[kind]), rows: [], notices: [] } };
+  let facts: FactsData = allFacts;
+  // `archivo=` / `file=`: only the compose files and env examples that match; uncertainty is recomputed on that subset.
+  const fileArg = args.values.get('file');
+  if (fileArg) {
+    const globs = parseFileGlobs(fileArg);
+    const known = knownDeclaringFiles(allFacts);
+    if (globs.length === 0 || !known.some((f) => matchesAnyGlob(f, globs))) return { ok: false, error: b.noFileMatch(fileArg, known) };
+    facts = { ...allFacts, ...filterFactsByFile(allFacts, globs) };
+  }
 
   if (kind === 'variables') {
     const serviceFilter = args.values.get('service');

@@ -49,7 +49,7 @@ Está dirigido al personal técnico responsable de administrar los servidores, l
 
 ### 2.1 Componentes y puertos
 
-<!-- guía: [[SERVICIOS]] inserta los servicios de docker compose (imagen o build, puertos, volúmenes, dependencias, healthcheck, reinicio) tal como están escritos; NO los transcriba a mano. Una celda marcada como ambigua indica extends, varios archivos compose, perfiles o valores interpolados: verifíquelos en el archivo indicado con `origen=si`. La tabla siguiente explica la función de cada componente (lo que el extractor no puede saber). -->
+<!-- guía: [[SERVICIOS]] inserta los servicios de docker compose (imagen o build, puertos, volúmenes, dependencias, healthcheck, reinicio) tal como están escritos; NO los transcriba a mano. Una celda marcada como ambigua indica extends, varios archivos compose, perfiles o valores interpolados: verifíquelos en el archivo indicado con `origen=si`. Si el repositorio tiene composes alternativos (por ejemplo dev y prod, o dos variantes de producción), use `[[SERVICIOS archivo=infra/prod/docker-compose.yml]]` (ruta o glob relativo al repositorio) para mostrar solo el archivo de este despliegue; sin eso se mezclan y quedan celdas ambiguas. La tabla siguiente explica la función de cada componente (lo que el extractor no puede saber). -->
 
 [[SERVICIOS]]
 

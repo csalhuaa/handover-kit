@@ -330,6 +330,7 @@ export interface CheckStrings {
   findingFixNotInDelivery: (id: string, fixCommit: string, deliveredShort: string) => string;
   blockerFindingOpen: (id: string, title: string) => string;
   docDirMissing: (type: string, relDir: string) => string;
+  documentMissingSource: (type: string, relDir: string, status: string) => string;
   docNotBuilt: (type: string, outFile: string) => string;
   pdfMissing: (type: string, pdfFile: string) => string;
   docStale: (type: string, outFile: string, newerSource: string) => string;
@@ -527,6 +528,8 @@ export interface DiagramsStrings {
   renderFailed: (name: string, tool: string, detail: string) => string;
   staleUsed: (name: string, detail: string) => string;
   sourceMissing: (name: string) => string;
+  invalidXml: (name: string, line: number, column: number, detail: string) => string;
+  blankImage: (name: string) => string;
   buildFailed: (count: number) => string;
   rendered: (name: string) => string;
   cached: (name: string) => string;
@@ -1070,6 +1073,8 @@ const STRINGS: Record<Locale, I18nStrings> = {
         `Hallazgo bloqueante abierto: ${id} — "${title}". Corríjalo y actualice su estado y fix.commit en findings.yaml.`,
       docDirMissing: (type, relDir) =>
         `No existe el directorio del documento "${type}" (${relDir}). Ejecute "handover new ${type}" o quítelo de handover.yaml.`,
+      documentMissingSource: (type, relDir, status) =>
+        `El documento "${type}" está en handover.yaml (estado ${status}) pero no tiene fuente (${relDir}/manual.md o capítulos): [[ENTREGABLES]] y {{docs.${type}.*}} lo mostrarán igualmente como si existiera. Créelo con "handover new ${type}" o quítelo de handover.yaml.`,
       pdfMissing: (type, pdfFile) =>
         `Falta el PDF del documento "${type}" (${pdfFile}). Ejecute "handover build ${type}"; si no hay motor PDF, instale LibreOffice o Word, o active pdf.engine: docker en handover.yaml (o use pdf.engine: none si la entrega no incluye PDF).`,
       docNotBuilt: (type, outFile) =>
@@ -1233,6 +1238,10 @@ const STRINGS: Record<Locale, I18nStrings> = {
       staleUsed: (name, detail) =>
         `El diagrama "${name}" cambió pero no se pudo volver a generar; se usa la imagen anterior, que puede estar desactualizada.\n${detail}`,
       sourceMissing: (name) => `No existe el diagrama fuente "${name}".`,
+      invalidXml: (name, line, column, detail) =>
+        `El diagrama "${name}" no es XML válido (línea ${line}, columna ${column}): ${detail}. No se generó la imagen y se conserva la anterior.`,
+      blankImage: (name) =>
+        `El diagrama "${name}" se generó prácticamente en blanco (prácticamente todos los píxeles son del mismo color): revise su contenido. No se reemplazó la imagen anterior.`,
       buildFailed: (count) => `Compilación abortada: ${count} diagrama(s) sin imagen.`,
       rendered: (name) => `generado  ${name}`,
       cached: (name) => `vigente   ${name}`,
@@ -1543,7 +1552,7 @@ Comandos:
   lint [<tipo>] [--dir docs/handover] [--refs] [--verbose]  Valida documento(s), variables, imágenes y estructura
   build [<tipo>] [--all] [--dir docs/handover] [--out <ruta>] [--no-pdf]
                                                             Compila documento(s) a Word (.docx) y PDF
-  diagrams [--dir docs/handover] [--force] [--prune]          Genera las imágenes de los diagramas (.mmd/.drawio) desactualizados
+  diagrams [tipo] [--dir docs/handover] [--force] [--prune]   Genera las imágenes de los diagramas (.mmd/.drawio) desactualizados (de un solo documento si se indica el tipo)
   recapture [<tipo>] [--dir docs/handover] [--only <glob>] [--role <id>] [--headed] [--dump]
                                                             Ejecuta las recetas de captura
   results import <nombre> <archivo> [--commit <sha>] [--dir docs/handover]
@@ -1968,6 +1977,8 @@ Comandos:
         `Open blocker finding: ${id} — "${title}". Resolve it and update its status and fix.commit in findings.yaml.`,
       docDirMissing: (type, relDir) =>
         `Document directory for "${type}" is missing (${relDir}). Run "handover new ${type}" or remove it from handover.yaml.`,
+      documentMissingSource: (type, relDir, status) =>
+        `Document "${type}" is listed in handover.yaml (status ${status}) but has no source (${relDir}/manual.md or chapters): [[DELIVERABLES]] and {{docs.${type}.*}} will still show it as if it existed. Create it with "handover new ${type}" or remove it from handover.yaml.`,
       pdfMissing: (type, pdfFile) =>
         `The PDF for document "${type}" is missing (${pdfFile}). Run "handover build ${type}"; if no PDF engine is available, install LibreOffice or Word, or set pdf.engine: docker in handover.yaml (or pdf.engine: none if the delivery has no PDF).`,
       docNotBuilt: (type, outFile) =>
@@ -2131,6 +2142,10 @@ Comandos:
       staleUsed: (name, detail) =>
         `Diagram "${name}" changed but could not be re-rendered; the previous image is used and may be out of date.\n${detail}`,
       sourceMissing: (name) => `Diagram source "${name}" does not exist.`,
+      invalidXml: (name, line, column, detail) =>
+        `Diagram "${name}" is not valid XML (line ${line}, column ${column}): ${detail}. No image was generated and the previous one is kept.`,
+      blankImage: (name) =>
+        `Diagram "${name}" rendered essentially blank (nearly all pixels are the same colour): check its content. The previous image was not replaced.`,
       buildFailed: (count) => `Build aborted: ${count} diagram(s) without an image.`,
       rendered: (name) => `rendered  ${name}`,
       cached: (name) => `current   ${name}`,
@@ -2441,7 +2456,7 @@ Commands:
   lint [<type>] [--dir docs/handover] [--refs] [--verbose]  Validate document(s), variables, images, and structure
   build [<type>] [--all] [--dir docs/handover] [--out <path>] [--no-pdf]
                                                             Compile document(s) to Word (.docx) and PDF
-  diagrams [--dir docs/handover] [--force] [--prune]          Render the images of outdated diagrams (.mmd/.drawio)
+  diagrams [type] [--dir docs/handover] [--force] [--prune]   Render the images of outdated diagrams (.mmd/.drawio) (one document only when a type is given)
   recapture [<type>] [--dir docs/handover] [--only <glob>] [--role <id>] [--headed] [--dump]
                                                             Run Playwright capture recipes
   results import <name> <file> [--commit <sha>] [--dir docs/handover]

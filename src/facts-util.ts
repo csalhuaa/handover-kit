@@ -152,3 +152,36 @@ export function markUncertain(u: Uncertainty, reason: string, fields: string[]):
 export function isInterpolated(value: string): boolean {
   return /\$\{[^}]*\}|\$[A-Za-z_]|\$\(|`[^`]*`/.test(value);
 }
+
+/** Converts a repository-relative glob (`*`, `**`, `?`, `{a,b}`) to a RegExp. A path without wildcards matches itself or the files below it. */
+export function globToRegExp(glob: string): RegExp {
+  const g = glob.replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '');
+  let out = '';
+  let depth = 0;
+  for (let i = 0; i < g.length; i++) {
+    const c = g[i];
+    if (c === '*') {
+      if (g[i + 1] === '*') {
+        i++;
+        if (g[i + 1] === '/') {
+          i++;
+          out += '(?:.*/)?';
+        } else out += '.*';
+      } else out += '[^/]*';
+    } else if (c === '?') out += '[^/]';
+    else if (c === '{') {
+      depth++;
+      out += '(?:';
+    } else if (c === '}' && depth > 0) {
+      depth--;
+      out += ')';
+    } else if (c === ',' && depth > 0) out += '|';
+    else out += c.replace(/[.+^$()|[\]\\]/g, '\\$&');
+  }
+  return new RegExp(`^${out}(?:/.*)?$`, 'i');
+}
+
+/** True when `rel` matches any of the globs / paths (comma separated lists are expanded by the caller). */
+export function matchesAnyGlob(rel: string, globs: readonly string[]): boolean {
+  return globs.some((g) => globToRegExp(g).test(rel));
+}

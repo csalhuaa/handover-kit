@@ -1358,3 +1358,40 @@ describe('delivery fixes: cross-document refs, verified findings, lookup procedu
     expect(parsed.counts.chapters).toBe(1);
   });
 });
+
+describe('[[HALLAZGOS]] inline code', () => {
+  it('renders `code` spans of findings fields as code runs, not literal backticks', () => {
+    const dir = makeTempDir();
+    fs.writeFileSync(path.join(dir, 'handover.yaml'), buildManifest('es', dir, 'abc1234'), 'utf8');
+    fs.writeFileSync(
+      path.join(dir, 'findings.yaml'),
+      `- id: H-001
+  title: "Falla en \`POST /api/x\` con 2 * 3 y snake_case"
+  severity: high
+  where: "Módulo A"
+  found: { date: 2026-12-18 }
+  status: open
+`,
+      'utf8',
+    );
+    const aeDir = path.join(dir, 'documents', 'acta-entrega');
+    fs.mkdirSync(aeDir, { recursive: true });
+    fs.writeFileSync(path.join(aeDir, 'manual.md'), '# Acta\n\n## 1. Hallazgos\n\n[[HALLAZGOS]]\n', 'utf8');
+    const pkg = loadPackage(dir);
+    const doc = pkg.documents.find((d) => d.type === 'acta-entrega')!;
+    const source = loadDocumentSource(doc.dir, doc.relDir)!;
+    const ast = parseManual(source.markdown);
+    resolveDataBlocks(ast, source, buildVariableContext(pkg, doc, loadFindings(path.join(dir, 'findings.yaml'), 'es'), []));
+    const table = ast.blocks.find((b) => b.type === 'table');
+    expect(table && table.type === 'table').toBe(true);
+    if (table && table.type === 'table') {
+      const title = table.rows[0][1];
+      expect(title.inlines).toEqual([
+        { type: 'text', text: 'Falla en ' },
+        { type: 'code', text: 'POST /api/x' },
+        { type: 'text', text: ' con 2 * 3 y snake_case' },
+      ]);
+      expect(table.rows[0][0].inlines).toEqual([{ type: 'text', text: 'H-001' }]);
+    }
+  });
+});

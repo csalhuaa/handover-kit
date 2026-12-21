@@ -632,10 +632,25 @@ function parseColumnInlines(node: Extract<BlockNode, { type: 'table' }>, col: nu
   }
 }
 
-function makeCell(text: string): TableCellNode {
+/** Splits `text` on `` `code` `` spans only (no other Markdown): free text from findings.yaml may contain `*` or `_` literally. */
+function codeSpanInlines(text: string): TableCellNode['inlines'] {
+  const out: TableCellNode['inlines'] = [];
+  const re = /`([^`\n]+)`/g;
+  let last = 0;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(text))) {
+    if (m.index > last) out.push({ type: 'text', text: text.slice(last, m.index) });
+    out.push({ type: 'code', text: m[1] });
+    last = m.index + m[0].length;
+  }
+  if (last < text.length) out.push({ type: 'text', text: text.slice(last) });
+  return out;
+}
+
+function makeCell(text: string, inlineCode = false): TableCellNode {
   return {
     raw: text,
-    inlines: text ? [{ type: 'text', text }] : [],
+    inlines: !text ? [] : inlineCode ? codeSpanInlines(text) : [{ type: 'text', text }],
   };
 }
 
@@ -645,14 +660,15 @@ function makeTableNode(
   headers: string[],
   rows: string[][],
   rowHeightCm?: number,
+  inlineCode = false,
 ): Extract<BlockNode, { type: 'table' }> {
   return {
     type: 'table',
     caption,
     captionInlines: [{ type: 'text', text: caption }],
     captionLine: line,
-    headers: headers.map(makeCell),
-    rows: rows.map((row) => row.map(makeCell)),
+    headers: headers.map((h) => makeCell(h)),
+    rows: rows.map((row) => row.map((cell) => makeCell(cell, inlineCode))),
     ...(rowHeightCm !== undefined ? { rowHeightCm } : {}),
     line,
   };
@@ -782,6 +798,7 @@ export function resolveDataBlocks(
     headers: string[],
     rows: string[][],
     rowHeightCm?: number,
+    inlineCode = false,
   ) =>
     makeTableNode(
       line,
@@ -789,6 +806,7 @@ export function resolveDataBlocks(
       headers,
       rows.length > 0 ? rows : [[bStrings.emptyBlock, ...headers.slice(1).map(() => '—')]],
       rowHeightCm,
+      inlineCode,
     );
   const errors: BlockIssue[] = [];
 
@@ -881,7 +899,7 @@ export function resolveDataBlocks(
           : fStrings.statuses[finding.status],
         formatFindingFix(finding, rFinding, origIdx),
       ]);
-      expanded.push(table(block.line, caption, bStrings.headers.findings, rows));
+      expanded.push(table(block.line, caption, bStrings.headers.findings, rows, undefined, true));
       continue;
     }
 

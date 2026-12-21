@@ -6,7 +6,7 @@
 
 ### 4.1 Variables del servidor y servicios
 
-<!-- guía: [[VARIABLES]] inserta la lista literal extraída de `.env.example`, docker-compose y (opcionalmente) del código; NO la transcriba a mano. Filtros: `[[VARIABLES servicio=api]]`, `[[VARIABLES requeridas]]`, `origen=si` (archivo:línea), `codigo=si` (variables leídas solo en código, heurístico). Las celdas con el marcador de ambigüedad son datos ambiguos: verifíquelos en el código y explíquelos o corríjalos en el texto. Después de la tabla, explique el SIGNIFICADO de las variables cuyo propósito no sea obvio por su nombre (el bloque no infiere significado). Los valores de variables que parecen secretos nunca se extraen. -->
+<!-- guía: [[VARIABLES]] inserta la lista literal extraída de `.env.example`, docker-compose y (opcionalmente) del código; NO la transcriba a mano. Filtros: `[[VARIABLES servicio=api]]`, `[[VARIABLES requeridas]]`, `origen=si` (archivo:línea), `codigo=si` (variables leídas solo en código, heurístico). Con varios composes o `.env.example` (dev y prod) use `archivo=<ruta|glob>`, por ejemplo `[[VARIABLES archivo=infra/prod/docker-compose.yml]]`: solo cuentan esos archivos y la ambigüedad se recalcula sobre ellos. Las celdas con el marcador de ambigüedad son datos ambiguos: verifíquelos en el código y explíquelos o corríjalos en el texto. Después de la tabla, explique el SIGNIFICADO de las variables cuyo propósito no sea obvio por su nombre (el bloque no infiere significado). Los valores de variables que parecen secretos nunca se extraen. -->
 
 [[VARIABLES]]
 

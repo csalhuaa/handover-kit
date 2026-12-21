@@ -22,6 +22,7 @@ import {
   tempPngPath,
   type DiagramRenderers,
 } from './render.js';
+import { checkXmlWellFormed, DiagramProblemError, isBlankPng } from './validate.js';
 
 export * from './paths.js';
 export { DiagramToolMissingError, findDrawioBinary, createDefaultRenderers } from './render.js';
@@ -114,8 +115,12 @@ export async function ensureDiagrams(
             font: options.font ?? 'Calibri',
           });
         } else {
+          // A malformed .drawio (for example an unescaped "<br>" inside value="...") renders an almost empty image.
+          const xml = checkXmlWellFormed(fs.readFileSync(source, 'utf8'), options.locale);
+          if (xml) throw new DiagramProblemError(d.invalidXml(name, xml.line, xml.column, xml.message));
           await renderers.drawio(source, tmp);
         }
+        if (isBlankPng(tmp)) throw new DiagramProblemError(d.blankImage(name));
         fs.renameSync(tmp, png);
         fs.writeFileSync(
           diagramMetaPath(source),
@@ -149,6 +154,7 @@ function describeRenderError(
   source: string,
   d: ReturnType<typeof getStrings>['diagrams'],
 ): string {
+  if (err instanceof DiagramProblemError) return err.message;
   if (err instanceof DiagramToolMissingError) {
     return err.tool === 'drawio' ? d.drawioMissing(name) : d.chromiumMissing(name);
   }

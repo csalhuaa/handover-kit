@@ -1425,10 +1425,13 @@ export async function runDiagrams(args: string[], deps: CliDeps = {}): Promise<n
   let dir = DEFAULT_DIR;
   let force = false;
   let prune = false;
+  let onlyType: string | undefined;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     const cliEs = getStrings('es').cli;
-    if (arg === '--prune') {
+    if (!arg.startsWith('-') && onlyType === undefined) {
+      onlyType = arg;
+    } else if (arg === '--prune') {
       prune = true;
     } else if (arg === '--dir') {
       const next = args[i + 1];
@@ -1454,9 +1457,15 @@ export async function runDiagrams(args: string[], deps: CliDeps = {}): Promise<n
   const pkgData = loadPackageData(pkg);
   const display = (abs: string) => path.relative(pkg.dir, abs).replace(/\\/g, '/');
 
+  if (onlyType !== undefined && !pkg.documents.some((x) => x.type === onlyType)) {
+    io.error(getStrings(pkg.config.locale).cli.docNotInManifest(onlyType, pkg.documents.map((x) => x.type)));
+    return 1;
+  }
+
   const sources = new Set<string>();
   const orphans: string[] = [];
   for (const doc of pkg.documents) {
+    if (onlyType !== undefined && doc.type !== onlyType) continue;
     const source = loadDocumentSource(doc.dir, doc.relDir);
     if (!source) continue;
     try {

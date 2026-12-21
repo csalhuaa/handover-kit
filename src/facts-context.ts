@@ -116,7 +116,7 @@ export function buildContext(options: BuildContextOptions): string {
       out.push('');
     }
     const ch = facts.changes;
-    out.push(`## ${ch.from && ch.to ? c.changes(ch.commits.length, ch.from.slice(0, 7), ch.to.slice(0, 7)) : c.changesNone} [[CAMBIOS]]`);
+    out.push(`## ${(ch.from || ch.fromSource === 'root') && ch.to ? c.changes(ch.commits.length, ch.from ? ch.from.slice(0, 7) : 'root', ch.to.slice(0, 7)) : c.changesNone} [[CAMBIOS]]`);
     const byType = new Map<string, number>();
     for (const x of ch.commits) byType.set(x.type, (byType.get(x.type) ?? 0) + 1);
     if (byType.size > 0) out.push(`- ${[...byType.entries()].map(([t, n]) => `${t}: ${n}`).join(', ')}`);

@@ -33,6 +33,14 @@ const envSourceSchema = provenanceSchema.extend({
   /** `${X:?msg}` / `${X?msg}`: compose aborts when it is not set. */
   requiredMarker: z.boolean().optional(),
   heuristic: z.boolean().optional(),
+  /** The value is built by interpolation (kept to recompute the variable for a subset of files). */
+  interpolated: z.boolean().optional(),
+  /** `${X:-d}`: the expression carries its own fallback. */
+  fallback: z.boolean().optional(),
+  /** Declared without a value. */
+  passthrough: z.boolean().optional(),
+  /** Ordinal of the literal among the distinct literals of the variable (secrets are never stored, but can be compared). */
+  valueId: z.number().int().min(0).optional(),
 });
 
 export const envFactSchema = z.object({
@@ -75,6 +83,10 @@ export const serviceFactSchema = z.object({
   extends: z.string().optional(),
   envFiles: z.array(z.object({ path: z.string(), required: z.boolean(), resolved: z.string().nullable() })),
   environmentKeys: z.array(z.string()),
+  /** Other compose files of the same directory that define this service (they are merged by compose). */
+  mergedWith: z.array(z.string()).optional(),
+  /** The reason added to `reasons` because of `mergedWith` (removed when a file filter leaves one definition). */
+  mergeReason: z.string().optional(),
   ...uncertaintyShape,
 });
 export type ServiceFact = z.infer<typeof serviceFactSchema>;
@@ -128,9 +140,9 @@ export const changeSchema = z.object({
 export type ChangeFact = z.infer<typeof changeSchema>;
 
 export const changesSchema = z.object({
-  /** Commit the range starts after (exclusive); null when no base could be found. */
+  /** Commit the range starts after (exclusive); null when no base could be found or when `fromSource` is `root` (whole history). */
   from: z.string().nullable(),
-  fromSource: z.enum(['manifest', 'tag', 'none']),
+  fromSource: z.enum(['manifest', 'tag', 'root', 'none']),
   tag: z.string().optional(),
   to: z.string().nullable(),
   truncated: z.boolean(),
