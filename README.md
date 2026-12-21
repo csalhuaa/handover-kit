@@ -102,7 +102,7 @@ Copia la carpeta `skills/` dentro del directorio de skills de tu agente. Cada sk
    handover test backend --report reports/junit.xml -- pnpm test -- --reporter=junit --outputFile=reports/junit.xml
    ```
 
-   Con varios argumentos después de `--` el comando se ejecuta **sin shell** (los argumentos con espacios, comillas, `$VAR`, `;`, `&` o `|` llegan tal cual; en Windows los `.cmd` como `pnpm.cmd` se invocan con `cmd.exe` escapando cada argumento). Un único argumento se interpreta como línea de shell completa (`"pnpm build && pnpm test"`). El comando de pruebas va después de `--` y debe escribir el informe en la ruta de `--report` (relativa a `--cwd`, por defecto la raíz del repositorio); un informe antiguo no se acepta. El informe se escribe dentro del repositorio, así que agrega su carpeta (por ejemplo `reports/`) a `.gitignore`: de lo contrario la siguiente ejecución verá el árbol como sucio. Un código de salida distinto de cero no impide registrar el resultado (las pruebas fallidas también son resultados), pero `handover test` termina con error. `results/<nombre>.json` guarda `runner: "handover test"`, `command`, `exitCode`, `startedAt` y `runDurationMs`; lo importado a mano queda con `runner: "import"` y `handover check --final` avisa (`result-unverified-provenance`) de que su procedencia no está verificada.
+   Con varios argumentos después de `--` el comando se ejecuta **sin shell** (los argumentos con espacios, comillas, `$VAR`, `;`, `&` o `|` llegan tal cual; en Windows los `.cmd` como `pnpm.cmd` se invocan con `cmd.exe` escapando cada argumento). Un único argumento se interpreta como línea de shell completa (`"pnpm build && pnpm test"`). El comando de pruebas va después de `--` y debe escribir el informe en la ruta de `--report` (relativa a `--cwd`, por defecto la raíz del repositorio); un informe antiguo no se acepta, y la carpeta del informe se crea si no existe. Las suites que no llegan a ejecutarse (por ejemplo, un módulo sin compilar) cuentan como fallidas. El informe se escribe dentro del repositorio, así que agrega su carpeta (por ejemplo `reports/`) a `.gitignore`: de lo contrario la siguiente ejecución verá el árbol como sucio. Un código de salida distinto de cero no impide registrar el resultado (las pruebas fallidas también son resultados), pero `handover test` termina con error. `results/<nombre>.json` guarda `runner: "handover test"`, `command`, `exitCode`, `startedAt` y `runDurationMs`; lo importado a mano queda con `runner: "import"` y `handover check --final` avisa (`result-unverified-provenance`) de que su procedencia no está verificada.
 
    Después puedes hacer commit de la documentación (`docs/handover/`) por separado: los commits que solo tocan esa carpeta no invalidan los datos ni los resultados. Cualquier cambio fuera de ella sí los invalida.
 
@@ -145,6 +145,8 @@ delivery:
   client:
     organization: "…"
     representative: { name: "…", role: "…" }
+    taxId: "…"                  # opcional: RUC/NIF y domicilio, se muestran en [[PARTES]]
+    address: "…"
   approver: { name: "…", role: "…" }
   provider:
     name: "…"
@@ -155,7 +157,7 @@ delivery:
 documents:                      # el orden es el del acta de entrega
   - { type: manual-usuario, version: "1.0", status: draft }   # status: draft | review | final
 dependencies: { attention: [GPL-3.0-only], exclude: [apps/mobile] }
-schema: { migrate: "npx prisma migrate deploy", env: { DATABASE_URL: "{url}" } }   # engine: pglite (por defecto) | docker | url (urlEnv)
+schema: { migrate: "npx prisma migrate deploy", env: { DATABASE_URL: "{url}" } }   # engine: pglite (por defecto) | docker | url (urlEnv); serverVersion: "16" para declarar la versión de producción
 api: { openapi: openapi.yaml, basePath: /api }   # archivo (relativo al repositorio) o URL
 pdf: { engine: auto }           # auto | word | libreoffice | docker | none (image: imagen para docker)
 ```
@@ -234,6 +236,7 @@ Cada diagrama se dibuja a PNG con doble resolución junto a su fuente (`arquitec
 ```bash
 handover diagrams            # dibuja los diagramas nuevos o modificados
 handover diagrams --force    # los dibuja todos de nuevo
+handover diagrams --prune    # borra los diagramas entidad-relación generados que ya no se usan
 ```
 
 `handover build` también dibuja los diagramas desactualizados. Si no puede (falta draw.io desktop o Chromium) y existe un PNG anterior, lo usa y avisa; si no existe, falla con el motivo. `handover check` reporta `diagram-stale` (error con `--final`) cuando un PNG no corresponde a su fuente.
