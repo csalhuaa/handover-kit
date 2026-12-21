@@ -32,7 +32,7 @@ Todas las respuestas son JSON. Los tipos están en `src/ui/contract.ts`, compart
 | `GET /api/file?path=&line=&context=3` | Fragmento del archivo con su número de línea (dentro del repositorio, con las restricciones de arriba) |
 | `POST /api/review` | Agrega un elemento a `review.yaml`: respuesta, comentario o pedido de cambio |
 | `PATCH /api/review/:id` | Cambia el estado de un elemento (`open`, `resolved`, `dismissed`) |
-| `GET /api/findings` · `PUT /api/findings/:id` | Hallazgos y su edición (valida `fix.commit` como hoy lo hace el kit) |
+| `GET /api/findings` · `PATCH /api/findings/:id` | Hallazgos y su edición (valida `fix.commit` como hoy lo hace el kit) |
 | `GET /api/results` | Resultados de pruebas con procedencia (`runner`, `commit`, `dirty`) |
 | `GET /api/evidence` | Capturas y diagramas con vigencia, recetas faltantes y huérfanas |
 | `GET /api/data/:kind?q=&page=` | `dependencies`, `schema`, `api` o `facts`, paginado |
