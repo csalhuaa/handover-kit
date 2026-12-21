@@ -1,0 +1,110 @@
+{
+  "documents/pruebas-aceptacion/manual.md": {
+    "startLine": 50,
+    "lines": [
+      "<!-- documents/pruebas-aceptacion/manual.md -->",
+      "",
+      "Contexto previo de la línea 52.",
+      "| Probador de flujos públicos | [por confirmar] | Invitado (sin sesión) | PA-001 a PA-007 |",
+      "",
+      "Contexto posterior de la línea 54.",
+      ""
+    ]
+  },
+  "documents/notas-version/manual.md": {
+    "startLine": 35,
+    "lines": [
+      "<!-- documents/notas-version/manual.md -->",
+      "",
+      "Contexto previo de la línea 37.",
+      "- El token de Mapbox de producción es [por confirmar] y se cargará como MAPBOX_TOKEN.",
+      "",
+      "Contexto posterior de la línea 39.",
+      ""
+    ]
+  },
+  "documents/dependencias-licencias/data/dependencies.json": {
+    "startLine": 209,
+    "lines": [
+      "<!-- documents/dependencias-licencias/data/dependencies.json -->",
+      "",
+      "Contexto previo de la línea 211.",
+      "{ \"name\": \"geojson-vt\", \"version\": \"3.2.1\", \"license\": \"NOASSERTION\" },",
+      "",
+      "Contexto posterior de la línea 213.",
+      ""
+    ]
+  },
+  "handover.yaml": {
+    "startLine": 6,
+    "lines": [
+      "<!-- handover.yaml -->",
+      "",
+      "Contexto previo de la línea 8.",
+      "  contact: \"nombre@ejemplo.com\"",
+      "",
+      "Contexto posterior de la línea 10.",
+      ""
+    ]
+  },
+  "documents/manual-usuario/manual.md": {
+    "startLine": 208,
+    "lines": [
+      "<!-- documents/manual-usuario/manual.md -->",
+      "",
+      "Contexto previo de la línea 210.",
+      "El soporte atiende de [por confirmar] a [por confirmar], hora de Lima.",
+      "",
+      "Contexto posterior de la línea 212.",
+      ""
+    ]
+  },
+  "documents/manual-tecnico/manual.md": {
+    "startLine": 93,
+    "lines": [
+      "<!-- documents/manual-tecnico/manual.md -->",
+      "",
+      "Contexto previo de la línea 95.",
+      "| Región | TBD |",
+      "",
+      "Contexto posterior de la línea 97.",
+      ""
+    ]
+  },
+  "documents/diccionario-datos/data/schema.yaml": {
+    "startLine": 145,
+    "lines": [
+      "<!-- documents/diccionario-datos/data/schema.yaml -->",
+      "",
+      "Contexto previo de la línea 147.",
+      "rutas_guardadas: { columns: [id, usuario_id, nombre, trazo, creada_en, publica] }",
+      "",
+      "Contexto posterior de la línea 149.",
+      ""
+    ]
+  },
+  "documents/manual-tecnico/data/facts.json": {
+    "startLine": 74,
+    "lines": [
+      "<!-- documents/manual-tecnico/data/facts.json -->",
+      "",
+      "Contexto previo de la línea 76.",
+      "\"0007_indices_rutas\": { \"reversible\": \"uncertain\" }",
+      "",
+      "Contexto posterior de la línea 78.",
+      ""
+    ]
+  },
+  "documents/dependencias-licencias/manual.md": {
+    "startLine": 61,
+    "lines": [
+      "<!-- documents/dependencias-licencias/manual.md -->",
+      "",
+      "Contexto previo de la línea 63.",
+      "| supercluster | 8.0.1 | MIT | [por confirmar] |",
+      "",
+      "Contexto posterior de la línea 65.",
+      ""
+    ]
+  }
+}

@@ -1,0 +1,107 @@
+{
+  "product": {
+    "name": "AppExplorer",
+    "version": "2.0",
+    "client": "Municipalidad de Arequipa",
+    "prefix": "APP"
+  },
+  "seal": {
+    "state": "observations",
+    "errors": 0,
+    "warnings": 25,
+    "blocking": 0,
+    "deliveredCommit": "55dc362b70e0c4a1d9e83f7a6b2c14d05e9f8a31",
+    "head": "55dc362b70e0c4a1d9e83f7a6b2c14d05e9f8a31",
+    "sameCodeTree": true,
+    "dirty": false,
+    "checkedAt": "2026-12-21T10:45:00-05:00"
+  },
+  "folios": [
+    {
+      "order": 1,
+      "type": "manual-usuario",
+      "code": "APP-MU-001",
+      "title": "Manual de usuario",
+      "version": "1.0",
+      "status": "review",
+      "lastBuildAt": "2026-12-21T09:20:00-05:00",
+      "build": "fresh",
+      "pending": 7,
+      "lintWarnings": 0,
+      "lintErrors": 0
+    },
+    {
+      "order": 2,
+      "type": "manual-tecnico",
+      "code": "APP-MT-001",
+      "title": "Manual técnico",
+      "version": "1.0",
+      "status": "draft",
+      "lastBuildAt": "2026-12-21T10:37:00-05:00",
+      "build": "fresh",
+      "pending": 4,
+      "lintWarnings": 0,
+      "lintErrors": 0
+    },
+    {
+      "order": 3,
+      "type": "diccionario-datos",
+      "code": "APP-DD-001",
+      "title": "Diccionario de datos",
+      "version": "1.0",
+      "status": "draft",
+      "lastBuildAt": "2026-12-21T08:27:00-05:00",
+      "build": "fresh",
+      "pending": 0,
+      "lintWarnings": 0,
+      "lintErrors": 0
+    },
+    {
+      "order": 4,
+      "type": "dependencias-licencias",
+      "code": "APP-IL-001",
+      "title": "Dependencias y licencias",
+      "version": "1.0",
+      "status": "draft",
+      "lastBuildAt": "2026-12-21T08:31:00-05:00",
+      "build": "stale",
+      "pending": 0,
+      "lintWarnings": 0,
+      "lintErrors": 0
+    },
+    {
+      "order": 5,
+      "type": "notas-version",
+      "code": "APP-NV-001",
+      "title": "Notas de la versión",
+      "version": "1.0",
+      "status": "draft",
+      "lastBuildAt": "2026-12-21T10:38:00-05:00",
+      "build": "fresh",
+      "pending": 4,
+      "lintWarnings": 0,
+      "lintErrors": 0
+    },
+    {
+      "order": 6,
+      "type": "pruebas-aceptacion",
+      "code": "APP-PA-001",
+      "title": "Pruebas de aceptación",
+      "version": "1.0",
+      "status": "draft",
+      "lastBuildAt": "2026-12-21T10:41:00-05:00",
+      "build": "fresh",
+      "pending": 5,
+      "lintWarnings": 0,
+      "lintErrors": 0
+    }
+  ],
+  "counts": {
+    "inbox": 25,
+    "findingsOpen": 0,
+    "findings": 0,
+    "results": 0,
+    "dependencies": 436,
+    "evidence": 24
+  }
+}

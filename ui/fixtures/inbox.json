@@ -1,0 +1,340 @@
+{
+  "items": [
+    {
+      "id": "human-placeholder-1",
+      "owner": "human",
+      "rule": "placeholder",
+      "document": "pruebas-aceptacion",
+      "title": "Falta el nombre del probador de flujos públicos",
+      "detail": "Pruebas de aceptación, rol PA-001 a PA-007",
+      "file": "documents/pruebas-aceptacion/manual.md",
+      "line": 53,
+      "excerpt": "| Probador de flujos públicos | [por confirmar] | Invitado (sin sesión) | PA-001 a PA-007 |",
+      "occurrences": 5
+    },
+    {
+      "id": "human-placeholder-2",
+      "owner": "human",
+      "rule": "placeholder",
+      "document": "notas-version",
+      "title": "Confirma qué token de Mapbox usará producción",
+      "detail": "Notas de la versión, sección de pendientes",
+      "file": "documents/notas-version/manual.md",
+      "line": 38,
+      "excerpt": "- El token de Mapbox de producción es [por confirmar] y se cargará como MAPBOX_TOKEN.",
+      "occurrences": 4
+    },
+    {
+      "id": "human-license-missing-3",
+      "owner": "human",
+      "rule": "license-missing",
+      "document": "dependencias-licencias",
+      "title": "Revisa 27 dependencias sin licencia declarada",
+      "detail": "El SBOM las trae como NOASSERTION",
+      "file": "documents/dependencias-licencias/data/dependencies.json",
+      "line": 212,
+      "excerpt": "{ \"name\": \"geojson-vt\", \"version\": \"3.2.1\", \"license\": \"NOASSERTION\" },",
+      "occurrences": 27
+    },
+    {
+      "id": "human-manifest-example-4",
+      "owner": "human",
+      "rule": "manifest-example",
+      "document": null,
+      "title": "Reemplaza el contacto de ejemplo del cliente",
+      "detail": "El manifiesto todavía trae el valor de la plantilla",
+      "file": "handover.yaml",
+      "line": 9,
+      "excerpt": "  contact: \"nombre@ejemplo.com\"",
+      "occurrences": 1
+    },
+    {
+      "id": "human-placeholder-5",
+      "owner": "human",
+      "rule": "placeholder",
+      "document": "manual-usuario",
+      "title": "Indica el horario de soporte que se ofrece al cliente",
+      "detail": "Manual de usuario, sección de soporte",
+      "file": "documents/manual-usuario/manual.md",
+      "line": 211,
+      "excerpt": "El soporte atiende de [por confirmar] a [por confirmar], hora de Lima.",
+      "occurrences": 2
+    },
+    {
+      "id": "human-placeholder-6",
+      "owner": "human",
+      "rule": "placeholder",
+      "document": "manual-tecnico",
+      "title": "Confirma la región donde corre el servidor en producción",
+      "detail": "Manual técnico, despliegue",
+      "file": "documents/manual-tecnico/manual.md",
+      "line": 96,
+      "excerpt": "| Región | TBD |",
+      "occurrences": 1
+    },
+    {
+      "id": "human-schema-undescribed-7",
+      "owner": "human",
+      "rule": "schema-undescribed",
+      "document": "diccionario-datos",
+      "title": "Describe las 6 columnas de la tabla rutas_guardadas",
+      "detail": "Diccionario de datos, tabla sin descripciones",
+      "file": "documents/diccionario-datos/data/schema.yaml",
+      "line": 148,
+      "excerpt": "rutas_guardadas: { columns: [id, usuario_id, nombre, trazo, creada_en, publica] }",
+      "occurrences": 6
+    },
+    {
+      "id": "human-facts-uncertain-8",
+      "owner": "human",
+      "rule": "facts-uncertain",
+      "document": "manual-tecnico",
+      "title": "Confirma si la migración 0007 se puede revertir",
+      "detail": "No hay migración de bajada para 0007_indices_rutas",
+      "file": "documents/manual-tecnico/data/facts.json",
+      "line": 77,
+      "excerpt": "\"0007_indices_rutas\": { \"reversible\": \"uncertain\" }",
+      "occurrences": 1
+    },
+    {
+      "id": "human-dependency-purpose-9",
+      "owner": "human",
+      "rule": "dependency-purpose",
+      "document": "dependencias-licencias",
+      "title": "Explica para qué sirve cada una de las 3 dependencias nuevas",
+      "detail": "Faltan propósitos en maplibre-gl, supercluster y idb",
+      "file": "documents/dependencias-licencias/manual.md",
+      "line": 64,
+      "excerpt": "| supercluster | 8.0.1 | MIT | [por confirmar] |",
+      "occurrences": 3
+    },
+    {
+      "id": "human-endpoint-undescribed-10",
+      "owner": "human",
+      "rule": "endpoint-undescribed",
+      "document": "manual-tecnico",
+      "title": "Describe el endpoint GET /api/rutas/cercanas",
+      "detail": "Sin descripción en la tabla de endpoints",
+      "file": "documents/manual-tecnico/manual.md",
+      "line": 142,
+      "excerpt": "| GET | /api/rutas/cercanas | TODO |",
+      "occurrences": 1
+    },
+    {
+      "id": "agent-lint-content-11",
+      "owner": "agent",
+      "rule": "lint-content",
+      "document": "pruebas-aceptacion",
+      "title": "Explicar por qué no hay resultados de pruebas unitarias",
+      "detail": "Manual técnico, línea 197",
+      "file": "documents/manual-tecnico/manual.md",
+      "line": 197,
+      "excerpt": "No se adjuntan resultados de pruebas unitarias en esta versión.",
+      "occurrences": 1
+    },
+    {
+      "id": "agent-placeholder-12",
+      "owner": "agent",
+      "rule": "placeholder",
+      "document": "manual-usuario",
+      "title": "Cerrar 3 marcadores sobre el APK de las capturas",
+      "detail": "Manual de usuario, líneas 24 a 90",
+      "file": "documents/manual-usuario/manual.md",
+      "line": 24,
+      "excerpt": "Instala el APK de la versión 2.0 (tamaño [por confirmar]).",
+      "occurrences": 7
+    },
+    {
+      "id": "agent-lint-procedure-13",
+      "owner": "agent",
+      "rule": "lint-procedure",
+      "document": "manual-usuario",
+      "title": "Completar el procedimiento para exportar una ruta",
+      "detail": "El paso 4 termina sin resultado esperado",
+      "file": "documents/manual-usuario/manual.md",
+      "line": 133,
+      "excerpt": "4. Pulsa **Exportar** y elige el formato.",
+      "occurrences": 1
+    },
+    {
+      "id": "agent-lint-image-14",
+      "owner": "agent",
+      "rule": "lint-image",
+      "document": "manual-usuario",
+      "title": "Agregar la receta de captura de 4 imágenes",
+      "detail": "Las imágenes existen pero no tienen receta para regenerarlas",
+      "file": "documents/manual-usuario/manual.md",
+      "line": 58,
+      "excerpt": "![Mapa con la ruta trazada](assets/mapa-ruta.png)",
+      "occurrences": 4
+    },
+    {
+      "id": "agent-lint-link-15",
+      "owner": "agent",
+      "rule": "lint-link",
+      "document": "manual-tecnico",
+      "title": "Corregir una referencia rota a la sección de despliegue",
+      "detail": "El enlace apunta a #despliegue-produccion, que no existe",
+      "file": "documents/manual-tecnico/manual.md",
+      "line": 31,
+      "excerpt": "Consulta [el despliegue](#despliegue-produccion) antes de continuar.",
+      "occurrences": 1
+    },
+    {
+      "id": "agent-review-comment-16",
+      "owner": "agent",
+      "rule": "review-comment",
+      "document": "notas-version",
+      "title": "Aplicar el comentario abierto sobre el resumen de cambios",
+      "detail": "Dejado en la revisión anterior",
+      "file": "documents/notas-version/manual.md",
+      "line": 12,
+      "excerpt": "Esta versión mejora la búsqueda de rutas y corrige errores menores.",
+      "occurrences": 1,
+      "reviewId": "R-0003"
+    },
+    {
+      "id": "agent-review-edit-17",
+      "owner": "agent",
+      "rule": "review-edit",
+      "document": "manual-usuario",
+      "title": "Reescribir la introducción con el vocabulario del cliente",
+      "detail": "Pedido de cambio abierto",
+      "file": "documents/manual-usuario/manual.md",
+      "line": 5,
+      "excerpt": "AppExplorer es una aplicación para explorar rutas.",
+      "occurrences": 1,
+      "reviewId": "R-0004"
+    },
+    {
+      "id": "agent-lint-content-18",
+      "owner": "agent",
+      "rule": "lint-content",
+      "document": "manual-tecnico",
+      "title": "Explicar la estrategia de caché del mapa",
+      "detail": "La sección existe pero está vacía",
+      "file": "documents/manual-tecnico/manual.md",
+      "line": 118,
+      "excerpt": "## Caché del mapa",
+      "occurrences": 1
+    },
+    {
+      "id": "agent-lint-content-19",
+      "owner": "agent",
+      "rule": "lint-content",
+      "document": "pruebas-aceptacion",
+      "title": "Completar el resultado esperado de PA-006",
+      "detail": "El caso no tiene resultado esperado",
+      "file": "documents/pruebas-aceptacion/manual.md",
+      "line": 88,
+      "excerpt": "| PA-006 | Guardar una ruta sin sesión | | |",
+      "occurrences": 1
+    },
+    {
+      "id": "kit-stale-docx-20",
+      "owner": "kit",
+      "rule": "stale-docx",
+      "document": "dependencias-licencias",
+      "title": "Dependencias y licencias está desactualizado",
+      "detail": "Cambió data/dependencies.json después del último build",
+      "file": "documents/dependencias-licencias/data/dependencies.json",
+      "line": 212,
+      "excerpt": "{ \"name\": \"geojson-vt\", \"version\": \"3.2.1\", \"license\": \"NOASSERTION\" },",
+      "occurrences": 1,
+      "action": {
+        "name": "build",
+        "args": [
+          "dependencias-licencias"
+        ],
+        "label": "Recompilar el documento"
+      }
+    },
+    {
+      "id": "kit-stale-pdf-21",
+      "owner": "kit",
+      "rule": "stale-pdf",
+      "document": "manual-tecnico",
+      "title": "El PDF del manual técnico es anterior al documento",
+      "detail": "El .docx cambió después de generar el PDF",
+      "file": null,
+      "line": null,
+      "excerpt": null,
+      "occurrences": 1,
+      "action": {
+        "name": "build",
+        "args": [
+          "manual-tecnico"
+        ],
+        "label": "Generar el PDF otra vez"
+      }
+    },
+    {
+      "id": "kit-stale-diagrams-22",
+      "owner": "kit",
+      "rule": "stale-diagrams",
+      "document": "manual-tecnico",
+      "title": "Hay 2 diagramas anteriores al texto que los describe",
+      "detail": "Los diagramas se generan a partir de los bloques mermaid",
+      "file": null,
+      "line": null,
+      "excerpt": null,
+      "occurrences": 2,
+      "action": {
+        "name": "diagrams",
+        "args": [],
+        "label": "Regenerar los diagramas"
+      }
+    },
+    {
+      "id": "kit-facts-stale-23",
+      "owner": "kit",
+      "rule": "facts-stale",
+      "document": "manual-tecnico",
+      "title": "Los hechos extraídos son de otro commit",
+      "detail": "data/facts.json se generó sobre un commit anterior",
+      "file": null,
+      "line": null,
+      "excerpt": null,
+      "occurrences": 1,
+      "action": {
+        "name": "extract-facts",
+        "args": [],
+        "label": "Extraer los hechos otra vez"
+      }
+    },
+    {
+      "id": "kit-sync-needed-24",
+      "owner": "kit",
+      "rule": "sync-needed",
+      "document": "notas-version",
+      "title": "Las notas de la versión no reflejan el historial",
+      "detail": "Hay 3 commits nuevos desde la última sincronización",
+      "file": null,
+      "line": null,
+      "excerpt": null,
+      "occurrences": 1,
+      "action": {
+        "name": "sync",
+        "args": [],
+        "label": "Sincronizar con el historial"
+      }
+    },
+    {
+      "id": "kit-lint-fixable-25",
+      "owner": "kit",
+      "rule": "lint-fixable",
+      "document": "manual-usuario",
+      "title": "Hay 2 avisos de formato que el kit puede revisar",
+      "detail": "Tablas con columnas de ancho desigual",
+      "file": null,
+      "line": null,
+      "excerpt": null,
+      "occurrences": 2,
+      "action": {
+        "name": "lint",
+        "args": [],
+        "label": "Volver a revisar el formato"
+      }
+    }
+  ]
+}
