@@ -31,6 +31,11 @@ import {
   type Finding,
 } from './findings.js';
 import { getStrings } from './i18n.js';
+import {
+  analyzeDocumentLayout,
+  type DocumentLayoutReport,
+  type PdfTextExtractor,
+} from './layout.js';
 import { resolveRef, staleArtifacts, writeDeliveredCommit } from './set-commit.js';
 import { readGitInfo } from './git.js';
 import { runSync as runSyncExtractors, SYNC_EXTRACTORS, type SyncDeps } from './sync.js';
@@ -103,6 +108,10 @@ export interface CliDeps {
   sync?: SyncDeps;
   doctorProbes?: DoctorProbes;
   gitProbe?: GitProbe;
+  layout?: {
+    extractPdfText?: PdfTextExtractor;
+    isPdftotextAvailable?: () => boolean | Promise<boolean>;
+  };
 }
 
 const DEFAULT_IO: CliIo = {
@@ -656,11 +665,14 @@ function parseSyncArgs(
 function parseCheckArgs(
   args: string[],
   locale: Locale,
-): { dir: string; final: boolean; json: boolean; verbose: boolean; help: boolean } {
+): { dir: string; final: boolean; json: boolean; brief: boolean; layout: boolean; type?: string; verbose: boolean; help: boolean } {
   const cli = getStrings(locale).cli;
   let dir = DEFAULT_DIR;
   let final = false;
   let json = false;
+  let brief = false;
+  let layout = false;
+  let type: string | undefined;
   let verbose = false;
   let help = false;
 
@@ -679,16 +691,26 @@ function parseCheckArgs(
       final = true;
     } else if (arg === '--json') {
       json = true;
+    } else if (arg === '--brief') {
+      brief = true;
+    } else if (arg === '--layout') {
+      layout = true;
     } else if (arg === '--verbose') {
       verbose = true;
     } else if (arg === '--help' || arg === '-h') {
       help = true;
+    } else if (!arg.startsWith('-') && !type) {
+      type = arg;
     } else {
       throw new Error(cli.unknownOption('check', arg));
     }
   }
 
-  return { dir, final, json, verbose, help };
+  if (type && !layout) {
+    throw new Error(cli.unknownOption('check', type));
+  }
+
+  return { dir, final, json, brief, layout, ...(type ? { type } : {}), verbose, help };
 }
 
 function detectLocaleFromDir(configDir: string): Locale {
@@ -2282,9 +2304,32 @@ export function collapseRepeatedIssues<
   return out;
 }
 
+function formatCheckBriefLine(
+  area: string,
+  issues: CheckIssue[],
+  locale: Locale,
+): string {
+  const cStrings = getStrings(locale).check;
+  let errors = 0;
+  let warnings = 0;
+  const counts = new Map<string, number>();
+  for (const issue of issues) {
+    if (issue.level === 'error') errors++;
+    else warnings++;
+    counts.set(issue.code, (counts.get(issue.code) ?? 0) + 1);
+  }
+  const top3 = [...counts.entries()]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .slice(0, 3)
+    .map(([code, n]) => `${code} (${n})`)
+    .join(', ');
+  const base = `${area}: ${cStrings.summary(errors, warnings)}`;
+  return top3 ? `  ${base} [${top3}]` : `  ${base}`;
+}
+
 export async function runCheck(args: string[], deps: CliDeps = {}): Promise<number> {
   const io = deps.io ?? DEFAULT_IO;
-  const { dir, final, json, verbose, help } = parseCheckArgs(args, 'es');
+  const { dir, final, json, brief, layout, type, verbose, help } = parseCheckArgs(args, 'es');
   if (help) {
     io.log(getStrings('es').cli.usage);
     return 0;
@@ -2296,14 +2341,137 @@ export async function runCheck(args: string[], deps: CliDeps = {}): Promise<numb
     warnIfLegacy(pkg, io);
   }
 
+  if (layout) {
+    const locale = pkg.config.locale;
+    const cli = getStrings(locale).cli;
+    const lStrings = getStrings(locale).layout;
+    let targets: ResolvedDocument[];
+    if (type) {
+      const found = pkg.documents.find((d) => d.type === type);
+      if (!found) {
+        io.error(cli.docNotInManifest(type, pkg.documents.map((d) => d.type)));
+        return 1;
+      }
+      targets = [found];
+    } else {
+      targets = pkg.documents;
+    }
+
+    const reports: DocumentLayoutReport[] = [];
+    for (const doc of targets) {
+      const outFileName = getDocumentOutputFilename(doc, pkg.mode);
+      const docxPath = path.join(doc.dir, 'dist', outFileName);
+      const docxRelPath = `${doc.relDir}/dist/${outFileName}`;
+      const pdfName = outFileName.replace(/\.docx$/i, '.pdf');
+      const pdfPath = /\.docx$/i.test(outFileName) ? path.join(doc.dir, 'dist', pdfName) : undefined;
+      const pdfRelPath = pdfPath ? `${doc.relDir}/dist/${pdfName}` : undefined;
+
+      const source = loadDocumentSource(doc.dir, doc.relDir);
+      const headings = source
+        ? parseManual(source.markdown).blocks
+            .filter((b): b is Extract<typeof b, { type: 'heading' }> => b.type === 'heading')
+            .map((b) => ({ level: b.level, text: b.text }))
+        : undefined;
+
+      const report = await analyzeDocumentLayout({
+        document: doc.type,
+        docxPath,
+        docxRelPath,
+        ...(pdfPath ? { pdfPath, pdfRelPath } : {}),
+        ...(headings ? { headings } : {}),
+        locale,
+        ...(deps.layout?.extractPdfText ? { extractPdfText: deps.layout.extractPdfText } : {}),
+        ...(deps.layout?.isPdftotextAvailable
+          ? { isPdftotextAvailable: deps.layout.isPdftotextAvailable }
+          : {}),
+      });
+      reports.push(report);
+    }
+
+    if (json) {
+      io.log(JSON.stringify({ documents: reports, note: lStrings.reminder }, null, 2));
+      return 0;
+    }
+
+    for (const report of reports) {
+      const header = report.docx ? `${report.document} (${path.basename(report.docx)})` : report.document;
+      io.log(`${header}:`);
+      for (const issue of report.issues) {
+        const loc =
+          issue.page !== undefined
+            ? lStrings.pageLabel(issue.page)
+            : issue.section
+              ? lStrings.sectionLabel(issue.section)
+              : lStrings.docLabel;
+        const line = `  [${issue.severity}] ${loc}: ${issue.message} (${issue.detail})`;
+        if (issue.severity === 'warning') io.warn(line);
+        else io.log(line);
+      }
+      for (const reason of report.skipped) {
+        io.log(`  [info] ${lStrings.skippedPrefix(reason)}`);
+      }
+      if (report.issues.length === 0 && report.skipped.length === 0) {
+        io.log(`  ${lStrings.noAlerts}`);
+      }
+    }
+    io.log('');
+    io.log(lStrings.reminder);
+    return 0;
+  }
+
   const result = await checkPackage({ pkg, final });
 
   if (json) {
-    io.log(JSON.stringify(result.issues, null, 2));
+    const payload = result.issues.map((issue) => ({
+      rule: issue.code,
+      severity: issue.level,
+      document: issue.area,
+      ...(issue.file !== undefined ? { file: issue.file } : {}),
+      ...(issue.line !== undefined ? { line: issue.line } : {}),
+      message: issue.message,
+      ...(issue.fix !== undefined ? { hint: issue.fix } : {}),
+      // Keep legacy field names for existing consumers and tests.
+      code: issue.code,
+      level: issue.level,
+      area: issue.area,
+      ...(issue.fix !== undefined ? { fix: issue.fix } : {}),
+    }));
+    io.log(JSON.stringify(payload, null, 2));
     return result.errors > 0 ? 1 : 0;
   }
 
   const cStrings = getStrings(pkg.config.locale).check;
+
+  if (brief) {
+    const byArea = new Map<string, CheckIssue[]>();
+    for (const issue of result.issues) {
+      const list = byArea.get(issue.area);
+      if (list) list.push(issue);
+      else byArea.set(issue.area, [issue]);
+    }
+    const pkgAreas = ['source', 'delivery', 'findings', 'results', 'dependencies', 'schema', 'api'];
+    const docTypes = pkg.documents.map((d) => d.type);
+    const seen = new Set<string>();
+    for (const area of pkgAreas) {
+      const list = byArea.get(area);
+      if (list && list.length > 0) {
+        io.log(formatCheckBriefLine(area, list, pkg.config.locale));
+        seen.add(area);
+      }
+    }
+    for (const docType of docTypes) {
+      io.log(formatCheckBriefLine(docType, byArea.get(docType) ?? [], pkg.config.locale));
+      seen.add(docType);
+    }
+    for (const [area, list] of byArea) {
+      if (!seen.has(area)) {
+        io.log(formatCheckBriefLine(area, list, pkg.config.locale));
+      }
+    }
+    io.log(cStrings.briefTotal(result.errors, result.warnings));
+    return result.errors > 0 ? 1 : 0;
+  }
+
   const areaOrder = [
     'source',
     'delivery',

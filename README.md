@@ -116,7 +116,12 @@ Copia la carpeta `skills/` dentro del directorio de skills de tu agente. Cada sk
 
    ```bash
    handover check --final
+   handover check --brief             # resumen compacto: una línea por documento y totales
+   handover check --json              # salida JSON (rule, severity, document, file, line, message, hint)
+   handover check --layout [<tipo>]   # señala páginas/lugares de maquetación a revisar (.docx y PDF si existe)
    ```
+
+   Tras `handover build`, ejecuta `handover check --layout` para identificar tablas anchas, celdas con texto largo sin salto, imágenes fuera de tamaño o muy pequeñas y (cuando hay PDF y `pdftotext` en el `PATH`) encabezados huérfanos, páginas casi vacías y tablas largas repartidas. `--layout` solo apunta a qué páginas mirar y no aprueba el documento: revisa siempre las páginas marcadas, la portada y el índice. Usa `--brief` en revisiones rutinarias.
 
 7. **Revisa el estado general** del paquete, hallazgos, resultados y datos extraídos:
 
