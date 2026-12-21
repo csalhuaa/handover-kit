@@ -9,6 +9,11 @@ import { dataContractBaseSchema, DATA_DIRNAME, NOTES_DIRNAME } from './dependenc
 import { readGitInfo } from './git.js';
 import type { SchemaConfig } from './manifest.js';
 import { getStrings } from './i18n.js';
+import { SchemaError } from './schema-error.js';
+import { MYSQL_CATALOG_QUERIES, mysqlTablesFromRows, type MysqlCatalogRows } from './schema-mysql.js';
+import { readRoom, readSqliteFile, readSqliteSql, type SqliteCatalog } from './schema-sqlite.js';
+
+export { SchemaError };
 
 export const SCHEMA_FILENAME = 'schema.json';
 export const SCHEMA_REL_PATH = `${DATA_DIRNAME}/${SCHEMA_FILENAME}`;
@@ -53,10 +58,16 @@ const functionSchema = z.object({
 export const schemaDataSchema = dataContractBaseSchema.extend({
   extractor: z.literal('schema'),
   source: z.object({
-    engine: z.literal('postgres'),
-    method: z.enum(['container', 'url', 'pglite']),
+    /** SQL dialect of the extracted database. */
+    engine: z.enum(['postgres', 'sqlite', 'mysql']),
+    /** Same value as `engine`; recorded explicitly so readers do not have to infer it. */
+    dialect: z.enum(['postgres', 'sqlite', 'mysql']).optional(),
+    /** How the model was obtained: container/url/pglite (databases), file/sql (SQLite), room-json/room-impl (Android Room). */
+    method: z.enum(['container', 'url', 'pglite', 'file', 'sql', 'room-json', 'room-impl']),
     migrate: z.string().nullable(),
     serverVersion: z.string(),
+    /** Files the model was read from (SQLite file, SQL files, Room JSON or generated Impl), relative to the repository. */
+    inputs: z.array(z.string()).optional(),
   }),
   tables: z.array(tableSchema),
   functions: z.array(functionSchema),
@@ -91,13 +102,6 @@ export const schemaNotesSchema = z.object({
 
 export type SchemaNotes = z.infer<typeof schemaNotesSchema>;
 
-
-export class SchemaError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = 'SchemaError';
-  }
-}
 
 /** Replaces raw and URL-encoded forms of a non-empty password in diagnostic text. */
 export function redact(text: string, password: string): string {
@@ -209,6 +213,18 @@ interface DbTarget {
   /** Runs the given SQL (through psql or the embedded engine) and returns the single-column text result. */
   psql: (sql: string) => Promise<string>;
   cleanup: () => Promise<void> | void;
+}
+
+/** What runMigration needs from a database (PostgreSQL or MySQL). */
+interface MigrationTarget {
+  url: string;
+  host: string;
+  port: string;
+  user: string;
+  password: string;
+  database: string;
+  /** Engine-specific env vars (PG* by default). */
+  engineEnv?: Record<string, string>;
 }
 
 function run(
@@ -344,7 +360,7 @@ function connectUrl(urlEnv: string, locale: Locale): DbTarget {
   };
 }
 
-function expandEnvTemplate(value: string, db: DbTarget): string {
+function expandEnvTemplate(value: string, db: MigrationTarget): string {
   return value
     .replace(/\{host\}/g, db.host)
     .replace(/\{port\}/g, db.port)
@@ -357,7 +373,7 @@ function expandEnvTemplate(value: string, db: DbTarget): string {
 async function runMigration(
   command: string,
   repoDir: string,
-  db: DbTarget,
+  db: MigrationTarget,
   extraEnv: Record<string, string>,
   locale: Locale,
   hint?: string,
@@ -366,11 +382,13 @@ async function runMigration(
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     DATABASE_URL: db.url,
-    PGHOST: db.host,
-    PGPORT: db.port,
-    PGUSER: db.user,
-    PGPASSWORD: db.password,
-    PGDATABASE: db.database,
+    ...(db.engineEnv ?? {
+      PGHOST: db.host,
+      PGPORT: db.port,
+      PGUSER: db.user,
+      PGPASSWORD: db.password,
+      PGDATABASE: db.database,
+    }),
   };
   for (const [k, v] of Object.entries(extraEnv)) env[k] = expandEnvTemplate(v, db);
   // The migration command comes from the project's own manifest: it is run through the shell on purpose.
@@ -399,12 +417,23 @@ async function runMigration(
   }
 }
 
-export type SchemaEngine = 'pglite' | 'docker' | 'url';
+export type SchemaEngine = 'pglite' | 'docker' | 'url' | 'sqlite' | 'mysql-docker' | 'mysql-url';
 
-/** Resolves the effective engine: explicit value, or pglite (url when urlEnv is set) for the legacy `postgres`. */
+/**
+ * Resolves the effective engine: explicit value, or pglite (url when urlEnv is set) for the legacy `postgres`.
+ * `mysql` is a disposable container, or an existing database when urlEnv is set.
+ */
 export function resolveSchemaEngine(cfg: Pick<SchemaConfig, 'engine' | 'urlEnv'>): SchemaEngine {
+  if (cfg.engine === 'sqlite') return 'sqlite';
+  if (cfg.engine === 'mysql') return cfg.urlEnv ? 'mysql-url' : 'mysql-docker';
   if (cfg.engine === 'pglite' || cfg.engine === 'docker' || cfg.engine === 'url') return cfg.engine;
   return cfg.urlEnv ? 'url' : 'pglite';
+}
+
+/** True when extracting needs a running Docker daemon. */
+export function schemaNeedsDocker(cfg: Pick<SchemaConfig, 'engine' | 'urlEnv'>): boolean {
+  const e = resolveSchemaEngine(cfg);
+  return e === 'docker' || e === 'mysql-docker';
 }
 
 /** Contrib extensions bundled with PGlite that projects commonly create in migrations. */
@@ -472,6 +501,166 @@ async function startPglite(locale: Locale): Promise<DbTarget> {
   }
 }
 
+// ----------------------------------------------------------------------------- MySQL
+
+type MysqlConn = import('mysql2/promise').Connection;
+
+interface MysqlTarget extends MigrationTarget {
+  connect: () => Promise<MysqlConn>;
+  cleanup: () => Promise<void> | void;
+}
+
+const MYSQL_DEFAULT_IMAGE = 'mysql:8';
+
+function mysqlEnv(host: string, port: string, user: string, password: string, database: string): Record<string, string> {
+  return { MYSQL_HOST: host, MYSQL_TCP_PORT: port, MYSQL_USER: user, MYSQL_PWD: password, MYSQL_DATABASE: database };
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function startMysqlContainer(image: string, locale: Locale): Promise<MysqlTarget> {
+  const s = getStrings(locale).schema;
+  const name = `handover-schema-mysql-${randomBytes(4).toString('hex')}`;
+  const password = randomBytes(12).toString('hex');
+  const user = 'root';
+  const database = 'handover';
+  try {
+    run('docker', ['version', '--format', '{{.Server.Version}}'], { timeoutMs: 20_000 });
+  } catch {
+    throw new SchemaError(s.dockerMissing);
+  }
+  try {
+    run(
+      'docker',
+      [
+        'run', '-d', '--rm', '--name', name,
+        '-e', `MYSQL_ROOT_PASSWORD=${password}`, '-e', `MYSQL_DATABASE=${database}`,
+        '-p', '127.0.0.1::3306',
+        image,
+      ],
+      { timeoutMs: 300_000 },
+    );
+  } catch (err) {
+    throw new SchemaError(s.containerFailed(name, redact(errorText(err), password)));
+  }
+  const cleanup = () => {
+    try {
+      run('docker', ['rm', '-f', name], { timeoutMs: 60_000 });
+    } catch {
+      /* already gone */
+    }
+  };
+  try {
+    const portLine = run('docker', ['port', name, '3306/tcp']).split(/\r?\n/)[0] ?? '';
+    const port = portLine.split(':').pop()?.trim() ?? '';
+    if (!/^\d+$/.test(port)) throw new SchemaError(s.containerFailed(name, portLine));
+    const host = '127.0.0.1';
+    const mysql = await import('mysql2/promise');
+    // Loopback-only, ephemeral container: retrieving the RSA key without TLS (caching_sha2_password) is acceptable.
+    const connect = () => mysql.createConnection({ host, port: Number(port), user, password, database, allowPublicKeyRetrieval: true });
+    // The init process restarts the server once: wait until it accepts TCP connections with the final credentials.
+    const deadline = Date.now() + 150_000;
+    let ready = false;
+    let lastError = '';
+    while (Date.now() < deadline) {
+      try {
+        const c = await connect();
+        await c.end();
+        ready = true;
+        break;
+      } catch (err) {
+        lastError = errorText(err).split('\n')[0];
+        await sleep(1500);
+      }
+    }
+    if (!ready) throw new SchemaError(s.containerFailed(name, `mysql readiness timeout (${lastError})`));
+    return {
+      url: `mysql://${user}:${password}@${host}:${port}/${database}`,
+      host,
+      port,
+      user,
+      password,
+      database,
+      engineEnv: mysqlEnv(host, port, user, password, database),
+      connect,
+      cleanup,
+    };
+  } catch (err) {
+    cleanup();
+    throw new SchemaError(redact(err instanceof SchemaError ? err.message : errorText(err), password));
+  }
+}
+
+async function connectMysqlUrl(urlEnv: string, locale: Locale): Promise<MysqlTarget> {
+  const s = getStrings(locale).schema;
+  const url = process.env[urlEnv];
+  if (!url) throw new SchemaError(s.urlEnvMissing(urlEnv));
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new SchemaError(s.urlInvalid(urlEnv));
+  }
+  const password = decodeURIComponent(parsed.password);
+  const mysql = await import('mysql2/promise');
+  return {
+    url,
+    host: parsed.hostname,
+    port: parsed.port || '3306',
+    user: decodeURIComponent(parsed.username),
+    password,
+    database: decodeURIComponent(parsed.pathname.replace(/^\//, '')),
+    engineEnv: mysqlEnv(parsed.hostname, parsed.port || '3306', decodeURIComponent(parsed.username), password, decodeURIComponent(parsed.pathname.replace(/^\//, ''))),
+    connect: async () => {
+      try {
+        return await mysql.createConnection(url);
+      } catch (err) {
+        throw new SchemaError(s.mysqlConnectFailed(redact(errorText(err), password)));
+      }
+    },
+    cleanup: () => undefined,
+  };
+}
+
+/** Schemas to read in MySQL: those listed (other than the PostgreSQL default `public`), else the connected database. */
+export function mysqlSchemaList(configured: string[], currentDatabase: string): string[] {
+  const own = configured.filter((x) => x !== 'public');
+  return own.length > 0 ? own : [currentDatabase];
+}
+
+async function introspectMysql(
+  conn: MysqlConn,
+  configuredSchemas: string[],
+  password: string,
+  locale: Locale,
+): Promise<{ tables: SchemaTable[]; serverVersion: string }> {
+  const s = getStrings(locale).schema;
+  try {
+    const [dbRows] = await conn.query('SELECT DATABASE() AS db, VERSION() AS v');
+    const info = (dbRows as Array<{ db: string | null; v: string }>)[0];
+    const schemas = mysqlSchemaList(configuredSchemas, info?.db ?? '');
+    const catalog = {} as Record<string, unknown[]>;
+    for (const [name, sql] of Object.entries(MYSQL_CATALOG_QUERIES)) {
+      try {
+        const [res] = await conn.query(sql, [schemas]);
+        catalog[name] = res as unknown[];
+      } catch (err) {
+        // CHECK_CONSTRAINTS does not exist before MySQL 8.0.16 / MariaDB 10.2: the model simply has no checks.
+        if (name === 'checks') catalog[name] = [];
+        else throw err;
+      }
+    }
+    return { tables: mysqlTablesFromRows(catalog as unknown as MysqlCatalogRows), serverVersion: info?.v ?? '' };
+  } catch (err) {
+    if (err instanceof SchemaError) throw err;
+    throw new SchemaError(s.mysqlConnectFailed(redact(errorText(err), password)));
+  }
+}
+
+// ----------------------------------------------------------------------------- Extraction
+
 export interface ExtractSchemaOptions {
   packageDir: string;
   repoDir: string;
@@ -481,26 +670,76 @@ export interface ExtractSchemaOptions {
   log?: (message: string) => void;
 }
 
+interface RawCatalog {
+  dialect: 'postgres' | 'sqlite' | 'mysql';
+  method: SchemaData['source']['method'];
+  serverVersion: string;
+  tables: SchemaTable[];
+  functions: SchemaData['functions'];
+  inputs?: string[];
+}
+
 export async function extractSchema(options: ExtractSchemaOptions): Promise<{ outPath: string; data: SchemaData }> {
   const locale = options.locale ?? 'es';
-  const s = getStrings(locale).schema;
   const repoDir = path.resolve(options.repoDir);
   const git = readGitInfo(repoDir, locale, options.packageDir);
   const cfg = options.config;
 
   const engine = resolveSchemaEngine(cfg);
+  let raw: RawCatalog;
+  if (engine === 'sqlite') {
+    raw = await extractSqlite(cfg, repoDir, locale, options.log);
+  } else if (engine === 'mysql-url' || engine === 'mysql-docker') {
+    raw = await extractMysql(cfg, engine, repoDir, locale, options.log);
+  } else {
+    raw = await extractPostgres(cfg, engine, repoDir, locale, options.log);
+  }
+
+  const excluded = new Set(cfg.excludeTables);
+  const data: SchemaData = {
+    extractor: 'schema',
+    source: {
+      engine: raw.dialect,
+      dialect: raw.dialect,
+      method: raw.method,
+      migrate: cfg.migrate ?? null,
+      serverVersion: cfg.serverVersion ?? raw.serverVersion,
+      ...(raw.inputs && raw.inputs.length > 0 ? { inputs: raw.inputs } : {}),
+    },
+    commit: git.commit,
+    dirty: git.dirty,
+    ...(git.dirtyFiles && git.dirtyFiles.length > 0 ? { dirtyFiles: git.dirtyFiles } : {}),
+    extractedAt: options.extractedAt ?? new Date().toISOString(),
+    tables: raw.tables.filter((t) => !excluded.has(t.name)),
+    functions: raw.functions,
+  };
+  const parsed = schemaDataSchema.parse(data);
+  const outPath = path.join(options.packageDir, SCHEMA_REL_PATH);
+  fs.mkdirSync(path.dirname(outPath), { recursive: true });
+  fs.writeFileSync(outPath, `${JSON.stringify(parsed, null, 2)}\n`, 'utf8');
+  return { outPath, data: parsed };
+}
+
+async function extractPostgres(
+  cfg: SchemaConfig,
+  engine: 'pglite' | 'docker' | 'url',
+  repoDir: string,
+  locale: Locale,
+  log?: (m: string) => void,
+): Promise<RawCatalog> {
+  const s = getStrings(locale).schema;
   if (engine === 'url' && !cfg.urlEnv) throw new SchemaError(s.engineUrlRequired);
   if (engine !== 'url' && !cfg.migrate) throw new SchemaError(s.migrateRequired);
   const db =
     engine === 'url'
       ? connectUrl(cfg.urlEnv as string, locale)
       : engine === 'docker'
-        ? startContainer(cfg.image, locale)
+        ? startContainer(cfg.image ?? 'postgres:16-alpine', locale)
         : await startPglite(locale);
   let raw: string;
   try {
     if (cfg.migrate) {
-      options.log?.(s.migrating(cfg.migrate));
+      log?.(s.migrating(cfg.migrate));
       await runMigration(cfg.migrate, repoDir, db, cfg.env, locale, engine === 'pglite' ? s.pgliteMigrateHint : undefined);
     }
     raw = (await db.psql(introspectionSql(cfg.schemas))).trim();
@@ -514,27 +753,67 @@ export async function extractSchema(options: ExtractSchemaOptions): Promise<{ ou
   } catch {
     throw new SchemaError(s.introspectionFailed);
   }
-  const excluded = new Set(cfg.excludeTables);
-  const data: SchemaData = {
-    extractor: 'schema',
-    source: {
-      engine: 'postgres',
-      method: engine === 'url' ? 'url' : engine === 'docker' ? 'container' : 'pglite',
-      migrate: cfg.migrate ?? null,
-      serverVersion: cfg.serverVersion ?? catalog.serverVersion,
-    },
-    commit: git.commit,
-    dirty: git.dirty,
-    ...(git.dirtyFiles && git.dirtyFiles.length > 0 ? { dirtyFiles: git.dirtyFiles } : {}),
-    extractedAt: options.extractedAt ?? new Date().toISOString(),
-    tables: (catalog.tables ?? []).filter((t) => !excluded.has(t.name)),
+  return {
+    dialect: 'postgres',
+    method: engine === 'url' ? 'url' : engine === 'docker' ? 'container' : 'pglite',
+    serverVersion: catalog.serverVersion,
+    tables: catalog.tables ?? [],
     functions: catalog.functions ?? [],
   };
-  const parsed = schemaDataSchema.parse(data);
-  const outPath = path.join(options.packageDir, SCHEMA_REL_PATH);
-  fs.mkdirSync(path.dirname(outPath), { recursive: true });
-  fs.writeFileSync(outPath, `${JSON.stringify(parsed, null, 2)}\n`, 'utf8');
-  return { outPath, data: parsed };
+}
+
+async function extractSqlite(
+  cfg: SchemaConfig,
+  repoDir: string,
+  locale: Locale,
+  log?: (m: string) => void,
+): Promise<RawCatalog> {
+  const s = getStrings(locale).schema;
+  const chosen = [cfg.database, cfg.sql, cfg.room].filter((v) => v !== undefined);
+  if (chosen.length !== 1) throw new SchemaError(s.sqliteSourceRequired);
+  let cat: SqliteCatalog;
+  if (cfg.database) cat = await readSqliteFile(cfg.database, repoDir, locale);
+  else if (cfg.sql) cat = await readSqliteSql(cfg.sql, repoDir, locale);
+  else cat = await readRoom(cfg.room as string, repoDir, locale);
+  for (const note of cat.notes) log?.(note);
+  return {
+    dialect: 'sqlite',
+    method: cat.method,
+    serverVersion: cat.serverVersion,
+    tables: cat.tables,
+    functions: [],
+    inputs: cat.inputs,
+  };
+}
+
+async function extractMysql(
+  cfg: SchemaConfig,
+  engine: 'mysql-url' | 'mysql-docker',
+  repoDir: string,
+  locale: Locale,
+  log?: (m: string) => void,
+): Promise<RawCatalog> {
+  const s = getStrings(locale).schema;
+  if (engine === 'mysql-docker' && !cfg.migrate) throw new SchemaError(s.mysqlSourceRequired);
+  const db =
+    engine === 'mysql-url'
+      ? await connectMysqlUrl(cfg.urlEnv as string, locale)
+      : await startMysqlContainer(cfg.image ?? MYSQL_DEFAULT_IMAGE, locale);
+  try {
+    if (cfg.migrate) {
+      log?.(s.migrating(cfg.migrate));
+      await runMigration(cfg.migrate, repoDir, db, cfg.env, locale);
+    }
+    const conn = await db.connect();
+    try {
+      const { tables, serverVersion } = await introspectMysql(conn, cfg.schemas, db.password, locale);
+      return { dialect: 'mysql', method: engine === 'mysql-url' ? 'url' : 'container', serverVersion, tables, functions: [] };
+    } finally {
+      await conn.end().catch(() => undefined);
+    }
+  } finally {
+    await db.cleanup();
+  }
 }
 
 export function loadSchemaData(packageDir: string, locale: Locale = 'es'): SchemaData | null {

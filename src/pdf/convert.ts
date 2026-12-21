@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { promisify } from 'node:util';
+import { homeDir, resolveToolOverride, type ToolLocation } from '../tools.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -135,8 +136,14 @@ export async function runWordComConversion(
   );
 }
 
-export async function findSofficeBinary(platform: NodeJS.Platform = process.platform): Promise<string | null> {
-  const pathEnv = process.env.PATH ?? '';
+/** Locates LibreOffice: env override, handover.yaml `tools.soffice`, PATH, then known install locations. */
+export async function locateSoffice(
+  platform: NodeJS.Platform = process.platform,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<ToolLocation> {
+  const override = resolveToolOverride('soffice', env);
+  if (override) return override;
+  const pathEnv = env.PATH ?? env.Path ?? '';
   const pathEntries = pathEnv.split(path.delimiter).filter(Boolean);
   const names = platform === 'win32' ? ['soffice.exe', 'soffice.com', 'soffice'] : ['soffice'];
 
@@ -144,28 +151,37 @@ export async function findSofficeBinary(platform: NodeJS.Platform = process.plat
     for (const name of names) {
       const candidate = path.join(dir, name);
       if (await fileExists(candidate)) {
-        return candidate;
+        return { bin: candidate, source: 'path' };
       }
     }
   }
 
+  const home = homeDir(env);
   const usualPaths: string[] =
     platform === 'win32'
       ? [
           'C:\\Program Files\\LibreOffice\\program\\soffice.exe',
           'C:\\Program Files (x86)\\LibreOffice\\program\\soffice.exe',
+          ...(env.LOCALAPPDATA ? [path.join(env.LOCALAPPDATA, 'Programs', 'LibreOffice', 'program', 'soffice.exe')] : []),
         ]
       : platform === 'darwin'
-        ? ['/Applications/LibreOffice.app/Contents/MacOS/soffice']
-        : ['/usr/bin/soffice', '/usr/local/bin/soffice', '/snap/bin/libreoffice'];
+        ? [
+            '/Applications/LibreOffice.app/Contents/MacOS/soffice',
+            path.join(home, 'Applications', 'LibreOffice.app', 'Contents', 'MacOS', 'soffice'),
+          ]
+        : ['/usr/bin/soffice', '/usr/local/bin/soffice', '/snap/bin/libreoffice', '/opt/libreoffice/program/soffice'];
 
   for (const candidate of usualPaths) {
     if (await fileExists(candidate)) {
-      return candidate;
+      return { bin: candidate, source: 'known' };
     }
   }
 
-  return null;
+  return { bin: null, source: null };
+}
+
+export async function findSofficeBinary(platform: NodeJS.Platform = process.platform): Promise<string | null> {
+  return (await locateSoffice(platform)).bin;
 }
 
 export async function runLibreOfficeConversion(

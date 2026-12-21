@@ -8,7 +8,7 @@ import { getStrings } from './i18n.js';
 import type { LoadedPackage } from './manifest.js';
 import { loadAllResults, runCommand } from './results.js';
 import { detectSbomRecommendations, formatSbomRecommendations } from './sbom-hints.js';
-import { extractSchema, loadSchemaData, resolveSchemaEngine, SCHEMA_REL_PATH } from './schema.js';
+import { extractSchema, loadSchemaData, schemaNeedsDocker, SCHEMA_REL_PATH } from './schema.js';
 
 export const SYNC_EXTRACTORS = ['dependencies', 'schema', 'api'] as const;
 export type SyncExtractor = (typeof SYNC_EXTRACTORS)[number];
@@ -326,7 +326,7 @@ export async function runSync(options: SyncOptions): Promise<number> {
       }
     } else {
       const reason = staleReason(() => loadSchemaData(packageDir, locale));
-      if (reason !== null && resolveSchemaEngine(cfg) === 'docker' && !dockerOk()) {
+      if (reason !== null && schemaNeedsDocker(cfg) && !dockerOk()) {
         report('skipped', 'schema', t.reason.dockerUnavailable);
       } else {
         await handle('schema', reason, async () => {
