@@ -28,6 +28,8 @@ export interface LintStrings {
     invalidCaptureRecipe: (error: string) => string;
     unresolvedMarker: (marker: string) => string;
     unresolvedVariable: (varPath: string) => string;
+    unresolvedRef: (ref: string, reason: 'doc' | 'anchor' | 'number', docKey: string, anchor: string) => string;
+    refText: (number: string, title: string) => string;
     unresolvedVariableMissingDoc: (varPath: string, docType: string) => string;
     multilineVariableValue: (varPath: string) => string;
     variableInCode: (varPath: string) => string;
@@ -72,6 +74,7 @@ export interface ManifestStrings {
 export interface FindingsStrings {
   severities: Record<'blocker' | 'high' | 'medium' | 'low', string>;
   statuses: Record<'open' | 'fixed' | 'accepted' | 'rejected', string>;
+  verifiedLabel: string;
   validation: {
     yamlParseError: (msg: string, line?: number) => string;
     mustBeSequence: string;
@@ -454,6 +457,7 @@ export interface RecaptureStrings {
   invalidRecipe: (filePath: string, details: string, expectedShape: string) => string;
   invalidRecipeClipHint: string;
   roleMissingCredentialPair: (roleId: string, roleName: string, missingField: string) => string;
+  loginNoSession: (roleId: string) => string;
 }
 
 export interface DiagramsStrings {
@@ -628,6 +632,7 @@ const STRINGS: Record<Locale, I18nStrings> = {
         accepted: 'Aceptado',
         rejected: 'Rechazado',
       },
+      verifiedLabel: 'Verificado',
       validation: {
         yamlParseError: (msg, line) =>
           line !== undefined
@@ -976,6 +981,13 @@ const STRINGS: Record<Locale, I18nStrings> = {
           `No se pudieron leer las recetas de captura en captures/: ${error}`,
         unresolvedMarker: (marker) =>
           `Marcador sin resolver encontrado: "${marker}". Complételo antes de entregar el manual.`,
+        unresolvedRef: (ref, reason, docKey, anchor) =>
+          reason === 'doc'
+            ? `"{{${ref}}}": el documento "${docKey}" no existe en el paquete.`
+            : reason === 'anchor'
+              ? `"{{${ref}}}": el documento "${docKey}" no tiene un encabezado con el ancla "#${anchor}". Use el formato {{ref:documento#ancla}}.`
+              : `"{{${ref}}}": el encabezado "#${anchor}" de "${docKey}" no tiene número (use encabezados numerados como "2.3 Título").`,
+        refText: (number, title) => `apartado ${number} del ${title}`,
         unresolvedVariable: (varPath) =>
           `Variable desconocida o sin valor: "{{${varPath}}}". Verifique handover.yaml.`,
         unresolvedVariableMissingDoc: (varPath, docType) =>
@@ -1014,6 +1026,8 @@ const STRINGS: Record<Locale, I18nStrings> = {
       invalidRecipe: (filePath, details, expectedShape) =>
         `Receta de captura inválida "${filePath}":\n${details}\nEstructura esperada de la receta: ${expectedShape}`,
       invalidRecipeClipHint: 'se esperaba clip: { locator: string, padding?: number }',
+      loginNoSession: (roleId) =>
+        `el login no produjo una sesión para el rol "${roleId}": la aplicación siguió en la pantalla de login o no guardó cookies/almacenamiento. Revise las credenciales y captures/_login.capture.mjs.`,
       roleMissingCredentialPair: (roleId, roleName, missingField) =>
         `El rol "${roleId}" (${roleName}) debe definir tanto "userEnv" como "passwordEnv" en app.roles (falta "${missingField}").`,
     },
@@ -1358,6 +1372,7 @@ Comandos:
         accepted: 'Accepted',
         rejected: 'Rejected',
       },
+      verifiedLabel: 'Verified',
       validation: {
         yamlParseError: (msg, line) =>
           line !== undefined ? `YAML parse error (line ${line}): ${msg}` : `YAML parse error: ${msg}`,
@@ -1702,6 +1717,13 @@ Comandos:
           `Could not load capture recipes from captures/: ${error}`,
         unresolvedMarker: (marker) =>
           `Unresolved marker found: "${marker}". Resolve it before delivering the manual.`,
+        unresolvedRef: (ref, reason, docKey, anchor) =>
+          reason === 'doc'
+            ? `"{{${ref}}}": document "${docKey}" does not exist in the package.`
+            : reason === 'anchor'
+              ? `"{{${ref}}}": document "${docKey}" has no heading with anchor "#${anchor}". Use the format {{ref:document#anchor}}.`
+              : `"{{${ref}}}": heading "#${anchor}" of "${docKey}" is not numbered (use numbered headings such as "2.3 Title").`,
+        refText: (number, title) => `section ${number} of ${title}`,
         unresolvedVariable: (varPath) =>
           `Unknown or empty variable: "{{${varPath}}}". Check handover.yaml.`,
         unresolvedVariableMissingDoc: (varPath, docType) =>
@@ -1740,6 +1762,8 @@ Comandos:
       invalidRecipe: (filePath, details, expectedShape) =>
         `Invalid capture recipe "${filePath}":\n${details}\nExpected recipe shape: ${expectedShape}`,
       invalidRecipeClipHint: 'expected clip: { locator: string, padding?: number }',
+      loginNoSession: (roleId) =>
+        `login did not produce a session for role "${roleId}": the app kept showing the login screen or stored no cookies/storage. Check the credentials and captures/_login.capture.mjs.`,
       roleMissingCredentialPair: (roleId, roleName, missingField) =>
         `Role "${roleId}" (${roleName}) must define both "userEnv" and "passwordEnv" in app.roles (missing "${missingField}").`,
     },

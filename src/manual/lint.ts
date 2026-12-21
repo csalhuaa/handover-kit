@@ -106,6 +106,7 @@ interface ProcedureSection {
   line: number;
   foundBlocks: Set<ProcedureBlockKey>;
   insideRoleHeading: boolean;
+  lookup: boolean;
 }
 
 function extractProcedureSections(
@@ -155,6 +156,7 @@ function extractProcedureSections(
         heading: block.text,
         line: block.line,
         foundBlocks: found,
+        lookup: block.lookup === true,
         insideRoleHeading: ancestorHeadings.some((h) => headingMatchesAnyRole(h, normalizedRoleNames)),
       });
     }
@@ -499,7 +501,7 @@ export async function lintManual(options: LintManualOptions): Promise<LintResult
   // Include parser warnings
   for (const problem of ast.problems) {
     warnings.push({
-      code: 'parse-warning',
+      code: problem.code ?? 'parse-warning',
       ...loc(problem.line),
       message: problem.message,
     });
@@ -570,6 +572,9 @@ export async function lintManual(options: LintManualOptions): Promise<LintResult
     const missingLabels: string[] = [];
     for (const key of REQUIRED_PROCEDURE_KEYS) {
       if (key === 'who' && proc.insideRoleHeading) {
+        continue;
+      }
+      if (proc.lookup && key !== 'steps' && key !== 'result') {
         continue;
       }
       if (!proc.foundBlocks.has(key)) {

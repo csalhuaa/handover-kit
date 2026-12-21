@@ -129,6 +129,29 @@ describe('recapture runner', () => {
         return;
       }
 
+      if (url.pathname === '/ss-login') {
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end(`<!doctype html><html><body><h1>SSLogin</h1>
+<form onsubmit="sessionStorage.setItem('tok','abc'); location.href='/ss-home'; return false;">
+<input name="user" aria-label="Usuario" /><input type="password" aria-label="Clave" />
+<button type="submit">Entrar</button></form></body></html>`);
+        return;
+      }
+
+      if (url.pathname === '/ss-home') {
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end(`<!doctype html><html><body><h1 id="h">...</h1>
+<script>document.getElementById('h').textContent = sessionStorage.getItem('tok') === 'abc' ? 'SESION OK' : 'SIN SESION';</script>
+</body></html>`);
+        return;
+      }
+
+      if (url.pathname === '/fake-login') {
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end(`<!doctype html><html><body><h1>Login</h1><input type="password" aria-label="Clave" /></body></html>`);
+        return;
+      }
+
       res.writeHead(404);
       res.end('Not found');
     });
@@ -471,6 +494,86 @@ describe('recapture runner', () => {
     } finally {
       launchSpy.mockRestore();
       await fs.rm(tmpManual, { recursive: true, force: true });
+    }
+  });
+
+  async function makeManual(files: Record<string, string>): Promise<string> {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'handover-rc-extra-'));
+    await fs.mkdir(path.join(dir, 'captures'), { recursive: true });
+    for (const [name, content] of Object.entries(files)) {
+      await fs.writeFile(path.join(dir, 'captures', name), content, 'utf8');
+    }
+    return dir;
+  }
+
+  it('restores sessionStorage from the login page in each capture context', async () => {
+    process.env[userEnv] = 'u';
+    process.env[passEnv] = 'p';
+    const dir = await makeManual({
+      '_login.capture.mjs': `export async function login(page) {
+  await page.goto('/ss-login');
+  await page.getByRole('button', { name: 'Entrar' }).click();
+  await page.waitForURL('**/ss-home');
+}`,
+      'ss.capture.mjs': `export default { role: 'admin', timeout: 15000, maskColor: '#ff0000', shots: [
+  { name: 'ss-a', path: '/ss-home', async before(page) { if ((await page.locator('#h').textContent()) !== 'SESION OK') throw new Error('sessionStorage lost'); } },
+  { name: 'ss-b', path: '/ss-home', async before(page) { if ((await page.locator('#h').textContent()) !== 'SESION OK') throw new Error('sessionStorage lost'); } },
+] };`,
+      '_app.mjs': `this is not a recipe and must be ignored (syntax error)`,
+    });
+    try {
+      expect(await listRecipeShots(dir)).toEqual(['ss-a', 'ss-b']);
+      const result = await runRecapture({
+        manualDir: dir,
+        app: {
+          baseUrl,
+          viewport: { width: 800, height: 500 },
+          roles: [{ id: 'admin', name: 'Admin', userEnv, passwordEnv: passEnv }],
+        },
+      });
+      expect(result.failed).toEqual([]);
+      expect(result.captured).toEqual(['ss-a', 'ss-b']);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  }, 120_000);
+
+  it('fails all shots of a role when login produced no session', async () => {
+    process.env[userEnv] = 'u';
+    process.env[passEnv] = 'p';
+    const dir = await makeManual({
+      '_login.capture.mjs': `export async function login(page) { await page.goto('/fake-login'); }`,
+      'x.capture.mjs': `export default { role: 'admin', shots: [{ name: 'x-1', path: '/fake-login' }, { name: 'x-2', path: '/fake-login' }] };`,
+    });
+    try {
+      const result = await runRecapture({
+        manualDir: dir,
+        locale: 'es',
+        app: {
+          baseUrl,
+          viewport: { width: 800, height: 500 },
+          roles: [{ id: 'admin', name: 'Admin', userEnv, passwordEnv: passEnv }],
+        },
+      });
+      expect(result.captured).toEqual([]);
+      expect(result.failed.map((f) => f.name)).toEqual(['x-1', 'x-2']);
+      expect(result.failed[0].error).toContain('"admin"');
+      expect(result.failed[0].error).toMatch(/no produjo una sesión/);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  }, 120_000);
+
+  it('rejects invalid timeout and maskColor recipe values', async () => {
+    const dir = await makeManual({
+      'bad.capture.mjs': `export default { timeout: -1, shots: [{ name: 'a', path: '/public' }] };`,
+    });
+    try {
+      await expect(
+        runRecapture({ manualDir: dir, app: { baseUrl, viewport: { width: 800, height: 500 }, roles: [] } }),
+      ).rejects.toThrow(/timeout/);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
     }
   });
 });

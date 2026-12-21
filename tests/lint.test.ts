@@ -849,3 +849,43 @@ Ignorar código en línea: \`<solo-en-codigo>\`.
     expect(placeholders.map((w) => w.message).join('\n')).not.toContain('<solo-en-codigo>');
   });
 });
+
+describe('read-only procedures and unsupported heading levels', () => {
+  it('does not require who/before/onError for "Tipo: consulta" procedures', async () => {
+    const dir = makeTempDir();
+    const config = makeConfig();
+    const md = `${COMPLETE_MINIMAL_ES_MANUAL}
+### 6.1 Operaciones
+
+#### 6.1.1 Consultar registro
+
+Tipo: consulta
+
+**Pasos:**
+
+1. Abra la lista.
+
+**Resultado:** Se muestra la lista.
+`;
+    const result = await lintManual({ dir, config, ast: parseManual(md), markdownText: md });
+    expect(result.warnings.filter((w) => w.code === 'procedure-missing-block')).toHaveLength(0);
+
+    const md2 = md.replace('Tipo: consulta\n\n', '');
+    const r2 = await lintManual({ dir, config, ast: parseManual(md2), markdownText: md2 });
+    expect(r2.warnings.filter((w) => w.code === 'procedure-missing-block')).toHaveLength(1);
+
+    const md3 = md.replace('Tipo: consulta', 'Type: lookup').replace('**Resultado:** Se muestra la lista.\n', '');
+    const r3 = await lintManual({ dir, config, ast: parseManual(md3), markdownText: md3 });
+    const w3 = r3.warnings.filter((w) => w.code === 'procedure-missing-block');
+    expect(w3).toHaveLength(1);
+    expect(w3[0].message).toContain('Resultado');
+    expect(w3[0].message).not.toContain('Quién');
+  });
+
+  it('warns on headings of level 5 or deeper', async () => {
+    const dir = makeTempDir();
+    const md = `${COMPLETE_MINIMAL_ES_MANUAL}\n##### Demasiado profundo\n`;
+    const result = await lintManual({ dir, config: makeConfig(), ast: parseManual(md), markdownText: md });
+    expect(result.warnings.some((w) => w.code === 'heading-level-unsupported')).toBe(true);
+  });
+});
