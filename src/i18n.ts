@@ -614,6 +614,9 @@ export interface UiStrings {
   reviewConflict: string;
   reviewNotFound: (id: string) => string;
   reviewInvalidBody: (details: string) => string;
+  findingsConflict: string;
+  findingsNotFound: (id: string) => string;
+  findingsInvalidBody: (details: string) => string;
   actionBusy: string;
   actionInvalid: (detail: string) => string;
   actionMissingCli: string;
@@ -1279,6 +1282,9 @@ const STRINGS: Record<Locale, I18nStrings> = {
       reviewConflict: 'review.yaml cambió desde que lo leíste. Recarga y vuelve a intentarlo.',
       reviewNotFound: (id) => `No existe la nota de revisión "${id}" en review.yaml.`,
       reviewInvalidBody: (details) => `Datos de revisión inválidos: ${details}`,
+      findingsConflict: 'findings.yaml cambió desde que lo leíste. Recarga y vuelve a intentarlo.',
+      findingsNotFound: (id) => `No existe el hallazgo "${id}" en findings.yaml.`,
+      findingsInvalidBody: (details) => `Datos de hallazgo inválidos: ${details}`,
       actionBusy: 'Ya hay una acción ejecutándose. Espera a que termine.',
       actionInvalid: (detail) => `Acción no permitida: ${detail}`,
       actionMissingCli: 'No se encontró dist/cli.js. Ejecute "pnpm build" para compilar el CLI.',
@@ -2170,6 +2176,9 @@ Comandos:
       reviewConflict: 'review.yaml changed since you read it. Reload and try again.',
       reviewNotFound: (id) => `Review item "${id}" was not found in review.yaml.`,
       reviewInvalidBody: (details) => `Invalid review payload: ${details}`,
+      findingsConflict: 'findings.yaml changed since you read it. Reload and try again.',
+      findingsNotFound: (id) => `Finding "${id}" was not found in findings.yaml.`,
+      findingsInvalidBody: (details) => `Invalid finding payload: ${details}`,
       actionBusy: 'Another action is already running. Wait for it to finish.',
       actionInvalid: (detail) => `Action not allowed: ${detail}`,
       actionMissingCli: 'Could not find dist/cli.js. Run "pnpm build" to build the CLI.',
