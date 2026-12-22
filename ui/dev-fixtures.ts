@@ -59,11 +59,29 @@ function actaRespuesta(): AcceptanceResponse {
     finalCheck: casos.some((c) => c.critical && c.result === 'fail') ? finalCheckInicial : finalCheckInicial.filter((f) => f.rule !== 'acceptance-critical-failed'),
   };
 }
-const notas = notasIniciales();
+let notas = notasIniciales();
 const tipos: NotesKind[] = ['dependencies', 'schema', 'api'];
 
 const sinComillas = (v: string | string[] | undefined): string => String(Array.isArray(v) ? v[0] : v ?? '').replace(/^"|"$/g, '');
 const runs = new Map<string, string>();
+/** Pendientes de la bandeja ya respondidos: id del pendiente y la nota que lo responde. */
+const respondidos = new Map<string, string>();
+
+/** Vuelve los datos de ejemplo a su estado inicial, para que cada prueba de la interfaz parta de cero. */
+function reiniciar(): void {
+  reviews = 0;
+  revisiones.splice(0, revisiones.length, ...comentariosIniciales());
+  hallazgos = structuredClone(findings.findings);
+  etagHallazgos = findings.etag ?? 'e0';
+  version = 0;
+  creado = false;
+  casos = casosIniciales();
+  observaciones = observacionesIniciales();
+  etagActa = null;
+  notas = notasIniciales();
+  runs.clear();
+  respondidos.clear();
+}
 
 async function handle(req: IncomingMessage, res: ServerResponse, next: Next): Promise<void> {
   const url = new URL(req.url ?? '/', 'http://localhost');
@@ -71,6 +89,10 @@ async function handle(req: IncomingMessage, res: ServerResponse, next: Next): Pr
   const p = url.pathname;
   const method = req.method ?? 'GET';
 
+  if (method === 'POST' && p === '/api/_reiniciar') {
+    reiniciar();
+    return json(res, 200, {});
+  }
   if (p === '/api/setup') {
     // `?vacio` en la dirección de la página muestra la primera vista, sin paquete.
     const vacio = (req.headers.referer ?? '').includes('vacio') && !creado;
@@ -82,7 +104,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, next: Next): Pr
     return json(res, 200, arranque(!vacio));
   }
   if (method === 'GET' && p === '/api/state') return json(res, 200, freshState());
-  if (method === 'GET' && p === '/api/inbox') return json(res, 200, inbox);
+  if (method === 'GET' && p === '/api/inbox') return json(res, 200, { items: inbox.items.map((i) => (respondidos.has(i.id) ? { ...i, reviewId: respondidos.get(i.id) } : i)) });
   if (method === 'GET' && p === '/api/file') {
     const path = url.searchParams.get('path') ?? '';
     const line = Number(url.searchParams.get('line') ?? '1');
@@ -208,6 +230,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, next: Next): Pr
       resolution: null,
     };
     revisiones.push(item);
+    if (body.inboxId) respondidos.set(body.inboxId, item.id);
     return json(res, 201, item);
   }
   if (method === 'POST' && p === '/api/actions') {
