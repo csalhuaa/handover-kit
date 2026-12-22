@@ -2,9 +2,9 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { chromium, type Browser, type BrowserContext, type Page } from 'playwright';
+import { chromium, type Browser, type BrowserContext, type Locator, type Page } from 'playwright';
 import { build, preview, type PreviewServer } from 'vite';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { NewReviewRequest, StateResponse } from '../src/ui/contract';
 
 // La interfaz web (ui/) compilada y servida con los datos de ui/fixtures, vista en un Chromium real.
@@ -33,434 +33,319 @@ afterAll(async () => {
   if (salida) rmSync(salida, { recursive: true, force: true });
 }, 60_000);
 
-const problemas = new WeakMap<Page, string[]>();
+/** Cada página abierta en la prueba en curso, con sus errores de consola. */
+let abiertas: Array<{ ctx: BrowserContext; errores: string[] }> = [];
 
-async function abrir(ancho: number, ruta = '#/mesa', alto = 900): Promise<{ page: Page; ctx: BrowserContext }> {
-  const ctx = await browser.newContext({ viewport: { width: ancho, height: alto }, locale: 'es-PE' });
+// El servidor de ejemplo guarda respuestas, hallazgos y casos en memoria: cada prueba parte de los datos iniciales.
+beforeEach(async () => {
+  await fetch(`${base}api/_reiniciar`, { method: 'POST' });
+});
+
+afterEach(async () => {
+  const paginas = abiertas;
+  abiertas = [];
+  await Promise.all(paginas.map((p) => p.ctx.close()));
+  expect(paginas.flatMap((p) => p.errores)).toEqual([]);
+});
+
+interface Opciones {
+  ancho?: number;
+  alto?: number;
+  oscuro?: boolean;
+  /** Errores de consola que la prueba provoca a propósito. */
+  tolerar?: RegExp;
+  /** Rutas de red que deben estar puestas antes de cargar. */
+  antes?: (page: Page) => Promise<unknown>;
+}
+
+/** Abre `ruta` (relativa a la raíz, por ejemplo `#/datos`) en un contexto nuevo: sin preferencias guardadas. */
+async function abrir(ruta: string, { ancho = 1440, alto = 900, oscuro = false, tolerar, antes }: Opciones = {}): Promise<Page> {
+  const ctx = await browser.newContext({ viewport: { width: ancho, height: alto }, locale: 'es-PE', colorScheme: oscuro ? 'dark' : 'light' });
+  ctx.setDefaultTimeout(10_000);
   const page = await ctx.newPage();
-  const lista: string[] = [];
-  problemas.set(page, lista);
-  page.on('pageerror', (e) => lista.push(`pageerror: ${e.message}`));
+  const errores: string[] = [];
+  abiertas.push({ ctx, errores });
+  page.on('pageerror', (e) => errores.push(`pageerror: ${e.message}`));
   page.on('console', (m) => {
-    if (m.type() === 'error') lista.push(`console: ${m.text()}`);
+    if (m.type() === 'error' && !tolerar?.test(m.text())) errores.push(`console: ${m.text()}`);
   });
+  await antes?.(page);
   await page.goto(`${base}${ruta}`);
-  return { page, ctx };
+  return page;
 }
 
-async function esperarMesa(page: Page): Promise<void> {
-  await page.getByRole('heading', { level: 1 }).waitFor();
-  await page.locator('.fila[role="option"]').first().waitFor();
-}
+/** Texto visible sin espacios duros ni saltos, para comparar frases. */
+const texto = async (l: Locator): Promise<string> => ((await l.textContent()) ?? '').replace(/\s+/g, ' ').trim();
+const h1 = (page: Page, name: string | RegExp): Locator => page.getByRole('heading', { level: 1, name });
+const pulsado = (l: Locator): Promise<string | null> => l.getAttribute('aria-pressed');
 
-const sinDesborde = (page: Page) =>
-  page.evaluate(() => ({ ancho: document.documentElement.scrollWidth, visible: document.documentElement.clientWidth }));
+describe('interfaz web: entrega', () => {
+  const camino = (page: Page) => page.getByRole('region', { name: 'Camino de la entrega' });
 
-describe('interfaz web: mesa de entrega', () => {
-  it('estampa el sello con el commit, muestra el veredicto y los tres grupos con su cuenta', async () => {
-    const { page, ctx } = await abrir(1440);
-    await esperarMesa(page);
+  it('da el veredicto, el commit entregado y el camino de seis pasos con sus datos', async () => {
+    const page = await abrir('#/mesa');
+    await h1(page, /por cerrar antes de firmar/).waitFor();
+    expect(await texto(h1(page, /./))).toBe('3 puntos por cerrar antes de firmar');
+    await page.getByText('AppExplorer 2.0 para Municipalidad de Arequipa').waitFor();
+    await page.getByText(/Commit 55dc362.*igual al código actual/).waitFor();
 
-    const sello = page.getByRole('img', { name: /Sello de la entrega: con 25 observaciones, commit 55dc362/ });
-    await sello.waitFor();
-    expect(await sello.locator('textPath').textContent()).toContain('COMMIT 55DC362B70E0');
-    expect(await sello.locator('textPath').textContent()).toContain('APPEXPLORER V2.0');
-    expect(await sello.locator('.impresion.fantasma').count()).toBe(0);
+    const pasos = camino(page).getByRole('listitem').getByRole('button');
+    await expect.poll(async () => (await pasos.allTextContents()).map((t) => t.replace(/\s+/g, ' '))).toEqual([
+      'Escribir, hecho6 de 6 documentos',
+      'Responder, es lo que sigue10 datos tuyos',
+      'Corregir, pendiente12 para el agente',
+      'Compilar, pendiente5 de 6 al día',
+      'Probar, pendiente4 de 8 casos',
+      'Firmar, pendiente3 por cerrar',
+    ]);
+  });
 
-    expect((await page.getByRole('heading', { level: 1 }).textContent())?.replace(/\u00a0/g, ' ')).toBe('Puedes entregar, pero quedan 25 observaciones por cerrar');
-    expect(await page.locator('.anclaje').textContent()).toContain('55dc362');
-    expect(await page.locator('.anclaje').textContent()).toContain('El código no cambió desde entonces');
+  it('abrir otro paso cambia el detalle y sus botones llevan a la pantalla', async () => {
+    const page = await abrir('#/mesa');
+    const paso = (n: string) => camino(page).getByRole('button', { name: new RegExp(`^${n} ?,`) });
+    await camino(page).getByRole('button', { name: 'Empezar a responder' }).waitFor();
+    expect(await paso('Responder').getAttribute('aria-expanded')).toBe('true');
 
-    for (const [nombre, cuenta] of [['Te toca a ti', '10'], ['Le toca al agente', '9'], ['Lo resuelve el kit', '6']]) {
-      const h = page.getByRole('heading', { level: 2, name: new RegExp(`^${nombre}`) });
-      expect(await h.locator('.n-grupo').textContent()).toBe(cuenta);
+    await paso('Compilar').click();
+    expect(await paso('Compilar').getAttribute('aria-expanded')).toBe('true');
+    expect(await paso('Responder').getAttribute('aria-expanded')).toBe('false');
+    await camino(page).getByRole('button', { name: 'Compilar todo' }).waitFor();
+    expect(await camino(page).getByRole('button', { name: 'Empezar a responder' }).count()).toBe(0);
+
+    await paso('Corregir').click();
+    await camino(page).getByText('3 notas tuyas por aplicar y 9 correcciones que marcó la revisión.').waitFor();
+    await camino(page).getByText('Ver el encargo').click();
+    expect(await camino(page).getByLabel('Texto del encargo').textContent()).toContain('handover review list --open');
+
+    await paso('Probar').click();
+    await camino(page).getByRole('button', { name: 'Registrar resultados' }).click();
+    await h1(page, 'Aceptación').waitFor();
+  });
+
+  it('las fichas descargan PDF y Word, pintan la tapa del PDF y abren el documento', async () => {
+    const page = await abrir('#/mesa');
+    await page.locator('canvas.tapa-pdf.lista').nth(5).waitFor({ state: 'attached' });
+    expect(await page.locator('canvas.tapa-pdf.lista').first().evaluate((c) => (c as HTMLCanvasElement).width)).toBeGreaterThan(0);
+    const docs = page.getByRole('region', { name: 'Documentos' });
+    expect(await docs.getByRole('listitem').count()).toBe(6);
+    for (const [formato, ext] of [['PDF', 'pdf'], ['Word', 'docx']]) {
+      const enlace = docs.getByRole('link', { name: `Descargar Manual de usuario en ${formato}` });
+      const href = await enlace.getAttribute('href');
+      expect(href).toContain(`manual-usuario.${ext}`);
+      expect(href).toContain('&download=1');
+      expect(await enlace.getAttribute('download')).not.toBeNull();
     }
-    expect(await page.locator('.actas tbody tr').count()).toBe(6);
-    expect(await page.locator('.folios li').count()).toBe(6);
-    expect(problemas.get(page)).toEqual([]);
-    await ctx.close();
+    // Solo el desactualizado ofrece compilarse.
+    expect(await docs.getByRole('button', { name: 'Compilar' }).count()).toBe(1);
+    await docs.getByRole('heading', { name: 'Manual de usuario' }).getByRole('link').click();
+    await h1(page, 'Manual de usuario').waitFor();
+    expect(page.url()).toContain('#/expediente?doc=manual-usuario');
+    expect(await page.getByRole('navigation', { name: 'Documentos' }).locator('[aria-current="page"]').textContent()).toContain('Manual de usuario');
   });
 
-  it('al elegir una fila, la anotación sigue a la fila y muestra el fragmento del archivo', async () => {
-    const { page, ctx } = await abrir(1440);
-    await esperarMesa(page);
-    const nota = page.locator('.margen .nota');
-    await page.locator('.margen .fragmento .linea.foco').waitFor();
-    expect(await nota.locator('.ref').textContent()).toBe('pruebas-aceptacion/manual.md:53');
-    expect(await nota.locator('.linea.foco').textContent()).toContain('Probador de flujos públicos');
-    const arriba = await nota.evaluate((n) => n.getBoundingClientRect().top);
-
-    await page.locator('.fila[role="option"]').nth(1).click();
-    await page.locator('.margen .ref', { hasText: 'notas-version/manual.md:38' }).waitFor();
-    expect(await nota.locator('.linea.foco').textContent()).toContain('token de Mapbox');
-    expect(await nota.locator('mark').textContent()).toBe('[por confirmar]');
-    const fila = await page.locator('.fila[role="option"]').nth(1).evaluate((f) => f.getBoundingClientRect().top);
-    await expect.poll(async () => nota.evaluate((n) => n.getBoundingClientRect().top)).not.toBe(arriba);
-    await expect.poll(async () => Math.abs((await nota.evaluate((n) => n.getBoundingClientRect().top)) - fila)).toBeLessThan(12);
-    await ctx.close();
+  it('compilar lanza la acción del kit y muestra su salida en vivo', async () => {
+    const page = await abrir('#/mesa');
+    const pedido = page.waitForRequest((r) => r.url().endsWith('/api/actions') && r.method() === 'POST');
+    await page.getByRole('region', { name: 'Documentos' }).getByRole('button', { name: 'Compilar' }).click();
+    expect((await pedido).postDataJSON()).toEqual({ name: 'build', args: ['dependencias-licencias'] });
+    const consola = page.getByRole('region', { name: 'Salida de la acción' });
+    await consola.getByRole('status').filter({ hasText: 'Terminó bien' }).waitFor();
+    await consola.getByRole('button', { name: 'Ver salida' }).click();
+    const log = await consola.getByRole('log').textContent();
+    expect(log).toContain('$ handover build dependencias-licencias');
+    expect(log).toContain('Documento generado.');
   });
 
-  it('las flechas del teclado mueven la selección entre filas', async () => {
-    const { page, ctx } = await abrir(1440);
-    await esperarMesa(page);
-    const filas = page.locator('.fila[role="option"]');
-    await filas.first().focus();
-    await page.keyboard.press('ArrowDown');
-    await page.keyboard.press('ArrowDown');
-    expect(await filas.nth(2).getAttribute('aria-selected')).toBe('true');
-    expect(await filas.first().getAttribute('aria-selected')).toBe('false');
-    await page.keyboard.press('ArrowUp');
-    expect(await filas.nth(1).getAttribute('aria-selected')).toBe('true');
-    expect(await page.evaluate(() => document.activeElement?.getAttribute('role'))).toBe('option');
-    await ctx.close();
-  });
+  it('avisa cuando el código cambió y cuando hay errores que impiden entregar', async () => {
+    const conSello = (cambios: Partial<StateResponse['seal']>) => (page: Page) =>
+      page.route('**/api/state', async (route) => {
+        const res = await route.fetch();
+        const s = (await res.json()) as StateResponse;
+        Object.assign(s.seal, cambios);
+        await route.fulfill({ response: res, json: s });
+      });
+    const cambiado = await abrir('#/mesa', { antes: conSello({ sameCodeTree: false, dirty: true }) });
+    await cambiado.getByText('El código cambió después de ese commit').waitFor();
+    await cambiado.getByText('Hay cambios sin confirmar en el repositorio').waitFor();
 
-  it('guardar una respuesta envía POST /api/review con el cuerpo esperado', async () => {
-    const { page, ctx } = await abrir(1440);
-    let cuerpo: NewReviewRequest | null = null;
-    await page.route('**/api/review', async (route) => {
-      cuerpo = route.request().postDataJSON() as NewReviewRequest;
-      await route.continue();
-    });
-    await esperarMesa(page);
-    await page.locator('.margen .fragmento .linea.foco').waitFor();
-    const boton = page.getByRole('button', { name: 'Guardar respuesta' });
-    expect(await boton.isDisabled()).toBe(true);
-    await page.getByLabel('Tu respuesta').fill('Ana Pérez, analista de QA');
-    await boton.click();
-    await page.getByRole('status').filter({ hasText: 'Respuesta anotada como R-' }).waitFor();
-    expect(cuerpo).toMatchObject({
-      kind: 'answer',
-      target: { document: 'pruebas-aceptacion', file: 'documents/pruebas-aceptacion/manual.md', line: 53 },
-      prompt: 'Falta el nombre del probador de flujos públicos',
-      reply: 'Ana Pérez, analista de QA',
-    });
-    expect((cuerpo as unknown as NewReviewRequest).target.sha256).toMatch(/^[0-9a-f]{64}$/);
-    expect((cuerpo as unknown as NewReviewRequest).inboxId).toMatch(/^human-placeholder-/);
-    expect(await page.getByLabel('Tu respuesta').inputValue()).toBe('');
-    await ctx.close();
-  });
-
-  it('un error al guardar dice qué pasó y no borra lo escrito', async () => {
-    const { page, ctx } = await abrir(1440);
-    await page.route('**/api/review', (route) => route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: 'review.yaml cambió mientras escribías.' }) }));
-    await esperarMesa(page);
-    await page.getByLabel('Tu respuesta').fill('Ana');
-    await page.getByRole('button', { name: 'Guardar respuesta' }).click();
-    const aviso = page.getByRole('status').filter({ hasText: 'review.yaml cambió' });
-    await aviso.waitFor();
-    expect(await aviso.textContent()).toContain('No se guardó tu respuesta');
-    expect(await page.getByLabel('Tu respuesta').inputValue()).toBe('Ana');
-    await ctx.close();
-  });
-
-  it('el botón del kit lanza la acción y muestra la salida en vivo', async () => {
-    const { page, ctx } = await abrir(1440);
-    let accion: unknown = null;
-    await page.route('**/api/actions', async (route) => {
-      accion = route.request().postDataJSON();
-      await route.continue();
-    });
-    await esperarMesa(page);
-    await page.getByRole('button', { name: 'Recompilar el documento' }).click();
-    await page.locator('.log').filter({ hasText: 'Documento generado.' }).waitFor();
-    expect(accion).toEqual({ name: 'build', args: ['dependencias-licencias'] });
-    expect(await page.locator('.log').first().textContent()).toContain('$ handover build dependencias-licencias');
-    await page.getByRole('status').filter({ hasText: 'Terminó bien' }).first().waitFor();
-    await ctx.close();
-  });
-
-  it('segunda impresión desplazada cuando el código cambió, y lacre cuando está bloqueado', async () => {
-    const ctx1 = await browser.newContext({ viewport: { width: 1440, height: 900 } });
-    const p1 = await ctx1.newPage();
-    await p1.route('**/api/state', async (route) => {
-      const res = await route.fetch();
-      const s = (await res.json()) as StateResponse;
-      s.seal.sameCodeTree = false;
-      s.seal.head = 'aaaaaaa1234567890';
-      await route.fulfill({ response: res, json: s });
-    });
-    await p1.goto(`${base}#/mesa`);
-    await p1.locator('.sello .impresion.fantasma').waitFor({ state: 'attached' });
-    expect(await p1.locator('.anclaje').textContent()).toContain('El código cambió después del commit entregado');
-    expect(await p1.getByRole('img', { name: /sello/i }).getAttribute('aria-label')).toContain('el código cambió');
-    await ctx1.close();
-
-    const ctx2 = await browser.newContext({ viewport: { width: 1440, height: 900 } });
-    const p2 = await ctx2.newPage();
-    await p2.route('**/api/state', async (route) => {
-      const res = await route.fetch();
-      const s = (await res.json()) as StateResponse;
-      s.seal.state = 'blocked';
-      s.seal.errors = 2;
-      s.seal.blocking = 2;
-      await route.fulfill({ response: res, json: s });
-    });
-    await p2.goto(`${base}#/mesa`);
-    expect((await p2.getByRole('heading', { level: 1 }).textContent())?.replace(/\u00a0/g, ' ')).toBe('No puedes entregar: 2 errores bloquean la entrega');
-    expect(await p2.locator('.sello .impresion').first().getAttribute('stroke')).toBe('#9E1B32');
-    await ctx2.close();
+    const bloqueado = await abrir('#/mesa', { antes: conSello({ state: 'blocked', errors: 2, blocking: 2 }) });
+    await h1(bloqueado, /impiden/).waitFor();
+    expect(await texto(h1(bloqueado, /./))).toBe('2 errores impiden entregar');
   });
 
   it('vuelve a pedir el estado cuando /api/events avisa de un cambio', async () => {
-    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
-    const page = await ctx.newPage();
     let pedidos = 0;
-    await page.route('**/api/state', async (route) => {
-      pedidos++;
-      await route.continue();
+    await abrir('#/mesa', {
+      antes: async (page) => {
+        await page.route('**/api/state', async (route) => {
+          pedidos++;
+          await route.continue();
+        });
+        await page.route('**/api/events', (route) => route.fulfill({ status: 200, contentType: 'text/event-stream', body: 'data: {"type":"changed","areas":["state","inbox"]}\n\n' }));
+      },
     });
-    await page.route('**/api/events', (route) =>
-      route.fulfill({ status: 200, contentType: 'text/event-stream', body: 'data: {"type":"changed","areas":["state","inbox"]}\n\n' }),
-    );
-    await page.goto(`${base}#/mesa`);
     await expect.poll(() => pedidos, { timeout: 10_000 }).toBeGreaterThanOrEqual(2);
-    await ctx.close();
   });
 
-  it('muestra un error claro con botón para reintentar cuando falla la API', async () => {
-    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
-    const page = await ctx.newPage();
-    await page.route('**/api/state', (route) => route.fulfill({ status: 401, contentType: 'application/json', body: '{"error":"x"}' }));
-    await page.goto(`${base}#/mesa`);
+  it('cuando falla la API dice qué pasó y deja reintentar', async () => {
+    let falla = true;
+    const page = await abrir('#/mesa', {
+      tolerar: /status of 401/,
+      antes: (p) => p.route('**/api/state', (route) => (falla ? route.fulfill({ status: 401, contentType: 'application/json', body: '{"error":"x"}' }) : route.continue())),
+    });
     const alerta = page.getByRole('alert');
     await alerta.waitFor();
     expect(await alerta.textContent()).toContain('La sesión caducó');
-    expect(await alerta.getByRole('button', { name: 'Reintentar' }).count()).toBe(1);
-    await ctx.close();
+    falla = false;
+    await alerta.getByRole('button', { name: 'Reintentar' }).click();
+    await h1(page, /por cerrar/).waitFor();
+    expect(await page.getByRole('alert').count()).toBe(0);
   });
 });
 
-describe('interfaz web: bandeja y otras secciones', () => {
-  it('filtra por responsable y por documento', async () => {
-    const { page, ctx } = await abrir(1440, '#/bandeja');
-    await esperarMesa(page);
-    expect(await page.locator('.fila[role="option"]').count()).toBe(25);
-    await page.getByRole('button', { name: /^Del kit/ }).click();
-    expect(await page.locator('.fila[role="option"]').count()).toBe(6);
-    await page.getByRole('button', { name: /^Todos/ }).click();
-    await page.getByLabel('Documento').selectOption('pruebas-aceptacion');
-    const n = await page.locator('.fila[role="option"]').count();
-    expect(n).toBeGreaterThan(0);
-    expect(n).toBeLessThan(25);
-    expect(await page.locator('.anclaje').textContent()).toBe(`Mostrando ${n} de 25 pendientes`);
-    await page.getByRole('button', { name: /^Te tocan a ti/ }).click();
-    await page.getByLabel('Documento').selectOption('dependencias-licencias');
-    await page.locator('.fila[role="option"]').first().waitFor();
-    // Filtros sin resultados: estado vacío con salida.
-    await page.getByRole('button', { name: /^Del kit/ }).click();
-    await page.getByLabel('Documento').selectOption('diccionario-datos');
-    await page.getByText('Ningún pendiente coincide con estos filtros').waitFor();
-    await page.getByRole('button', { name: 'Quitar los filtros' }).click();
-    expect(await page.locator('.fila[role="option"]').count()).toBe(25);
-    await ctx.close();
-  });
+describe('interfaz web: arranque sin paquete', () => {
+  it('propone los valores del repositorio, bloquea las siglas inválidas y al crear lleva a Entrega', async () => {
+    const page = await abrir('?vacio#/');
+    await h1(page, 'Prepara la entrega de AppExplorer').waitFor();
+    expect(await page.getByLabel('Nombre', { exact: true }).inputValue()).toBe('AppExplorer');
+    expect(await page.getByLabel('Versión', { exact: true }).inputValue()).toBe('2.0');
+    expect(await page.getByLabel('Siglas').inputValue()).toBe('APP');
+    expect(await page.getByRole('checkbox', { checked: true }).count()).toBe(6);
+    const crear = page.getByRole('button', { name: /^Crear el paquete con 6 documentos/ });
+    expect(await crear.isEnabled()).toBe(true);
 
-  it('un pendiente del kit en la bandeja muestra su botón en el margen y su salida', async () => {
-    const { page, ctx } = await abrir(1440, '#/bandeja?owner=kit');
-    await esperarMesa(page);
-    const boton = page.locator('.margen').getByRole('button', { name: 'Recompilar el documento' });
-    await boton.waitFor();
-    await boton.click();
-    await page.locator('.margen .log').filter({ hasText: 'Documento generado.' }).waitFor();
-    await ctx.close();
-  });
-
-  it('el enlace de un folio abre el expediente de ese documento', async () => {
-    const { page, ctx } = await abrir(1440);
-    await esperarMesa(page);
-    await page.locator('.folios a', { hasText: 'Manual de usuario' }).click();
-    await page.getByRole('heading', { level: 1, name: 'Manual de usuario' }).waitFor();
-    expect(page.url()).toContain('#/expediente?doc=manual-usuario');
-    expect(await page.locator('.folios a[aria-current="page"]').textContent()).toContain('Manual de usuario');
-    await ctx.close();
-  });
-
-  it('la mesa dice cuántos errores impedirían la versión final', async () => {
-    const { page, ctx } = await abrir(1440);
-    await esperarMesa(page);
-    await page.getByText('3 impedirían la versión final').waitFor();
-    await ctx.close();
-  });
-
-  it('aceptación y acta: pendientes por defecto, marca con un clic y abre la observación al no conformar', async () => {
-    const { page, ctx } = await abrir(1440, '#/acta');
-    expect(await page.getByRole('heading', { level: 1 }).textContent()).toBe('Aceptación y acta');
-    await page.getByText('4 de 8 ejecutados, 1 de 5 críticos conformes').waitFor();
-    // Pendientes: PA-004 a PA-007 (los ya ejecutados no se listan).
-    expect(await page.locator('.caso-cuerpo .id').allTextContents()).toEqual(['PA-004', 'PA-005', 'PA-006', 'PA-007']);
-    await page.getByRole('group', { name: 'Resultado de PA-005' }).getByRole('button', { name: 'Conforme', exact: true }).click();
-    await page.getByText('5 de 8 ejecutados, 2 de 5 críticos conformes').waitFor();
-    await page.getByRole('group', { name: 'Resultado de PA-006' }).getByRole('button', { name: 'No conforme' }).click();
-    await page.getByRole('form', { name: 'Observación de PA-006' }).waitFor();
-    await page.getByLabel('Qué ocurrió').fill('Aparece la acción Aprobar');
-    await page.getByRole('button', { name: 'Registrar observación' }).click();
-    await page.getByText('OBS-002').waitFor();
-    await page.getByRole('button', { name: 'Registrar como hallazgo' }).click();
-    await page.getByText('Registrada como hallazgo H-007').waitFor();
-    // El acta dice por qué no se cumple el criterio y lista lo que falta.
-    await page.getByText(/No se cumple el criterio de aceptación/).waitFor();
-    await page.getByText('Falta el domicilio del cliente').waitFor();
-    await ctx.close();
-  });
-
-  it('trazabilidad: muestra características, ancla faltante e inconsistencia, y selecciona el caso en el registro', async () => {
-    const { page, ctx } = await abrir(1440, '#/acta');
-    const sec = page.locator('#trazabilidad');
-    await sec.getByRole('heading', { name: /Trazabilidad/ }).waitFor();
-    await sec.getByText('Acceso y sesión').waitFor();
-    await sec.getByText('[por confirmar]').waitFor();
-    await sec.getByText(/La característica CP-02 lista el caso "PA-009"/).waitFor();
-    await sec.getByText(/Agrega PA-009 a la sección 5/).waitFor();
-    await sec.getByRole('button', { name: 'PA-001' }).click();
-    expect(await page.locator('[role="option"][data-id="PA-001"]').getAttribute('aria-selected')).toBe('true');
-    await ctx.close();
+    for (const mala of ['A', 'ÁB-1']) {
+      await page.getByLabel('Siglas').fill(mala);
+      await page.getByText('Usa de 2 a 6 letras o números, sin tildes.').waitFor();
+      expect(await page.getByLabel('Siglas').getAttribute('aria-invalid')).toBe('true');
+      expect(await crear.isDisabled()).toBe(true);
+    }
+    await page.getByLabel('Siglas').fill('muni');
+    expect(await page.getByLabel('Siglas').inputValue()).toBe('MUNI');
+    await page.getByLabel('Cliente (opcional)').fill('Municipalidad');
+    const pedido = page.waitForRequest((r) => r.url().endsWith('/api/setup') && r.method() === 'POST');
+    await crear.click();
+    expect((await pedido).postDataJSON()).toMatchObject({ name: 'AppExplorer', version: '2.0', prefix: 'MUNI', client: 'Municipalidad', documents: expect.arrayContaining(['manual-usuario', 'manual-tecnico']) });
+    await page.getByRole('region', { name: 'Camino de la entrega' }).waitFor();
+    expect(page.url()).toContain('#/mesa');
   });
 });
 
-describe('interfaz web: hallazgos y pruebas', () => {
-  it('ordena por gravedad, muestra la corrección y las pruebas con su procedencia', async () => {
-    const { page, ctx } = await abrir(1440, '#/hallazgos');
-    await page.locator('.fila[role="option"]').first().waitFor();
-    const ids = await page.locator('[aria-label="Hallazgos"] .id').allTextContents();
-    expect(ids).toEqual(['H-001', 'H-002', 'H-004', 'H-003', 'H-005', 'H-006']);
-    await page.getByText('Corregido en 4f2a1c9, incluido en la entrega').waitFor();
-    await page.getByText('Corregido en b7c3e19, no está en la entrega').waitFor();
-    await page.getByText('1128 de 1128 pasaron').waitFor();
-    await page.getByText('Ejecutada por el kit').waitFor();
-    await page.getByText('Importada a mano').waitFor();
-    await ctx.close();
+describe('interfaz web: por resolver', () => {
+  const responsables = (page: Page) => page.getByRole('group', { name: 'Responsable' });
+  const filas = (page: Page) => page.getByRole('listbox').getByRole('option');
+  const detalle = (page: Page) => page.getByRole('complementary', { name: 'Detalle del pendiente' });
+
+  it('separa por responsable con sus cuentas, filtra por documento y ofrece quitar el filtro', async () => {
+    const page = await abrir('#/bandeja');
+    await filas(page).first().waitFor();
+    await expect.poll(async () => (await responsables(page).getByRole('button').allTextContents()).map((t) => t.replace(/\s+/g, ' '))).toEqual(['Tuyos 10', 'Del agente 7', 'Del kit 6']);
+    expect(await filas(page).count()).toBe(10);
+
+    await responsables(page).getByRole('button', { name: /^Del kit/ }).click();
+    expect(await pulsado(responsables(page).getByRole('button', { name: /^Del kit/ }))).toBe('true');
+    expect(await filas(page).count()).toBe(6);
+    await page.getByRole('combobox', { name: 'Documento' }).selectOption('diccionario-datos');
+    await page.getByText('No hay pasos mecánicos pendientes en este documento.').waitFor();
+    expect(await filas(page).count()).toBe(0);
+    await page.getByRole('combobox', { name: 'Documento' }).selectOption('');
+    expect(await filas(page).count()).toBe(6);
   });
 
-  it('edita un hallazgo con If-Match y el commit mal escrito muestra el mensaje del servidor', async () => {
-    const { page, ctx } = await abrir(1440, '#/hallazgos');
-    await page.locator('.fila[role="option"]').first().waitFor();
-    await page.locator('[aria-label="Hallazgos"] .fila', { hasText: 'H-003' }).click();
-    await page.getByLabel('Commit de la corrección').fill('zzz');
-    await page.getByRole('button', { name: 'Guardar cambios' }).click();
-    await page.getByText('no es un hash de commit válido').waitFor();
-    expect(await page.getByLabel('Commit de la corrección').inputValue()).toBe('zzz');
-    await page.getByLabel('Commit de la corrección').fill('abc1234');
-    await page.getByLabel('Estado').selectOption('fixed');
-    const peticion = page.waitForRequest((r) => r.method() === 'PATCH');
-    await page.getByRole('button', { name: 'Guardar cambios' }).click();
-    const req = await peticion;
-    expect(req.headers()['if-match']).toBeTruthy();
-    expect(JSON.parse(req.postData() ?? '{}')).toEqual({ status: 'fixed', fixCommit: 'abc1234' });
-    await page.getByText('Cambios guardados en findings.yaml.').waitFor();
-    await ctx.close();
+  it('las flechas, Inicio y Fin mueven la selección y el detalle la sigue', async () => {
+    const page = await abrir('#/bandeja');
+    await filas(page).first().waitFor();
+    const elegida = async () => {
+      const marcadas = await filas(page).evaluateAll((f) => f.map((x) => x.getAttribute('aria-selected')));
+      return marcadas.indexOf('true');
+    };
+    await filas(page).first().focus();
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('ArrowDown');
+    await expect.poll(elegida).toBe(2);
+    await page.keyboard.press('ArrowUp');
+    await expect.poll(elegida).toBe(1);
+    const titulo = await filas(page).nth(1).locator('.titulo').textContent();
+    await detalle(page).getByRole('heading', { level: 2, name: titulo! }).waitFor();
+    expect(await page.evaluate(() => document.activeElement?.getAttribute('aria-selected'))).toBe('true');
+    await page.keyboard.press('End');
+    await expect.poll(elegida).toBe(9);
+    await page.keyboard.press('Home');
+    await expect.poll(elegida).toBe(0);
   });
 
-  it('un 409 conserva lo escrito y ofrece cargar la versión actual', async () => {
-    const { page, ctx } = await abrir(1440, '#/hallazgos');
-    await page.locator('.fila[role="option"]').first().waitFor();
-    await page.route('**/api/findings/*', (ruta) =>
-      ruta.request().method() === 'PATCH' ? ruta.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: 'findings.yaml cambió', etag: 'otro' }) }) : ruta.continue(),
-    );
-    await page.getByLabel('Nota', { exact: true }).fill('Mi nota a medias');
-    await page.getByRole('button', { name: 'Guardar cambios' }).click();
-    await page.getByText('findings.yaml cambió mientras editabas.').waitFor();
-    expect(await page.getByLabel('Nota', { exact: true }).inputValue()).toBe('Mi nota a medias');
-    await page.getByRole('button', { name: 'Cargar la versión actual y descartar mis cambios' }).click();
-    expect(await page.getByLabel('Nota', { exact: true }).inputValue()).toBe('');
-    await ctx.close();
-  });
-});
+  it('responder guarda la nota, marca la fila como respondida y avanza a la siguiente', async () => {
+    const page = await abrir('#/bandeja');
+    await filas(page).first().waitFor();
+    const primera = filas(page).first();
+    const titulo = (await primera.locator('.titulo').textContent())!;
+    await detalle(page).getByRole('heading', { name: titulo }).waitFor();
+    await detalle(page).getByLabel('Fragmento del archivo').getByText('El soporte atiende de').waitFor();
+    const guardar = detalle(page).getByRole('button', { name: 'Guardar' });
+    expect(await guardar.isDisabled()).toBe(true);
+    await detalle(page).getByRole('textbox', { name: 'Escribe el dato que falta' }).fill('Ana Pérez, analista de QA');
+    const pedido = page.waitForRequest((r) => r.url().endsWith('/api/review') && r.method() === 'POST');
+    await guardar.click();
+    const cuerpo = (await pedido).postDataJSON() as NewReviewRequest;
+    expect(cuerpo).toMatchObject({
+      kind: 'answer',
+      target: { document: 'manual-usuario', file: 'documents/manual-usuario/manual.md', line: 211 },
+      prompt: titulo,
+      reply: 'Ana Pérez, analista de QA',
+      inboxId: 'human-placeholder-5',
+    });
+    expect(cuerpo.target.sha256).toMatch(/^[0-9a-f]{64}$/);
 
-describe('interfaz web: evidencia visual', () => {
-  it('por defecto muestra solo lo que requiere atención y se puede ver todo', async () => {
-    const { page, ctx } = await abrir(1440, '#/evidencia');
-    await page.locator('.miniatura').first().waitFor();
-    expect(await page.locator('.miniatura').count()).toBe(5);
-    await page.getByRole('button', { name: /^Todas/ }).click();
-    await page.waitForFunction(() => document.querySelectorAll('.miniatura').length === 10);
-    await ctx.close();
-  });
-
-  it('un diagrama desactualizado ofrece «Regenerar diagramas» y una captura, el comando para copiar', async () => {
-    const { page, ctx } = await abrir(1440, '#/evidencia');
-    await page.locator('.miniatura').first().waitFor();
-    await page.locator('.miniatura', { hasText: 'despliegue.svg' }).click();
-    const boton = page.locator('.margen').getByRole('button', { name: 'Regenerar diagramas' });
-    const peticion = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/api/actions'));
-    await boton.click();
-    expect(JSON.parse((await peticion).postData() ?? '{}')).toEqual({ name: 'diagrams', args: [] });
-    await page.locator('.margen .log').filter({ hasText: 'Documento generado.' }).waitFor();
-    await page.locator('.miniatura', { hasText: 'buscar-ruta.png' }).click();
-    await page.locator('.margen').getByText('handover recapture --only buscar-ruta').waitFor();
-    await ctx.close();
+    // La respondida pasa al final de su grupo; se avanza a la siguiente por responder.
+    const respondida = filas(page).filter({ hasText: titulo });
+    await respondida.filter({ hasText: 'Respondida' }).waitFor();
+    await responsables(page).getByRole('button', { name: /^Tuyos 9/ }).waitFor();
+    const elegida = page.getByRole('listbox').getByRole('option', { selected: true });
+    await expect.poll(() => elegida.textContent()).not.toContain(titulo);
+    expect(await elegida.textContent()).not.toContain('Respondida');
+    expect(await detalle(page).getByRole('textbox').inputValue()).toBe('');
+    await respondida.click();
+    await detalle(page).getByText('Ana Pérez, analista de QA').waitFor();
   });
 
-  it('cuando nada requiere atención lo dice y ofrece ver todas', async () => {
-    const { page, ctx } = await abrir(1440, '#/evidencia');
-    await page.route('**/api/evidence', (ruta) => ruta.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ items: [{ kind: 'capture', document: 'manual-usuario', file: 'documents/manual-usuario/captures/a.png', url: '/api/asset?path=a.png', state: 'fresh', source: 'a', orphan: false, missingRecipe: false, width: 10, height: 10 }] }) }));
-    await page.reload();
-    await page.getByText('Ninguna imagen requiere atención').waitFor();
-    await page.getByRole('button', { name: 'Ver las 1 imágenes' }).waitFor();
-    await ctx.close();
-  });
-});
-
-describe('interfaz web: datos y licencias', () => {
-  it('muestra las tres secciones, filtra por atención y busca', async () => {
-    const { page, ctx } = await abrir(1440, '#/datos');
-    await page.locator('.fila-dato[role="option"]').first().waitFor();
-    for (const t of ['Dependencias', 'Esquema', 'API']) await page.getByRole('heading', { level: 2, name: new RegExp(`^${t}`) }).waitFor();
-    expect(await page.locator('[aria-label="Dependencias"] .fila').count()).toBe(4);
-    await page.getByRole('button', { name: 'Todas', exact: true }).click();
-    await page.waitForFunction(() => document.querySelectorAll('[aria-label="Dependencias"] .fila').length === 38);
-    await page.getByLabel('Buscar por nombre').fill('fastify');
-    await page.waitForFunction(() => document.querySelectorAll('[aria-label="Dependencias"] .fila').length === 1);
-    await ctx.close();
+  it('si el guardado falla conserva lo escrito y muestra el error del servidor', async () => {
+    const page = await abrir('#/bandeja', {
+      tolerar: /status of 409/,
+      antes: (p) => p.route('**/api/review', (route) => (route.request().method() === 'POST' ? route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: 'review.yaml cambió mientras escribías.' }) }) : route.continue())),
+    });
+    const campo = detalle(page).getByRole('textbox', { name: 'Escribe el dato que falta' });
+    await campo.fill('Ana');
+    await campo.press('Control+Enter');
+    const alerta = detalle(page).getByRole('alert');
+    await alerta.waitFor();
+    expect(await alerta.textContent()).toContain('review.yaml cambió mientras escribías. No se guardó tu respuesta');
+    expect(await campo.inputValue()).toBe('Ana');
+    expect(await filas(page).filter({ hasText: 'Respondida' }).count()).toBe(0);
   });
 
-  it('una licencia NOASSERTION explica cómo registrarla y el propósito se guarda con If-Match', async () => {
-    const { page, ctx } = await abrir(1440, '#/datos');
-    await page.locator('.fila-dato[role="option"]').first().waitFor();
-    await page.locator('[aria-label="Dependencias"] .fila', { hasText: '@arequipa/geoid' }).click();
-    await page.getByText('bajo licenses', { exact: false }).waitFor();
-    await page.locator('[aria-label="Dependencias"] .fila', { hasText: 'maplibre-gl' }).click();
-    await page.getByLabel('Propósito').fill('Dibuja el mapa de rutas.');
-    const peticion = page.waitForRequest((r) => r.method() === 'PATCH');
-    await page.getByRole('button', { name: 'Guardar', exact: true }).click();
-    const req = await peticion;
-    expect(req.headers()['if-match']).toBeTruthy();
-    expect(JSON.parse(req.postData() ?? '{}')).toEqual({ key: 'maplibre-gl@4.7.1', field: 'purpose', value: 'Dibuja el mapa de rutas.' });
-    await page.getByText('Quedó en notes/dependencies.yaml').waitFor();
-    await ctx.close();
+  it('un pendiente del kit se corre desde su detalle', async () => {
+    const page = await abrir('#/bandeja?owner=kit');
+    await filas(page).filter({ hasText: 'Dependencias y licencias está desactualizado' }).click();
+    const pedido = page.waitForRequest((r) => r.url().endsWith('/api/actions') && r.method() === 'POST');
+    await detalle(page).getByRole('button', { name: 'Recompilar el documento' }).click();
+    expect((await pedido).postDataJSON()).toEqual({ name: 'build', args: ['dependencias-licencias'] });
+    await page.getByRole('region', { name: 'Salida de la acción' }).getByRole('status').filter({ hasText: 'Terminó bien' }).waitFor();
   });
 });
 
-describe('interfaz web: expediente', () => {
-  it('muestra el documento resuelto, el índice y el lint, y un aviso lleva al pasaje', async () => {
-    const { page, ctx } = await abrir(1440, '#/expediente?doc=manual-usuario');
-    await page.locator('.documento h2').first().waitFor();
-    await page.getByRole('link', { name: 'Abrir el PDF' }).waitFor();
-    expect(await page.locator('.margen .indice-doc button').count()).toBeGreaterThan(3);
-    expect(await page.locator('.documento figure.table-block table').count()).toBe(1);
-    await page.locator('.margen .avisos button', { hasText: 'marcador' }).click();
-    await page.locator('.documento .resaltado').waitFor();
-    expect(await page.locator('.documento .resaltado').textContent()).toContain('[por confirmar]');
-    await page.locator('.margen .indice-doc button', { hasText: 'Rutas guardadas' }).click();
-    expect(await page.locator('.documento .resaltado').textContent()).toBe('Rutas guardadas');
-    await ctx.close();
-  });
-});
-
-/** Elige con la selección del navegador desde `desde` (inicio) hasta `hasta` (fin incluido) dentro de la hoja y suelta el ratón. */
-async function elegirTexto(page: Page, desde: string, hasta: string): Promise<void> {
+/** Elige con la selección del navegador desde `desde` hasta `hasta` (incluido) dentro de la hoja y suelta el ratón. */
+async function elegirTexto(page: Page, desde: string, hasta = desde): Promise<void> {
   await page.evaluate(
     ([a, b]) => {
-      const raiz = document.querySelector('.documento') as HTMLElement;
-      const walker = document.createTreeWalker(raiz, NodeFilter.SHOW_TEXT);
+      const hoja = document.querySelector('.documento') as HTMLElement;
+      const walker = document.createTreeWalker(hoja, NodeFilter.SHOW_TEXT);
       let ini: [Node, number] | null = null;
       let fin: [Node, number] | null = null;
       for (let n = walker.nextNode(); n; n = walker.nextNode()) {
         const t = n.textContent ?? '';
         if (!ini && t.includes(a)) ini = [n, t.indexOf(a)];
         if (ini && !fin) {
-          const desdeIdx = n === ini[0] ? ini[1] : 0;
-          const i = t.indexOf(b, desdeIdx);
+          const i = t.indexOf(b, n === ini[0] ? ini[1] : 0);
           if (i >= 0) fin = [n, i + b.length];
         }
       }
@@ -477,149 +362,555 @@ async function elegirTexto(page: Page, desde: string, hasta: string): Promise<vo
   );
 }
 
-describe('interfaz web: comentarios anclados', () => {
-  it('subraya los comentarios abiertos, marca el desactualizado y pliega los resueltos', async () => {
-    const { page, ctx } = await abrir(1440, '#/expediente?doc=manual-usuario');
-    await page.locator('.margen .comentarios button').first().waitFor();
-    expect(await page.locator('.margen .comentarios').first().locator('button').count()).toBe(3);
-    expect(await page.locator('.margen h2', { hasText: 'Comentarios' }).locator('.n-grupo').textContent()).toBe('3');
-    await page.waitForFunction(() => (CSS as unknown as { highlights: Map<string, { size: number }> }).highlights.get('ancla')?.size === 2);
-    const marcados = page.locator('.documento .ancla-marca');
-    expect(await marcados.count()).toBe(1);
-    expect(await marcados.getAttribute('data-src')).toMatch(/manual\.md:32$/);
-    expect(await page.locator('.margen .comentario.cambio').textContent()).toContain('El texto cambió desde el comentario');
-    // Los resueltos van plegados, con la nota del agente.
-    const resueltos = page.locator('.margen details.resueltos');
-    expect(await resueltos.locator('summary').textContent()).toBe('Resueltos (1)');
-    expect(await resueltos.evaluate((d) => (d as HTMLDetailsElement).open)).toBe(false);
-    await resueltos.locator('summary').click();
-    expect(await resueltos.textContent()).toContain('el límite depende del tipo de cuenta');
-    // Un comentario lleva al pasaje y lo deja con el foco.
-    await page.locator('.margen .comentarios button', { hasText: 'diez caracteres' }).click();
-    await page.locator('.documento .resaltado').waitFor();
-    expect(await page.locator('.documento .resaltado').textContent()).toContain('una contraseña de al menos ocho caracteres');
-    expect(await page.evaluate(() => (document.activeElement as HTMLElement).classList.contains('resaltado'))).toBe(true);
-    expect(problemas.get(page)).toEqual([]);
-    await ctx.close();
+describe('interfaz web: lector', () => {
+  const panel = (page: Page) => page.getByRole('complementary', { name: 'Índice, notas y avisos' });
+  const pestana = (page: Page, nombre: string) => panel(page).getByRole('group', { name: 'Contenido del panel' }).getByRole('button', { name: new RegExp(`^${nombre}`) });
+  const resaltado = (page: Page) => page.locator('.documento .resaltado');
+  const marcas = (page: Page) => page.evaluate(() => (CSS as unknown as { highlights: Map<string, { size: number }> }).highlights.get('ancla')?.size ?? 0);
+  const lector = async (opciones?: Opciones): Promise<Page> => {
+    const page = await abrir('#/expediente?doc=manual-usuario', opciones);
+    await page.locator('.documento h2').first().waitFor();
+    return page;
+  };
+
+  it('el índice lleva al apartado', async () => {
+    const page = await lector();
+    await panel(page).getByRole('button', { name: 'Rutas guardadas', exact: true }).click();
+    await expect.poll(() => resaltado(page).textContent()).toBe('Rutas guardadas');
+    await expect.poll(() => resaltado(page).evaluate((e) => e.getBoundingClientRect().top < window.innerHeight)).toBe(true);
   });
 
-  it('elegir un texto muestra «Comentar» sin mover la hoja y la tecla C abre el formulario en el margen', async () => {
-    const { page, ctx } = await abrir(1440, '#/expediente?doc=manual-usuario');
-    await page.locator('.documento h2').first().waitFor();
-    const antes = await page.locator('.documento').boundingBox();
-    await elegirTexto(page, 'se puede abrir sin conexión', 'se puede abrir sin conexión');
-    const boton = page.getByRole('button', { name: 'Comentar', exact: true });
-    await boton.waitFor();
-    expect(await page.locator('.documento').boundingBox()).toEqual(antes);
+  it('marca los pasajes comentados, lista las notas y lleva al pasaje', async () => {
+    const page = await lector();
+    await pestana(page, 'Notas').click();
+    expect(await texto(pestana(page, 'Notas'))).toBe('Notas 3');
+    await expect.poll(() => marcas(page)).toBe(2);
+    // La nota cuya cita ya no está marca el bloque entero y lo dice.
+    expect(await page.locator('.documento .ancla-marca').getAttribute('data-src')).toMatch(/manual\.md:32$/);
+    await panel(page).getByRole('button').filter({ hasText: 'El texto cambió después de escribirla' }).waitFor();
+    const resueltas = panel(page).getByText('Resueltas (1)');
+    expect(await panel(page).getByText('Cada usuario puede guardar hasta 50 rutas').isVisible()).toBe(false);
+    await resueltas.click();
+    await panel(page).getByText('Cada usuario puede guardar hasta 50 rutas').waitFor();
+    await panel(page).getByRole('button').filter({ hasText: 'diez caracteres' }).click();
+    await expect.poll(() => resaltado(page).textContent()).toContain('una contraseña de al menos ocho caracteres');
+    await page.getByRole('dialog', { name: 'Nota' }).getByText(/R-0101/).waitFor();
+  });
+
+  it('seleccionar un pasaje y pulsar C abre el formulario; Escape lo cierra', async () => {
+    const page = await lector();
+    await elegirTexto(page, 'se puede abrir sin conexión');
+    await page.getByRole('button', { name: 'Comentar', exact: true }).waitFor();
     await page.keyboard.press('c');
-    const form = page.locator('.margen form.comentar');
-    await form.waitFor();
-    expect(await form.locator('.cita').textContent()).toBe('se puede abrir sin conexión');
-    await page.waitForFunction(() => document.activeElement?.id === 'comentario-texto');
-    expect(await boton.count()).toBe(0);
+    const globo = page.getByRole('dialog', { name: 'Comentar el pasaje' });
+    const campo = globo.getByRole('textbox', { name: 'Qué hay que cambiar aquí' });
+    await campo.waitFor();
+    await expect.poll(() => campo.evaluate((c) => c === document.activeElement)).toBe(true);
     await page.keyboard.press('Escape');
-    expect(await form.count()).toBe(0);
-    await ctx.close();
+    await globo.waitFor({ state: 'detached' });
   });
 
-  it('guarda el comentario con el destino de la selección y aparece en la lista', async () => {
-    const { page, ctx } = await abrir(1440, '#/expediente?doc=manual-usuario');
-    await page.locator('.documento h2').first().waitFor();
-    await elegirTexto(page, 'se puede abrir sin conexión', 'se puede abrir sin conexión');
+  it('comentar un pasaje lo guarda con su destino, lo resalta, lo lista y se puede descartar', async () => {
+    const page = await lector();
+    await pestana(page, 'Notas').click();
+    await expect.poll(() => marcas(page)).toBe(2);
+    await elegirTexto(page, 'se puede abrir sin conexión');
     await page.getByRole('button', { name: 'Comentar', exact: true }).click();
-    await page.getByLabel('Tu comentario').fill('Aclarar cómo se descargan las rutas.');
+    const globo = page.getByRole('dialog', { name: 'Comentar el pasaje' });
+    await globo.getByRole('textbox').fill('Aclarar cómo se descargan las rutas.');
     const pedido = page.waitForRequest((r) => r.url().endsWith('/api/review') && r.method() === 'POST');
-    await page.getByRole('button', { name: 'Guardar comentario' }).click();
-    const cuerpo = (await pedido).postDataJSON() as NewReviewRequest;
-    expect(cuerpo).toEqual({
+    await globo.getByRole('button', { name: 'Comentar' }).click();
+    expect((await pedido).postDataJSON()).toEqual({
       kind: 'comment',
       target: { document: 'manual-usuario', file: 'documents/manual-usuario/manual.md', line: 38, lineEnd: 38, sha256: null, quote: 'se puede abrir sin conexión' },
       prompt: 'Aclarar cómo se descargan las rutas.',
     });
-    await page.locator('.margen .comentarios button', { hasText: 'Aclarar cómo se descargan' }).waitFor();
-    expect(await page.locator('.margen form.comentar').count()).toBe(0);
-    await page.waitForFunction(() => (CSS as unknown as { highlights: Map<string, { size: number }> }).highlights.get('ancla')?.size === 3);
-    expect(problemas.get(page)).toEqual([]);
-    await ctx.close();
+    const enLista = panel(page).getByRole('button').filter({ hasText: 'Aclarar cómo se descargan' });
+    await enLista.waitFor();
+    await expect.poll(() => marcas(page)).toBe(3);
+    await expect.poll(() => texto(pestana(page, 'Notas'))).toBe('Notas 4');
+
+    await enLista.click();
+    const descartado = page.waitForRequest((r) => r.method() === 'PATCH' && r.url().includes('/api/review/R-'));
+    await page.getByRole('dialog', { name: 'Nota' }).getByRole('button', { name: 'Descartar' }).click();
+    expect((await descartado).postDataJSON()).toEqual({ status: 'dismissed' });
+    await enLista.waitFor({ state: 'detached' });
+    await expect.poll(() => marcas(page)).toBe(2);
   });
 
-  it('una selección de varios bloques toma la línea del primero y la del último', async () => {
-    const { page, ctx } = await abrir(1440, '#/expediente?doc=manual-usuario');
-    await page.locator('.documento h2').first().waitFor();
+  it('una selección de varios bloques toma la primera y la última línea; una demasiado larga no se guarda', async () => {
+    const page = await lector();
     await elegirTexto(page, 'Este manual explica', 'escribe a ');
     await page.getByRole('button', { name: 'Comentar', exact: true }).click();
-    await page.getByLabel('Tu comentario').fill('Revisar la apertura.');
+    await page.getByRole('dialog').getByRole('textbox').fill('Revisar la apertura.');
     const pedido = page.waitForRequest((r) => r.url().endsWith('/api/review') && r.method() === 'POST');
-    await page.getByRole('button', { name: 'Guardar comentario' }).click();
-    const cuerpo = (await pedido).postDataJSON() as NewReviewRequest;
-    expect(cuerpo.target.line).toBe(12);
-    expect(cuerpo.target.lineEnd).toBe(14);
-    expect(cuerpo.target.quote?.startsWith('Este manual explica')).toBe(true);
-    expect(cuerpo.target.quote?.endsWith('escribe a')).toBe(true);
-    await ctx.close();
-  });
+    await page.getByRole('dialog').getByRole('button', { name: 'Comentar' }).click();
+    const { target } = (await pedido).postDataJSON() as NewReviewRequest;
+    expect([target.line, target.lineEnd]).toEqual([12, 14]);
+    expect(target.quote?.startsWith('Este manual explica')).toBe(true);
+    await page.getByRole('dialog').waitFor({ state: 'detached' });
 
-  it('una selección de más de 500 caracteres no se puede guardar', async () => {
-    const { page, ctx } = await abrir(1440, '#/expediente?doc=manual-usuario');
-    await page.locator('.documento h2').first().waitFor();
     await elegirTexto(page, 'Abre la aplicación', 'hora de Lima');
     await page.keyboard.press('c');
-    const form = page.locator('.margen form.comentar');
-    await form.waitFor();
-    expect(await form.locator('[role="alert"]').textContent()).toContain('el máximo es 500');
-    expect(await form.getByRole('button', { name: 'Guardar comentario' }).count()).toBe(0);
-    expect((await form.locator('.cita').textContent())?.length).toBeGreaterThanOrEqual(500);
-    await ctx.close();
+    const globo = page.getByRole('dialog', { name: 'Comentar el pasaje' });
+    expect(await globo.getByRole('alert').textContent()).toContain('el máximo es 500');
+    expect(await globo.getByRole('textbox').count()).toBe(0);
+  });
+
+  it('un [por confirmar] se responde desde el texto', async () => {
+    const page = await lector();
+    const marca = page.getByRole('article').getByRole('button', { name: 'Por confirmar. Responder' }).first();
+    await marca.click();
+    const globo = page.getByRole('dialog', { name: 'Responder el dato que falta' });
+    await globo.getByRole('textbox', { name: 'Escribe el dato que falta' }).fill('8:00');
+    const pedido = page.waitForRequest((r) => r.url().endsWith('/api/review') && r.method() === 'POST');
+    await globo.getByRole('button', { name: 'Responder' }).click();
+    expect((await pedido).postDataJSON()).toMatchObject({ kind: 'answer', reply: '8:00', target: { document: 'manual-usuario', file: 'documents/manual-usuario/manual.md' } });
+    await globo.waitFor({ state: 'detached' });
+    await expect.poll(() => marca.getAttribute('class')).toContain('respondida');
+    await marca.press('Enter');
+    await globo.getByText('8:00').waitFor();
+    await globo.getByRole('textbox', { name: 'Cambiar la respuesta' }).waitFor();
+  });
+
+  it('un aviso de la revisión ubica su pasaje', async () => {
+    const page = await lector();
+    await pestana(page, 'Avisos').click();
+    expect(await texto(pestana(page, 'Avisos'))).toBe('Avisos 4');
+    await panel(page).getByRole('button').filter({ hasText: 'marcador' }).click();
+    await expect.poll(() => resaltado(page).textContent()).toContain('[por confirmar]');
+  });
+
+  it('la vista PDF muestra las páginas, salta a una y cambia el zoom', async () => {
+    const page = await lector();
+    await page.getByRole('group', { name: 'Cómo verlo' }).getByRole('button', { name: 'PDF' }).click();
+    const barra = page.getByRole('toolbar', { name: 'Controles del PDF' });
+    await barra.getByText('de 3').waitFor();
+    await page.getByRole('img', { name: 'Página 1' }).locator('canvas').waitFor();
+    const ancho = async () => (await page.getByRole('img', { name: 'Página 1' }).boundingBox())!.width;
+    const alCien = await ancho();
+
+    const numero = barra.getByRole('spinbutton', { name: 'Página' });
+    await numero.fill('3');
+    await numero.press('Enter');
+    await page.getByRole('img', { name: 'Página 3' }).locator('canvas').waitFor();
+    await expect.poll(() => numero.inputValue()).toBe('3');
+    expect(await barra.getByRole('button', { name: 'Página siguiente' }).isDisabled()).toBe(true);
+    await barra.getByRole('button', { name: 'Página anterior' }).click();
+    await expect.poll(() => numero.inputValue()).toBe('2');
+
+    await barra.getByRole('button', { name: 'Acercar' }).click();
+    await barra.getByRole('button', { name: '125 %' }).waitFor();
+    await expect.poll(ancho).toBeGreaterThan(alCien);
+    await barra.getByRole('button', { name: '125 %' }).click();
+    await barra.getByRole('button', { name: '100 %' }).waitFor();
+    await barra.getByRole('button', { name: 'Alejar' }).click();
+    await barra.getByRole('button', { name: '80 %' }).waitFor();
+    await expect.poll(ancho).toBeLessThan(alCien);
   });
 });
 
-describe('interfaz web: pantallas nuevas en 1024 px', () => {
-  it.each([['hallazgos'], ['datos'], ['evidencia'], ['expediente?doc=manual-usuario']])('%s no se desborda y la anotación va bajo la fila', async (vista) => {
-    const { page, ctx } = await abrir(1024, `#/${vista}`, 800);
-    await page.locator('.fila[role="option"], .miniatura, .documento h2').first().waitFor();
-    await page.waitForTimeout(300);
-    const { ancho, visible } = await sinDesborde(page);
-    expect(ancho).toBeLessThanOrEqual(visible);
-    expect(await page.locator('.margen').isVisible()).toBe(false);
-    await ctx.close();
-  });
-});
+describe('interfaz web: capturas y diagramas', () => {
+  const galeria = async (opciones?: Opciones): Promise<Page> => {
+    const page = await abrir('#/evidencia', opciones);
+    await page.locator('.miniatura').first().waitFor();
+    return page;
+  };
+  const abrirImagen = (page: Page, nombre: string) => page.getByRole('button', { name: new RegExp(`^${nombre}`) }).click();
+  const visor = (page: Page) => page.getByRole('dialog', { name: /^Visor:/ });
+  const zoom = async (page: Page) => Number((await visor(page).getByTitle('Tamaño real (1)').textContent())!.replace(/\D/g, ''));
 
-describe('interfaz web: responsive y capturas', () => {
-  it.each([['mesa'], ['bandeja']])('en móvil de 390 px la vista %s no se desborda horizontalmente', async (vista) => {
-    const { page, ctx } = await abrir(390, `#/${vista}`, 844);
-    await esperarMesa(page);
-    const { ancho, visible } = await sinDesborde(page);
-    expect(ancho).toBeLessThanOrEqual(visible);
-    // Bajo la fila elegida aparece su anotación, no en una columna aparte.
-    await page.locator('.fila[role="option"]').nth(1).click();
-    await page.locator('.nota-en-fila').waitFor();
-    expect(await page.locator('.margen').isVisible()).toBe(false);
-    const despues = await sinDesborde(page);
-    expect(despues.ancho).toBeLessThanOrEqual(despues.visible);
-    await ctx.close();
-  });
-
-  it('la tablet de 1100 px lleva la anotación bajo la fila y no se desborda', async () => {
-    const { page, ctx } = await abrir(1100);
-    await esperarMesa(page);
-    await page.locator('.nota-en-fila').waitFor();
-    const { ancho, visible } = await sinDesborde(page);
-    expect(ancho).toBeLessThanOrEqual(visible);
-    await ctx.close();
-  });
-
-  it.runIf(capturas !== null)('toma capturas a 1440, 1100 y 390 px', async () => {
-    mkdirSync(capturas!, { recursive: true });
-    for (const [ancho, alto] of [[1440, 1100], [1100, 1000], [390, 1400]] as const) {
-      for (const vista of ['mesa', 'bandeja']) {
-        const { page, ctx } = await abrir(ancho, `#/${vista}`, alto);
-        await esperarMesa(page);
-        await page.locator('.margen .fragmento, .nota-en-fila .fragmento').first().waitFor();
-        await page.waitForTimeout(900);
-        await page.screenshot({ path: path.join(capturas!, `${vista}-${ancho}.png`) });
-        await ctx.close();
-      }
+  it('filtra por tipo y por lo que requiere atención', async () => {
+    const page = await galeria();
+    const filtros = page.getByRole('group', { name: 'Qué imágenes ver' });
+    for (const [nombre, n] of [['Todas', 10], ['Capturas', 7], ['Diagramas', 3], ['Requieren atención', 5]] as const) {
+      const boton = filtros.getByRole('button', { name: `${nombre} ${n}` });
+      await boton.click();
+      await expect.poll(() => page.locator('.miniatura').count()).toBe(n);
+      expect(await pulsado(boton)).toBe('true');
     }
+  });
+
+  it('cuando nada requiere atención lo dice', async () => {
+    const vigente = { kind: 'capture', document: 'manual-usuario', file: 'documents/manual-usuario/captures/a.png', url: '/api/asset?path=a.png', state: 'fresh', source: 'a', orphan: false, missingRecipe: false, width: 10, height: 10, usedIn: [], sourceFile: null, sourceText: null };
+    const page = await abrir('#/evidencia?ver=atencion', { antes: (p) => p.route('**/api/evidence', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ items: [vigente] }) })) });
+    await page.getByText('Ninguna imagen requiere atención: todas están vigentes y en uso.').waitFor();
+  });
+
+  it('el visor hace zoom con botones y teclado, pasa de imagen, va a pantalla completa y se cierra con Escape', async () => {
+    const page = await galeria();
+    await abrirImagen(page, 'Pantalla inicio');
+    await visor(page).waitFor();
+    await visor(page).locator('img').waitFor();
+    await expect.poll(() => visor(page).locator('img').getAttribute('style')).toContain('scale');
+    const ajuste = await zoom(page);
+
+    await visor(page).getByRole('button', { name: 'Acercar' }).click();
+    await expect.poll(() => zoom(page)).toBeGreaterThan(ajuste);
+    await page.keyboard.press('0');
+    await expect.poll(() => zoom(page)).toBe(ajuste);
+    await page.keyboard.press('+');
+    await expect.poll(() => zoom(page)).toBeGreaterThan(ajuste);
+    await page.keyboard.press('-');
+    await page.keyboard.press('-');
+    await expect.poll(() => zoom(page)).toBeLessThan(ajuste);
+    await page.keyboard.press('1');
+    await expect.poll(() => zoom(page)).toBe(100);
+
+    const nav = visor(page).getByRole('navigation', { name: 'Imágenes' });
+    await nav.getByText('1 de 10').waitFor();
+    await nav.getByRole('button', { name: 'Imagen siguiente' }).click();
+    await nav.getByText('2 de 10').waitFor();
+    await page.getByRole('dialog', { name: 'Visor: Pantalla buscar ruta' }).waitFor();
+    await page.keyboard.press('ArrowLeft');
+    await nav.getByText('1 de 10').waitFor();
+    await nav.getByRole('button', { name: 'Imagen anterior' }).click();
+    await nav.getByText('10 de 10').waitFor();
+    await page.keyboard.press('ArrowRight');
+    await nav.getByText('1 de 10').waitFor();
+
+    const completa = () => page.evaluate(() => document.fullscreenElement !== null);
+    await page.keyboard.press('f');
+    await expect.poll(completa).toBe(true);
+    await expect.poll(() => pulsado(visor(page).getByRole('button', { name: 'Pantalla completa' }))).toBe('true');
+    await page.keyboard.press('f');
+    await expect.poll(completa).toBe(false);
+
+    await page.keyboard.press('Escape');
+    await visor(page).waitFor({ state: 'detached' });
+  });
+
+  it('el detalle dice dónde aparece y cómo se genera, y permite pedir un cambio', async () => {
+    const page = await galeria();
+    await abrirImagen(page, 'Pantalla buscar ruta');
+    const detalle = visor(page).getByRole('complementary', { name: 'Detalle de la imagen' });
+    expect(await detalle.getByLabel('Comando de recaptura').textContent()).toBe('handover recapture --only buscar-ruta');
+    await detalle.getByRole('textbox', { name: 'Qué debe cambiar en la captura' }).fill('Usar datos de Arequipa.');
+    const pedido = page.waitForRequest((r) => r.url().endsWith('/api/review') && r.method() === 'POST');
+    await detalle.getByRole('button', { name: 'Pedir' }).click();
+    expect((await pedido).postDataJSON()).toMatchObject({ kind: 'edit-request', target: { document: 'manual-usuario', file: 'documents/manual-usuario/captures/buscar-ruta.png', line: null }, prompt: 'Pantalla buscar ruta: Usar datos de Arequipa.' });
+    await detalle.getByRole('listitem').filter({ hasText: 'Usar datos de Arequipa.' }).waitFor();
+
+    await detalle.getByRole('button', { name: 'Manual de usuario, línea 26' }).click();
+    await h1(page, 'Manual de usuario').waitFor();
+    expect(page.url()).toContain('en=documents');
+    await visor(page).waitFor({ state: 'detached' });
+  });
+
+  it('un diagrama muestra su fuente y se puede regenerar', async () => {
+    const page = await galeria();
+    await abrirImagen(page, 'Diagrama de despliegue');
+    const detalle = visor(page).getByRole('complementary', { name: 'Detalle de la imagen' });
+    await detalle.getByText('Desactualizada').waitFor();
+    expect(await detalle.getByLabel('Fuente del diagrama').textContent()).toContain('flowchart LR');
+    const pedido = page.waitForRequest((r) => r.url().endsWith('/api/actions') && r.method() === 'POST');
+    await detalle.getByRole('button', { name: 'Regenerar diagramas' }).click();
+    expect((await pedido).postDataJSON()).toEqual({ name: 'diagrams', args: [] });
+    await visor(page).getByRole('button', { name: 'Detalle' }).click();
+    await detalle.waitFor({ state: 'detached' });
+  });
+});
+
+describe('interfaz web: buscador', () => {
+  const dialogo = (page: Page) => page.getByRole('dialog', { name: 'Buscar en la entrega' });
+  const buscar = async (consulta: string): Promise<Page> => {
+    const page = await abrir('#/mesa');
+    await page.getByRole('region', { name: 'Camino de la entrega' }).waitFor();
+    await page.keyboard.press('Control+k');
+    await dialogo(page).getByRole('combobox').fill(consulta);
+    return page;
+  };
+
+  it('encuentra un apartado de un documento y navega a él', async () => {
+    const page = await buscar('primeros pasos');
+    await dialogo(page).getByRole('option', { name: /Primeros pasos.*Manual de usuario/ }).waitFor();
+    await page.keyboard.press('Enter');
+    await dialogo(page).waitFor({ state: 'detached' });
+    await h1(page, 'Manual de usuario').waitFor();
+    expect(page.url()).toContain('a=primeros-pasos');
+    await expect.poll(() => page.locator('.documento .resaltado').textContent()).toBe('Primeros pasos');
+  });
+
+  it('dice cuando nada coincide y se cierra con Escape', async () => {
+    const page = await buscar('zzzz');
+    await dialogo(page).getByText('Nada coincide con «zzzz».').waitFor();
+    expect(await dialogo(page).getByRole('option').count()).toBe(0);
+    await page.keyboard.press('Escape');
+    await dialogo(page).waitFor({ state: 'detached' });
+  });
+});
+
+describe('interfaz web: paneles', () => {
+  it('los anchos se cambian con el teclado sobre el separador y persisten al recargar', async () => {
+    const page = await abrir('#/expediente?doc=manual-usuario');
+    await page.locator('.documento h2').first().waitFor();
+    for (const [nombre, tecla, contenedor] of [['Ancho de la barra lateral', 'ArrowRight', '.lateral'], ['Ancho del panel', 'ArrowLeft', '.panel']] as const) {
+      const tirador = page.getByRole('separator', { name: nombre });
+      const antes = Number(await tirador.getAttribute('aria-valuenow'));
+      const anchoAntes = (await page.locator(contenedor).boundingBox())!.width;
+      await tirador.press(tecla);
+      await expect.poll(() => tirador.getAttribute('aria-valuenow')).toBe(String(antes + 16));
+      await expect.poll(async () => (await page.locator(contenedor).boundingBox())!.width).toBeGreaterThan(anchoAntes);
+      await page.reload();
+      await page.locator('.documento h2').first().waitFor();
+      expect(await tirador.getAttribute('aria-valuenow')).toBe(String(antes + 16));
+    }
+  });
+
+  it('la barra lateral se pliega, conserva los nombres de sus enlaces y lo recuerda', async () => {
+    const page = await abrir('#/mesa');
+    const secciones = page.getByRole('navigation', { name: 'Secciones' });
+    const ancho = async () => (await page.locator('.lateral').boundingBox())!.width;
+    await page.getByRole('navigation', { name: 'Documentos' }).waitFor();
+    await page.getByRole('button', { name: 'Plegar la barra lateral' }).click();
+    await expect.poll(ancho).toBeLessThan(80);
+    expect(await page.getByRole('navigation', { name: 'Documentos' }).count()).toBe(0);
+    expect(await page.getByRole('separator', { name: 'Ancho de la barra lateral' }).count()).toBe(0);
+    await page.reload();
+    await page.getByRole('button', { name: 'Desplegar la barra lateral' }).waitFor();
+    await secciones.getByRole('link', { name: 'Datos y licencias' }).click();
+    await h1(page, 'Datos y licencias').waitFor();
+    await page.getByRole('button', { name: 'Desplegar la barra lateral' }).click();
+    await expect.poll(ancho).toBeGreaterThan(180);
+  });
+});
+
+describe('interfaz web: datos y licencias', () => {
+  const lista = (page: Page, nombre: string) => page.getByRole('listbox', { name: nombre });
+  const detalle = (page: Page) => page.getByRole('complementary', { name: 'Detalle de la fila' });
+  const datos = async (opciones?: Opciones): Promise<Page> => {
+    const page = await abrir('#/datos', opciones);
+    await lista(page, 'Dependencias').getByRole('option').first().waitFor();
+    return page;
+  };
+
+  it('muestra las tres secciones, filtra por atención y busca por nombre', async () => {
+    const page = await datos();
+    for (const t of ['Dependencias', 'Esquema', 'API']) await page.getByRole('heading', { level: 2, name: new RegExp(`^${t}`) }).waitFor();
+    const filas = lista(page, 'Dependencias').getByRole('option');
+    expect(await filas.count()).toBe(4);
+    await page.getByRole('button', { name: 'Todas', exact: true }).click();
+    await expect.poll(() => filas.count()).toBe(38);
+    await page.getByLabel('Buscar por nombre').fill('fastify');
+    await expect.poll(() => filas.count()).toBe(1);
+  });
+
+  it('una licencia sin leer explica cómo registrarla y el propósito se guarda con If-Match', async () => {
+    const page = await datos();
+    const filas = lista(page, 'Dependencias').getByRole('option');
+    await filas.filter({ hasText: '@arequipa/geoid' }).click();
+    await detalle(page).getByText('bajo licenses').waitFor();
+    await filas.filter({ hasText: 'maplibre-gl' }).click();
+    await detalle(page).getByLabel('Propósito').fill('Dibuja el mapa de rutas.');
+    const pedido = page.waitForRequest((r) => r.method() === 'PATCH');
+    await detalle(page).getByRole('button', { name: 'Guardar', exact: true }).click();
+    const req = await pedido;
+    expect(req.headers()['if-match']).toBe('"n0"');
+    expect(req.postDataJSON()).toEqual({ key: 'maplibre-gl@4.7.1', field: 'purpose', value: 'Dibuja el mapa de rutas.' });
+    await page.getByRole('status').filter({ hasText: 'Quedó en notes/dependencies.yaml' }).waitFor();
+    await expect.poll(() => filas.count()).toBe(3);
+  });
+
+  it('si las notas cambiaron afuera conserva lo escrito y ofrece cargar la versión actual', async () => {
+    const page = await datos({ tolerar: /status of 409/ });
+    await lista(page, 'Dependencias').getByRole('option').filter({ hasText: 'maplibre-gl' }).click();
+    const campo = detalle(page).getByLabel('Propósito');
+    await campo.fill('Mi texto a medias');
+    await fetch(`${base}api/notes/dependencies`, { method: 'PATCH', headers: { 'If-Match': '"n0"' }, body: JSON.stringify({ key: 'supercluster@8.0.1', field: 'purpose', value: 'Agrupa puntos.' }) });
+    await detalle(page).getByRole('button', { name: 'Guardar', exact: true }).click();
+    await detalle(page).getByRole('alert').filter({ hasText: 'cambió mientras editabas' }).waitFor();
+    expect(await campo.inputValue()).toBe('Mi texto a medias');
+    await detalle(page).getByRole('button', { name: 'Cargar la versión actual y descartar mis cambios' }).click();
+    await expect.poll(() => campo.inputValue()).toBe('');
+  });
+});
+
+describe('interfaz web: hallazgos y pruebas', () => {
+  const detalle = (page: Page) => page.getByRole('complementary', { name: 'Detalle' });
+  const hallazgos = (page: Page) => page.getByRole('listbox', { name: 'Hallazgos' }).getByRole('option');
+  const abrirHallazgos = async (opciones?: Opciones): Promise<Page> => {
+    const page = await abrir('#/hallazgos', opciones);
+    await hallazgos(page).first().waitFor();
+    return page;
+  };
+
+  it('ordena por gravedad y muestra la corrección y las pruebas con su procedencia', async () => {
+    const page = await abrirHallazgos();
+    expect(await hallazgos(page).locator('.id').allTextContents()).toEqual(['H-001', 'H-002', 'H-004', 'H-003', 'H-005', 'H-006']);
+    await page.getByText('Corregido en 4f2a1c9, incluido en la entrega').waitFor();
+    await page.getByText('Corregido en b7c3e19, no está en la entrega').waitFor();
+    await page.getByText('1128 de 1128 pasaron').waitFor();
+    await page.getByText('Ejecutada por el kit').waitFor();
+    await page.getByText('Importada a mano').waitFor();
+    await page.getByRole('option').filter({ hasText: 'Web (playwright)' }).click();
+    await detalle(page).getByText('guarda una ruta con tres puntos').waitFor();
+  });
+
+  it('edita con If-Match y un commit mal escrito muestra el mensaje del servidor', async () => {
+    const page = await abrirHallazgos({ tolerar: /status of 400/ });
+    await hallazgos(page).filter({ hasText: 'H-003' }).click();
+    const commit = detalle(page).getByLabel('Commit de la corrección');
+    await commit.fill('zzz');
+    await detalle(page).getByRole('button', { name: 'Guardar cambios' }).click();
+    await detalle(page).getByRole('alert').filter({ hasText: 'no es un hash de commit válido' }).waitFor();
+    expect(await commit.inputValue()).toBe('zzz');
+    await commit.fill('abc1234');
+    await detalle(page).getByLabel('Estado').selectOption('fixed');
+    const pedido = page.waitForRequest((r) => r.method() === 'PATCH');
+    await detalle(page).getByRole('button', { name: 'Guardar cambios' }).click();
+    const req = await pedido;
+    expect(req.headers()['if-match']).toBeTruthy();
+    expect(req.postDataJSON()).toEqual({ status: 'fixed', fixCommit: 'abc1234' });
+    await detalle(page).getByText('Cambios guardados en findings.yaml.').waitFor();
+  });
+
+  it('si el archivo cambió afuera conserva lo escrito y ofrece cargar la versión actual', async () => {
+    const page = await abrirHallazgos({ tolerar: /status of 409/ });
+    const nota = detalle(page).getByLabel('Nota', { exact: true });
+    await nota.fill('Mi nota a medias');
+    const { etag } = (await (await fetch(`${base}api/findings`)).json()) as { etag: string };
+    await fetch(`${base}api/findings/H-001`, { method: 'PATCH', headers: { 'If-Match': `"${etag}"` }, body: JSON.stringify({ note: 'Nota de otra persona' }) });
+    await detalle(page).getByRole('button', { name: 'Guardar cambios' }).click();
+    await detalle(page).getByRole('alert').filter({ hasText: 'findings.yaml cambió mientras editabas.' }).waitFor();
+    expect(await nota.inputValue()).toBe('Mi nota a medias');
+    await detalle(page).getByRole('button', { name: 'Cargar la versión actual y descartar mis cambios' }).click();
+    await expect.poll(() => nota.inputValue()).toBe('Nota de otra persona');
+  });
+});
+
+describe('interfaz web: aceptación', () => {
+  const marcar = (page: Page, caso: string, resultado: string) => page.getByRole('group', { name: `Resultado de ${caso}` }).getByRole('button', { name: resultado, exact: true });
+  const acta = async (opciones?: Opciones): Promise<Page> => {
+    const page = await abrir('#/acta', opciones);
+    await page.getByText('4 de 8 ejecutados, 1 de 5 críticos conformes').waitFor();
+    return page;
+  };
+
+  it('marca un resultado con un clic, registra la observación y la promueve a hallazgo', async () => {
+    const page = await acta();
+    expect(await page.getByRole('listbox').getByRole('option').evaluateAll((f) => f.map((x) => x.getAttribute('data-id')))).toEqual(['PA-004', 'PA-005', 'PA-006', 'PA-007']);
+    await marcar(page, 'PA-005', 'Conforme').click();
+    await page.getByText('5 de 8 ejecutados, 2 de 5 críticos conformes').waitFor();
+    await marcar(page, 'PA-006', 'No conforme').click();
+    const form = page.getByRole('form', { name: 'Observación de PA-006' });
+    await form.getByLabel('Qué ocurrió').fill('Aparece la acción Aprobar');
+    await form.getByRole('button', { name: 'Registrar observación' }).click();
+    await page.getByText('OBS-002').waitFor();
+    await page.getByRole('button', { name: 'Registrar como hallazgo' }).click();
+    await page.getByText('Registrada como hallazgo H-007').waitFor();
+    await page.getByText(/No se cumple el criterio de aceptación/).waitFor();
+    await page.getByText('Falta el domicilio del cliente').waitFor();
+  });
+
+  it('guarda los datos de un caso', async () => {
+    const page = await acta();
+    await page.getByRole('listbox').getByRole('option').filter({ hasText: 'PA-004' }).click();
+    const form = page.getByRole('form', { name: 'Registro de PA-004' });
+    await form.getByLabel('Resultado real obtenido').fill('Lista solo ese cliente.');
+    await form.getByLabel('Probador').fill('Ana Pérez');
+    const pedido = page.waitForRequest((r) => r.method() === 'PATCH' && r.url().endsWith('/cases/PA-004'));
+    await form.getByRole('button', { name: 'Guardar datos del caso' }).click();
+    expect((await pedido).postDataJSON()).toMatchObject({ actual: 'Lista solo ese cliente.', tester: 'Ana Pérez' });
+    await expect.poll(() => form.getByRole('button', { name: 'Guardar datos del caso' }).isDisabled()).toBe(true);
+  });
+
+  it('si acceptance.yaml cambió afuera deshace la marca y lo avisa', async () => {
+    const page = await acta({ tolerar: /status of 409/ });
+    await fetch(`${base}api/acceptance/cases/PA-007`, { method: 'PATCH', body: JSON.stringify({ result: 'pass' }) });
+    await marcar(page, 'PA-005', 'Conforme').click();
+    await page.getByRole('alert').filter({ hasText: 'acceptance.yaml cambió mientras trabajabas' }).waitFor();
+    await expect.poll(() => pulsado(marcar(page, 'PA-005', 'Conforme'))).toBe('false');
+    await page.getByText('5 de 8 ejecutados, 2 de 5 críticos conformes').waitFor();
+  });
+
+  it('la trazabilidad muestra lo que falta y lleva al caso', async () => {
+    const page = await acta();
+    const traza = page.getByRole('region', { name: /^Trazabilidad/ });
+    await traza.getByText('Acceso y sesión').waitFor();
+    await traza.getByText('[por confirmar]').waitFor();
+    await traza.getByText(/La característica CP-02 lista el caso "PA-009"/).waitFor();
+    await traza.getByText(/Agrega PA-009 a la sección 5/).waitFor();
+    await traza.getByRole('button', { name: 'PA-001' }).click();
+    await page.getByRole('option', { selected: true }).filter({ hasText: 'PA-001' }).waitFor();
+  });
+});
+
+// Cada pantalla y lo que indica que ya está pintada.
+const PANTALLAS: Array<[string, string, (page: Page) => Locator]> = [
+  ['entrega', '#/mesa', (p) => p.locator('canvas.tapa-pdf.lista').first()],
+  ['resolver', '#/bandeja', (p) => p.locator('[role="option"]').first()],
+  ['hallazgos', '#/hallazgos', (p) => p.locator('[role="option"]').first()],
+  ['datos', '#/datos', (p) => p.locator('[role="option"]').first()],
+  ['imagenes', '#/evidencia', (p) => p.locator('.miniatura img').first()],
+  ['aceptacion', '#/acta', (p) => p.getByRole('region', { name: /^Trazabilidad/ })],
+  ['lector', '#/expediente?doc=manual-usuario', (p) => p.locator('.documento h2').first()],
+  ['pdf', '#/expediente?doc=manual-usuario&ver=pdf', (p) => p.locator('.pagina-pdf canvas').first()],
+];
+
+/** Contenedores que se desplazan de lado cuando su contenido no cabe (la página en sí no se mueve: cada hoja tiene su scroll). */
+const desbordes = (page: Page) =>
+  page.evaluate(() =>
+    [document.documentElement, ...document.querySelectorAll<HTMLElement>('.hoja, .inicio, .panel-cuerpo, .paginas, .visor-detalle')]
+      .filter((e) => e.scrollWidth > e.clientWidth)
+      .map((e) => `${e.className || e.tagName}: ${e.scrollWidth} > ${e.clientWidth}`),
+  );
+
+describe('interfaz web: responsive y tema oscuro', () => {
+  const casos = [false, true].flatMap((oscuro) => [390, 768, 1024, 1440, 1920].map((ancho) => [ancho, oscuro ? 'oscuro' : 'claro', oscuro] as const));
+
+  it.each(casos)('a %i px en tema %s ninguna pantalla se desborda ni deja errores', async (ancho, tema, oscuro) => {
+    const alto = ancho < 500 ? 844 : 900;
+    const foto = async (page: Page, nombre: string) => {
+      if (!capturas) return;
+      mkdirSync(capturas, { recursive: true });
+      await page.screenshot({ path: path.join(capturas, `${nombre}-${ancho}-${tema}.png`) });
+    };
+    const page = await abrir('#/mesa', { ancho, alto, oscuro });
+    const fallos: string[] = [];
+    for (const [nombre, hash, lista] of PANTALLAS) {
+      await page.evaluate((h) => { window.location.hash = h; }, hash);
+      await lista(page).waitFor({ state: 'attached' });
+      fallos.push(...(await desbordes(page)).map((d) => `${nombre}: ${d}`));
+      await foto(page, nombre);
+    }
+    expect(await page.evaluate(() => matchMedia('(prefers-color-scheme: dark)').matches)).toBe(oscuro);
+    const inicio = await abrir('?vacio#/', { ancho, alto, oscuro });
+    await inicio.getByRole('button', { name: /^Crear el paquete/ }).waitFor();
+    fallos.push(...(await desbordes(inicio)).map((d) => `inicio: ${d}`));
+    await foto(inicio, 'inicio');
+    expect(fallos).toEqual([]);
+  });
+
+  it('en móvil el menú abre, navega y se cierra, y el detalle va bajo la fila', async () => {
+    const page = await abrir('#/mesa', { ancho: 390, alto: 844 });
+    const abrirMenu = page.getByRole('button', { name: 'Abrir el menú' });
+    const secciones = page.getByRole('navigation', { name: 'Secciones' });
+    await page.getByRole('region', { name: 'Camino de la entrega' }).waitFor();
+    expect(await secciones.count()).toBe(0);
+
+    await abrirMenu.click();
+    expect(await abrirMenu.getAttribute('aria-expanded')).toBe('true');
+    await secciones.getByRole('link', { name: /^Por resolver/ }).click();
+    await h1(page, 'Por resolver').waitFor();
+    await secciones.waitFor({ state: 'detached' });
+
+    await abrirMenu.click();
+    await page.getByRole('button', { name: 'Cerrar el menú' }).click();
+    await secciones.waitFor({ state: 'detached' });
+    await abrirMenu.click();
+    await secciones.waitFor();
+    // El atajo se instala justo después de pintar el menú: se insiste hasta que lo atiende.
+    await expect.poll(async () => {
+      await page.keyboard.press('Escape');
+      return secciones.count();
+    }).toBe(0);
+    await abrirMenu.click();
+    await page.mouse.click(375, 400); // fuera del cajón
+    await secciones.waitFor({ state: 'detached' });
+
+    expect(await page.getByRole('complementary').count()).toBe(0);
+    await page.getByRole('listbox').getByRole('option').nth(1).click();
+    await page.locator('.detalle-en-fila').getByRole('textbox', { name: 'Escribe el dato que falta' }).waitFor();
+    expect(await desbordes(page)).toEqual([]);
   });
 });
