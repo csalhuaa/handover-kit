@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import YAML from 'yaml';
 import { z } from 'zod';
-import type { BlockNode } from './manual/parse.js';
+import type { BlockNode, InlineNode } from './manual/parse.js';
 import type {
   AcceptanceCase,
   AcceptanceObservation,
@@ -146,23 +146,140 @@ const PRIORITY_RE = /^\*{0,2}(Critical|Cr[ií]tic[oa]|Normal)\b\*{0,2}\s*[.:]?\*
 const STEPS_HEADER_RE = /^(pasos|steps)$/i;
 const EXPECTED_HEADER_RE = /^(resultado esperado|expected result)$/i;
 const TRACE_HEADER_RE = /^(trazabilidad|traceability)\b/i;
+/** A case written as a heading: "PA-001 — Title" (hyphen, dash or colon). */
+const CASE_HEADING_RE = /^\**(PA-\d{3,})\**(?:\s*[-\u2013\u2014:]\s*(.*))?$/;
 
-function scanSection5Tables(blocks: BlockNode[]): Array<{ def: CaseDef; traceability: string | null }> {
-  const rows: Array<{ def: CaseDef; traceability: string | null }> = [];
+type CaseField = 'priority' | 'traceability' | 'preconditions' | 'steps' | 'expected' | 'objective';
+
+const FIELD_LABELS: Record<string, CaseField> = {
+  prioridad: 'priority',
+  priority: 'priority',
+  trazabilidad: 'traceability',
+  traceability: 'traceability',
+  precondiciones: 'preconditions',
+  preconditions: 'preconditions',
+  pasos: 'steps',
+  steps: 'steps',
+  'resultado esperado': 'expected',
+  'expected result': 'expected',
+  objetivo: 'objective',
+  objective: 'objective',
+};
+
+type Fields = Partial<Record<CaseField, string[]>>;
+
+interface ScannedCase {
+  def: CaseDef;
+  traceability: string | null;
+}
+
+const plainText = (inlines: InlineNode[]): string => inlines.map((n) => n.text).join('').trim();
+
+/** "**Label:** value" at the start of a list item; null when it has no bold label. */
+function labelledItem(inlines: InlineNode[]): { label: string; value: string } | null {
+  const [first, ...rest] = inlines;
+  if (first?.type !== 'bold') return null;
+  let label = first.text.trim();
+  let value = plainText(rest);
+  if (label.endsWith(':')) label = label.slice(0, -1);
+  else if (value.startsWith(':')) value = value.slice(1).trim();
+  else return null;
+  return { label: label.trim().toLowerCase(), value };
+}
+
+/** Copies the fields collected under a case heading into the same model a table row produces. */
+function fillCase(target: ScannedCase, fields: Fields): void {
+  const value = (field: CaseField, separator: string): string | null => fields[field]?.join(separator).trim() || null;
+  const priority = PRIORITY_RE.exec(value('priority', ' ') ?? '');
+  target.def.critical = priority ? /^\*{0,2}(Cr|Critical)/i.test(priority[0]) : false;
+  target.def.objective ||= value('objective', ' ') ?? '';
+  // One step per line, numbered like a table cell ("1. ... 2. ...").
+  target.def.steps = value('steps', '\n');
+  target.def.expected = value('expected', ' ');
+  target.traceability = value('traceability', ' ');
+}
+
+/** Cases of section 5, written as table rows or as one heading per case with a list of fields. */
+function scanSection5(blocks: BlockNode[]): ScannedCase[] {
+  const found: ScannedCase[] = [];
   const seen = new Set<string>();
   let inSection = false;
   let group = '';
+
+  // The case opened by the last case heading, while its fields are being read.
+  let open: { target: ScannedCase; fields: Fields } | null = null;
+  let field: CaseField | null = null;
+  let numberedSteps = false;
+  /** Source line where a wrapped continuation of the last list item would be. */
+  let nextLine = 0;
+  const close = () => {
+    if (open) fillCase(open.target, open.fields);
+    open = null;
+    field = null;
+  };
+  const append = (text: string) => {
+    if (open && field && text) (open.fields[field] ??= []).push(text);
+  };
+
   for (const block of blocks) {
     if (block.type === 'heading') {
+      close();
       if (block.level === 2) {
         inSection = SECTION_5_RE.test(block.text.trim());
         group = block.text.trim();
-      } else if (inSection) {
+        continue;
+      }
+      if (!inSection) continue;
+      const match = CASE_HEADING_RE.exec(block.text.trim());
+      if (!match) {
         group = block.text.trim();
+        continue;
+      }
+      const id = match[1];
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const objective = (match[2] ?? '').replace(/\*\*/g, '').trim();
+      const target: ScannedCase = {
+        def: { id, group, objective, critical: false, steps: null, expected: null },
+        traceability: null,
+      };
+      found.push(target);
+      open = { target, fields: {} };
+      numberedSteps = false;
+      continue;
+    }
+    if (!inSection) continue;
+
+    if (open && block.type === 'list_item') {
+      nextLine = block.line + 1;
+      const labelled = block.level === 0 ? labelledItem(block.inlines) : null;
+      const text = plainText(block.inlines);
+      if (labelled) {
+        field = FIELD_LABELS[labelled.label] ?? null;
+        append(labelled.value);
+      } else if (field !== 'steps') {
+        append(text);
+      } else if (block.ordered) {
+        numberedSteps = true;
+        append(`${block.number}. ${text}`);
+      } else {
+        // Under numbered steps a bullet is a detail of the step above; a bulleted list is numbered like them.
+        append(numberedSteps ? `- ${text}` : `${(open.fields.steps?.length ?? 0) + 1}. ${text}`);
       }
       continue;
     }
-    if (!inSection || block.type !== 'table') continue;
+    if (open && block.type === 'paragraph' && block.line === nextLine) {
+      // A wrapped line belongs to the item above it, not to a line of its own.
+      const lines = field ? open.fields[field] : undefined;
+      if (lines?.length) lines[lines.length - 1] += ` ${plainText(block.inlines)}`;
+      else append(plainText(block.inlines));
+      continue;
+    }
+    if (open && block.type === 'code_block') {
+      append(block.lines.join(' ').trim());
+      continue;
+    }
+    if (block.type !== 'table') continue;
     const headers = block.headers.map((h) => h.raw.trim());
     const stepsIdx = headers.findIndex((h) => STEPS_HEADER_RE.test(h));
     const expectedIdx = headers.findIndex((h) => EXPECTED_HEADER_RE.test(h));
@@ -178,7 +295,7 @@ function scanSection5Tables(blocks: BlockNode[]): Array<{ def: CaseDef; traceabi
         const value = idx >= 0 ? (row[idx]?.raw ?? '').trim() : '';
         return value || null;
       };
-      rows.push({
+      found.push({
         def: {
           id,
           group,
@@ -191,15 +308,17 @@ function scanSection5Tables(blocks: BlockNode[]): Array<{ def: CaseDef; traceabi
       });
     }
   }
-  return rows;
+  close();
+  return found;
 }
 
 /**
- * Cases of the document: rows of the tables under section 5 whose first cell is a PA-### identifier.
+ * Cases of the document: rows of the tables under section 5 whose first cell is a PA-### identifier,
+ * and level 3/4 headings of that section that start with a PA-### identifier.
  * `blocks` are the blocks of the resolved document (variables expanded).
  */
 export function extractAcceptanceCases(blocks: BlockNode[]): CaseDef[] {
-  return scanSection5Tables(blocks).map((r) => r.def);
+  return scanSection5(blocks).map((r) => r.def);
 }
 
 /**
@@ -207,7 +326,7 @@ export function extractAcceptanceCases(blocks: BlockNode[]): CaseDef[] {
  * when preserving `{{ref:manual-usuario#anchor}}` tokens matters).
  */
 export function extractCaseTraceability(blocks: BlockNode[]): CaseTraceDef[] {
-  return scanSection5Tables(blocks).map((r) => ({ ...r.def, traceability: r.traceability }));
+  return scanSection5(blocks).map((r) => ({ ...r.def, traceability: r.traceability }));
 }
 
 // ---------------------------------------------------------------------------

@@ -217,6 +217,35 @@ observations:
     expect(matrix.features.find((f) => f.id === 'CP-01')?.coverage).toBe('failed');
   });
 
+  it('reads cases written as headings with the same result as table rows, without trace issues', async () => {
+    // Same cases as BASE_PA, one heading per case instead of one table row.
+    const [head, table] = BASE_PA.split('Tabla: Casos de prueba\n');
+    const asHeadings = table
+      .trim()
+      .split('\n')
+      .slice(2)
+      .map((line) => {
+        const [id, objective, trace, pre, steps, expected] = line.split('|').slice(1, -1).map((c) => c.trim());
+        const [priority, title] = objective.split(/\.\s+/, 2);
+        return `#### ${id} — ${title}\n\n- **Prioridad:** ${priority}\n- **Trazabilidad:** ${trace}\n- **Precondiciones:** ${pre}\n- **Pasos:**\n  ${steps}\n- **Resultado esperado:** ${expected}\n`;
+      })
+      .join('\n');
+    const acceptance = 'cases:\n  PA-001: { result: pass }\n  PA-002: { result: na }\n  PA-005: { result: fail }\n';
+    const fromTable = makePackage({ paDoc: BASE_PA, acceptance });
+    const fromHeadings = makePackage({ paDoc: head + asHeadings, acceptance });
+
+    const matrix = buildTraceability(loadPackage(fromHeadings));
+    expect(matrix).toEqual(buildTraceability(loadPackage(fromTable)));
+    expect(matrix.cases.map((c) => c.id)).toEqual(['PA-001', 'PA-002', 'PA-003', 'PA-004', 'PA-005']);
+
+    const rows = (dir: string) => tableByCaption(prepareDoc(dir, 'pruebas-aceptacion').parsed.blocks, 'Matriz de trazabilidad').rows;
+    expect(rows(fromHeadings)).toEqual(rows(fromTable));
+
+    const { issues } = await checkPackage({ pkg: loadPackage(fromHeadings) });
+    expect(issues.filter((i) => i.code === 'trace-case-missing')).toEqual([]);
+    expect(issues.filter((i) => i.code === 'trace-feature-untested').map((i) => i.message)).toEqual([expect.stringContaining('CP-04')]);
+  });
+
   it('detects missing case, orphan case, and inconsistent back-reference plus missing manual anchor', () => {
     const doc = `# Plan
 

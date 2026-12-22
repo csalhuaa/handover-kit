@@ -124,6 +124,94 @@ describe('extractAcceptanceCases', () => {
   });
 });
 
+const AS_HEADINGS = `# Plan de aceptación
+# X
+
+## 5. Casos de prueba
+
+### 5.1 Grupo A
+
+#### PA-001 — Explorar inicio
+
+- **Prioridad:** Crítico
+- **Trazabilidad:** CP-01 · {{ref:manual-usuario#acceso}}
+- **Precondiciones:** Sesión cerrada.
+- **Pasos:**
+  1. Abra la aplicación
+     y espere.
+  2. Revise la pantalla:
+    - el buscador
+- **Resultado esperado:** Se muestran los datos
+  sin cierres.
+
+#### PA-002 - Guion
+
+- **Prioridad**: Normal
+- **Pasos:**
+  - Abrir
+  - Cerrar
+
+Comentario suelto que no es parte del caso.
+
+#### PA-003: Sin campos
+
+### 5.2 Grupo B
+
+#### PA-004 – Raya corta
+
+- **Priority:** **Critical**
+- **Steps:** Tap \`Save\`.
+- **Expected result:** Saved
+- **Notas:** esto no es el resultado.
+
+Tabla: Casos en tabla
+| ID | Objetivo y prioridad | Trazabilidad | Pasos | Resultado esperado |
+|---|---|---|---|---|
+| PA-001 | Normal. Repetido. | CP-09 | 1. No. | No |
+| PA-005 | Crítico. En tabla. | CP-02 | 1. Sí. | Sí |
+
+## 6. Registro de ejecución
+
+#### PA-099 — Fuera de la sección 5
+`;
+
+describe('extractAcceptanceCases with one heading per case', () => {
+  const cases = extractAcceptanceCases(parseManual(AS_HEADINGS).blocks);
+
+  it('reads both forms, keeps the first of a repeated id and ignores headings outside section 5', () => {
+    expect(cases.map((c) => c.id)).toEqual(['PA-001', 'PA-002', 'PA-003', 'PA-004', 'PA-005']);
+    expect(cases[0]).toEqual({
+      id: 'PA-001',
+      group: '5.1 Grupo A',
+      objective: 'Explorar inicio',
+      critical: true,
+      steps: '1. Abra la aplicación y espere.\n2. Revise la pantalla:\n- el buscador',
+      expected: 'Se muestran los datos sin cierres.',
+    });
+    expect(cases[4]).toMatchObject({ group: '5.2 Grupo B', objective: 'En tabla.', critical: true });
+  });
+
+  it('tolerates missing fields and reads English labels', () => {
+    expect(cases[1]).toMatchObject({ objective: 'Guion', critical: false, steps: '1. Abrir\n2. Cerrar', expected: null });
+    expect(cases[2]).toEqual({ id: 'PA-003', group: '5.1 Grupo A', objective: 'Sin campos', critical: false, steps: null, expected: null });
+    expect(cases[3]).toMatchObject({ group: '5.2 Grupo B', critical: true, steps: 'Tap Save.', expected: 'Saved' });
+  });
+
+  it('fills the execution log and the summary blocks', () => {
+    const dir = makePackage({ acceptance: 'cases:\n  PA-001: { result: pass }\n' });
+    fs.writeFileSync(
+      path.join(dir, 'documents', 'pruebas-aceptacion', 'manual.md'),
+      `${AS_HEADINGS}\n## 7. Registro\n\n[[REGISTRO_ACEPTACION]]\n\n## 8. Resumen\n\n[[RESUMEN_ACEPTACION]]\n`,
+    );
+    const prepared = prepare(dir);
+    expect(prepared.acceptanceCases).toHaveLength(5);
+    expect(tableByCaption(prepared.parsed.blocks, 'Registro de ejecución de los casos de prueba').rows.map((r) => r[0])).toEqual([
+      'PA-001', 'PA-002', 'PA-003', 'PA-004', 'PA-005',
+    ]);
+    expect(tableByCaption(prepared.parsed.blocks, 'Resumen de resultados de aceptación').rows.slice(0, 2).map((r) => r[1])).toEqual(['5', '3']);
+  });
+});
+
 describe('acceptance.yaml and view', () => {
   it('loads a missing file as empty and rejects invalid content', () => {
     const dir = makePackage();
