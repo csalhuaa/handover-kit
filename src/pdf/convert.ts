@@ -31,7 +31,12 @@ export interface PdfConvertDeps {
   engine?: PdfEngine;
   dockerImage?: string;
   detectDocker?: () => Promise<boolean>;
-  runDocker?: (image: string, docxPath: string, pdfPath: string, timeoutMs: number) => Promise<void>;
+  runDocker?: (
+    image: string,
+    docxPath: string,
+    pdfPath: string,
+    timeoutMs: number,
+  ) => Promise<void | { fieldsUpdated: boolean }>;
   timeoutMs?: number;
   detectWord?: () => Promise<boolean>;
   runWordCom?: (docxPath: string, pdfPath: string, timeoutMs: number) => Promise<void>;
@@ -401,26 +406,69 @@ export async function detectDockerAvailable(): Promise<boolean> {
   }
 }
 
+export type DockerPdfMode = 'uno' | 'plain';
+
+export interface DockerExecResult {
+  stdout?: string;
+  stderr?: string;
+}
+
+export type DockerExec = (
+  file: string,
+  args: string[],
+  options: { timeout: number; windowsHide: boolean },
+) => Promise<DockerExecResult>;
+
+const defaultDockerExec: DockerExec = async (file, args, options) => {
+  const { stdout, stderr } = await execFileAsync(file, args, options);
+  return { stdout: String(stdout ?? ''), stderr: String(stderr ?? '') };
+};
+
+export const DOCKER_PDF_SCRIPT = [
+  'if [ -f /handover-scripts/lo_update_export.py ] && command -v python3 >/dev/null 2>&1 && python3 -c "import uno" >/dev/null 2>&1; then',
+  '  echo HANDOVER_PDF_MODE=uno',
+  '  soffice --headless --invisible --norestore --nologo --nodefault "--accept=pipe,name=$1;urp;StarOffice.ComponentContext" -env:UserInstallation=file:///tmp/lo-profile &',
+  '  SOFFICE_PID=$!',
+  '  python3 /handover-scripts/lo_update_export.py "$1" /data/input.docx /data/input.pdf',
+  '  RC=$?',
+  '  kill "$SOFFICE_PID" 2>/dev/null || true',
+  '  wait "$SOFFICE_PID" 2>/dev/null || true',
+  '  exit "$RC"',
+  'fi',
+  'echo HANDOVER_PDF_MODE=plain',
+  'exec soffice --headless --convert-to pdf --outdir /data /data/input.docx',
+].join('\n');
+
+export function parseDockerPdfMode(stdout: string): DockerPdfMode {
+  const match = /^HANDOVER_PDF_MODE=(uno|plain)\r?$/m.exec(stdout);
+  return match?.[1] === 'uno' ? 'uno' : 'plain';
+}
+
 /**
  * Convierte con LibreOffice dentro de un contenedor efímero (--rm, nombre único).
- * Solo monta un directorio temporal con una copia del .docx; no toca otros contenedores.
+ * Solo monta un directorio temporal con una copia del .docx y, en solo lectura, el script UNO;
+ * no toca otros contenedores.
  */
 export async function runDockerConversion(
   image: string,
   docxPath: string,
   pdfPath: string,
   timeoutMs: number = DEFAULT_TIMEOUT_MS,
-): Promise<void> {
+  exec: DockerExec = defaultDockerExec,
+  scriptPath: string | null = locateUpdateScript(),
+): Promise<{ fieldsUpdated: boolean }> {
   const workDir = await fs.mkdtemp(path.join(os.tmpdir(), 'handover-pdf-docker-'));
   const containerName = `handover-pdf-${crypto.randomBytes(6).toString('hex')}`;
+  const pipeName = `handover_${crypto.randomBytes(6).toString('hex')}`;
   // If the CLI is interrupted, remove this run's own container (only by its unique name).
   const unhookContainer = onProcessExit(() => {
     spawnSync('docker', ['rm', '-f', containerName], { stdio: 'ignore', windowsHide: true, timeout: 20_000 });
   });
   try {
     await fs.copyFile(docxPath, path.join(workDir, 'input.docx'));
+    let stdout = '';
     try {
-      await execFileAsync(
+      const result = await exec(
         'docker',
         [
           'run',
@@ -429,23 +477,23 @@ export async function runDockerConversion(
           containerName,
           '-v',
           `${workDir}:/data`,
+          ...(scriptPath ? ['-v', `${path.dirname(scriptPath)}:/handover-scripts:ro`] : []),
           '-e',
           'HOME=/tmp',
           '--entrypoint',
-          'soffice',
+          'sh',
           image,
-          '--headless',
-          '--convert-to',
-          'pdf',
-          '--outdir',
-          '/data',
-          '/data/input.docx',
+          '-c',
+          DOCKER_PDF_SCRIPT,
+          'handover',
+          pipeName,
         ],
         { timeout: timeoutMs, windowsHide: true },
       );
+      stdout = String(result?.stdout ?? '');
     } catch (err) {
       // Si expiró el tiempo, el contenedor propio puede seguir vivo: se elimina solo por su nombre.
-      await execFileAsync('docker', ['rm', '-f', containerName], {
+      await exec('docker', ['rm', '-f', containerName], {
         timeout: DETECT_TIMEOUT_MS,
         windowsHide: true,
       }).catch(() => undefined);
@@ -456,6 +504,7 @@ export async function runDockerConversion(
       throw new Error(`Docker conversion completed without producing expected PDF at "${generated}".`);
     }
     await fs.copyFile(generated, pdfPath);
+    return { fieldsUpdated: parseDockerPdfMode(stdout) === 'uno' };
   } finally {
     unhookContainer();
     await fs.rm(workDir, { recursive: true, force: true });
@@ -549,11 +598,19 @@ export async function convertDocxToPdf(
     };
   }
   if (engine === 'docker' && dockerImage && (await detectDocker())) {
-    await runDocker(dockerImage, resolvedDocx, resolvedPdf, timeoutMs);
+    const dockerResult = await runDocker(dockerImage, resolvedDocx, resolvedPdf, timeoutMs);
+    const fieldsUpdated = dockerResult?.fieldsUpdated ?? false;
+    if (fieldsUpdated) {
+      return {
+        method: 'docker',
+        fieldsUpdated: true,
+        message: `PDF generated with LibreOffice in Docker (${dockerImage}) (fields and indexes updated).`,
+      };
+    }
     return {
       method: 'docker',
       fieldsUpdated: false,
-      message: `PDF generated with LibreOffice in Docker (${dockerImage}). Fields may not be updated.`,
+      message: `PDF generated with LibreOffice in Docker (${dockerImage}). Warning: Word fields and indexes may not be updated; the image lacks python3-uno.`,
     };
   }
 

@@ -679,14 +679,16 @@ const PDF_MESSAGES: Record<Locale, Record<PdfConversionMethod, string>> = {
     word: 'PDF generado con Microsoft Word (campos e índices actualizados).',
     libreoffice:
       'PDF generado con LibreOffice. Aviso: los índices y campos de Word pueden no haberse actualizado; abra el .docx en Microsoft Word y actualice los campos si es necesario.',
-    docker: 'PDF generado con LibreOffice en Docker. Aviso: los índices y campos de Word pueden no haberse actualizado.',
+    docker:
+      'PDF generado con LibreOffice en Docker. Aviso: los índices y campos de Word pueden no haberse actualizado; la imagen no tiene python3-uno.',
     none: 'No hay motor PDF disponible (Microsoft Word, LibreOffice o Docker). Solo se generó el .docx. Para obtener PDF: instale LibreOffice o Word, o active pdf.engine: docker en handover.yaml.',
   },
   en: {
     word: 'PDF generated with Microsoft Word (fields and indexes updated).',
     libreoffice:
       'PDF generated with LibreOffice. Warning: tables of contents, figures, and Word fields may not be updated; open the .docx in Microsoft Word to refresh fields if needed.',
-    docker: 'PDF generated with LibreOffice in Docker. Warning: Word fields and indexes may not be updated.',
+    docker:
+      'PDF generated with LibreOffice in Docker. Warning: Word fields and indexes may not be updated; the image lacks python3-uno.',
     none: 'No PDF engine available (Microsoft Word, LibreOffice or Docker). Only the .docx was generated. To get PDFs: install LibreOffice or Word, or set pdf.engine: docker in handover.yaml.',
   },
 };
@@ -1459,7 +1461,13 @@ const STRINGS: Record<Locale, I18nStrings> = {
       buildSuccess: (outPath, { chapters, figures, tables, callouts }) =>
         `Generado ${outPath} (${chapters} capítulos, ${figures} figuras, ${tables} tablas, ${callouts} avisos)`,
       pdfResult: (method, fieldsUpdated) =>
-        `[PDF:${method}] ${method === 'libreoffice' && fieldsUpdated ? 'PDF generado con LibreOffice (campos e índices actualizados).' : PDF_MESSAGES.es[method]}`,
+        `[PDF:${method}] ${
+          fieldsUpdated && method === 'libreoffice'
+            ? 'PDF generado con LibreOffice (campos e índices actualizados).'
+            : fieldsUpdated && method === 'docker'
+              ? 'PDF generado con LibreOffice en Docker (campos e índices actualizados).'
+              : PDF_MESSAGES.es[method]
+        }`,
       recaptureMissingBaseUrl: (configFile = 'handover.yaml') =>
         `Falta app.baseUrl (o app.android para recetas Android) en ${configFile}. Defina la configuración de la aplicación antes de ejecutar recapture.`,
       recaptureMissingAndroid: (configFile = 'handover.yaml') =>
@@ -2402,7 +2410,13 @@ Comandos:
       buildSuccess: (outPath, { chapters, figures, tables, callouts }) =>
         `Built ${outPath} (${chapters} chapters, ${figures} figures, ${tables} tables, ${callouts} callouts)`,
       pdfResult: (method, fieldsUpdated) =>
-        `[PDF:${method}] ${method === 'libreoffice' && fieldsUpdated ? 'PDF generated with LibreOffice (fields and indexes updated).' : PDF_MESSAGES.en[method]}`,
+        `[PDF:${method}] ${
+          fieldsUpdated && method === 'libreoffice'
+            ? 'PDF generated with LibreOffice (fields and indexes updated).'
+            : fieldsUpdated && method === 'docker'
+              ? 'PDF generated with LibreOffice in Docker (fields and indexes updated).'
+              : PDF_MESSAGES.en[method]
+        }`,
       recaptureMissingBaseUrl: (configFile = 'handover.yaml') =>
         `Missing app.baseUrl (or app.android for Android recipes) in ${configFile}. Set the application configuration before running recapture.`,
       recaptureMissingAndroid: (configFile = 'handover.yaml') =>

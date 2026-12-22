@@ -499,7 +499,7 @@ Guarde el SBOM generado en una carpeta ignorada por git (`build/`, `target/`) pa
 | Linux | sí | no | sí (`apt install libreoffice-writer python3-uno`) | sí (`pdf.engine: docker`) |
 | macOS | sí | no | sí (`brew install --cask libreoffice`) | sí (`pdf.engine: docker`) |
 
-Sin ningún motor de PDF, `handover build` genera igualmente el `.docx`, termina con éxito e imprime cómo obtener el PDF. `handover check --final` exige el PDF de cada documento (`pdf-missing`) salvo con `pdf.engine: none`. `pdf.engine: docker` exige `pdf.image`: no hay imagen oficial de LibreOffice, así que indica una en la que tu organización confíe y que tenga `soffice` en el PATH. `handover doctor` muestra qué hay disponible.
+Sin ningún motor de PDF, `handover build` genera igualmente el `.docx`, termina con éxito e imprime cómo obtener el PDF. `handover check --final` exige el PDF de cada documento (`pdf-missing`) salvo con `pdf.engine: none`. `pdf.engine: docker` exige `pdf.image`: no hay imagen oficial de LibreOffice, así que indica una en la que tu organización confíe y que tenga `soffice` en el PATH (para actualizar índices y números de página, usa una con `python3-uno`, por ejemplo una imagen basada en Debian con `libreoffice` y `python3-uno`). `handover doctor` muestra qué hay disponible.
 
 ## Herramientas opcionales
 
