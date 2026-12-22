@@ -132,6 +132,12 @@ Tabla: Características a probar y condiciones de prueba
 
 Las características que quedan fuera de esta ejecución se consignan en el alcance (sección 1.2).
 
+### 4.1 Matriz de trazabilidad
+
+<!-- guía: Este bloque genera automáticamente la matriz de trazabilidad a partir de las características CP-xx de esta sección, los casos PA-### de la sección 5, las referencias al manual de usuario y los resultados de acceptance.yaml. No edite la tabla a mano. -->
+
+[[TRAZABILIDAD]]
+
 ## 5. Casos de prueba de aceptación
 
 <!-- guía: Derive cada caso directamente de los procedimientos del manual de usuario ({{docs.manual-usuario.code}}), nunca invente flujos que no estén implementados ni documentados. Cada caso tiene identificador, objetivo, prioridad, trazabilidad hacia una característica de la sección 4 o un apartado del manual, precondiciones, datos de entrada, pasos y resultado esperado. El resultado real y el estado se registran en la sección 6, no aquí. Use identificadores correlativos PA-001, PA-002, PA-003... y repita el patrón de subsección y tabla para cada rol o módulo del sistema. Indique en la columna «Objetivo y referencia» el ancla o título del apartado del manual de usuario, sin usar números de página fijos. -->

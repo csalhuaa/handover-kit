@@ -48,6 +48,7 @@ import {
   type ApiNotes,
 } from './api.js';
 import { ACCEPTANCE_FILENAME, acceptancePath, buildAcceptanceView, loadAcceptance, type CaseDef } from './acceptance.js';
+import { buildTraceability } from './traceability.js';
 import { loadDocumentSource, prepareDocument, type DocumentSource } from './document.js';
 import { checkFacts } from './facts-check.js';
 import { FACTS_BLOCK_NAMES } from './facts-blocks.js';
@@ -917,6 +918,71 @@ function inspectAcceptance(
   return issues;
 }
 
+/** Traceability matrix checks between sections 4 and 5 and manual-usuario (rules trace-*). */
+function inspectTraceability(
+  pkg: LoadedPackage,
+  doc: ResolvedDocument,
+  source: DocumentSource,
+  final: boolean,
+  locale: Locale,
+): CheckIssue[] {
+  const matrix = buildTraceability(pkg, { sourceMarkdown: source.markdown });
+  if (!matrix.hasFeatures || matrix.isTemplate) return [];
+
+  const c = getStrings(locale).check;
+  const issues: CheckIssue[] = [];
+  const file = source.files[0];
+  const base = { area: doc.type, file } as const;
+
+  for (const inc of matrix.inconsistencies) {
+    if (inc.kind === 'case-missing' && inc.featureId && inc.caseId) {
+      issues.push({
+        ...base,
+        code: 'trace-case-missing',
+        level: 'error',
+        message: c.traceCaseMissing(inc.featureId, inc.caseId),
+      });
+    } else if (inc.kind === 'case-orphan' && inc.caseId) {
+      issues.push({
+        ...base,
+        code: 'trace-case-orphan',
+        level: 'warning',
+        message: c.traceCaseOrphan(inc.caseId),
+      });
+    } else if (inc.kind === 'inconsistent' && inc.featureId && inc.caseId) {
+      issues.push({
+        ...base,
+        code: 'trace-inconsistent',
+        level: 'warning',
+        message: c.traceInconsistent(inc.caseId, inc.featureId),
+      });
+    }
+  }
+
+  for (const f of matrix.features) {
+    if (f.coverage === 'untested') {
+      issues.push({
+        ...base,
+        code: 'trace-feature-untested',
+        level: 'warning',
+        message: c.traceFeatureUntested(f.id),
+      });
+    }
+  }
+
+  for (const missing of matrix.missingManualRefs) {
+    const where = [missing.featureId, missing.caseId].filter(Boolean).join(' / ') || doc.type;
+    issues.push({
+      ...base,
+      code: 'trace-manual-ref-missing',
+      level: final ? 'error' : 'warning',
+      message: c.traceManualRefMissing(missing.ref.raw, where),
+    });
+  }
+
+  return issues;
+}
+
 export async function checkPackage(options: CheckPackageOptions): Promise<CheckResult> {
   const { pkg, final = false } = options;
   const locale = pkg.config.locale;
@@ -1589,6 +1655,7 @@ export async function checkPackage(options: CheckPackageOptions): Promise<CheckR
     // Rule 12: acceptance.yaml against the cases of the acceptance document
     if (pkg.mode === 'manifest' && doc.type === 'pruebas-aceptacion') {
       issues.push(...inspectAcceptance(pkg, doc, prepared.acceptanceCases, final, locale));
+      issues.push(...inspectTraceability(pkg, doc, source, final, locale));
     }
 
     // Rule 6a: rendered diagram images must match their sources (.mmd/.drawio)

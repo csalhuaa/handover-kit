@@ -231,6 +231,10 @@ export interface BlocksStrings {
     summaryCaption: string;
     summaryHeaders: [string, string];
     summaryRows: { total: string; critical: string; pass: string; fail: string; na: string; pending: string };
+    traceCaption: string;
+    traceHeaders: [string, string, string, string, string];
+    traceManualMissing: string;
+    traceResult: (counts: { total: number; pass: number; fail: number; na: number; pending: number }) => string;
   };
   defaultClientRole: string;
   taxIdLabel: string;
@@ -357,6 +361,11 @@ export interface CheckStrings {
   acceptancePending: (pending: number, total: number) => string;
   acceptanceCriticalFailed: (ids: string[]) => string;
   acceptanceCriticalObservation: (ids: string[]) => string;
+  traceCaseMissing: (featureId: string, caseId: string) => string;
+  traceCaseOrphan: (caseId: string) => string;
+  traceInconsistent: (caseId: string, featureId: string) => string;
+  traceFeatureUntested: (featureId: string) => string;
+  traceManualRefMissing: (ref: string, where: string) => string;
 }
 
 export interface CliStrings {
@@ -974,6 +983,17 @@ const STRINGS: Record<Locale, I18nStrings> = {
           na: 'No aplica',
           pending: 'Sin ejecutar',
         },
+        traceCaption: 'Matriz de trazabilidad',
+        traceHeaders: ['Característica', 'Casos', 'Apartado del manual', 'Resultado', 'Hallazgos'],
+        traceManualMissing: '[por confirmar]',
+        traceResult: ({ total, pass, fail, na, pending }) => {
+          if (total === 0 || pending === total) return 'Sin ejecutar';
+          const base = `${pass} de ${total} conforme${pass === 1 && total === 1 ? '' : 's'}`;
+          const extras: string[] = [];
+          if (fail > 0) extras.push(`${fail} no conforme${fail === 1 ? '' : 's'}`);
+          if (na > 0) extras.push(`${na} no aplica`);
+          return extras.length > 0 ? `${base} (${extras.join(', ')})` : base;
+        },
       },
       defaultClientRole: 'Representante del cliente',
       taxIdLabel: 'ID fiscal',
@@ -1144,6 +1164,16 @@ const STRINGS: Record<Locale, I18nStrings> = {
         `Casos críticos de aceptación no conformes: ${ids.join(', ')}. Corrija el sistema y repita la prueba antes de la entrega final.`,
       acceptanceCriticalObservation: (ids) =>
         `Observaciones críticas de aceptación abiertas: ${ids.join(', ')}. Ciérrelas (estado resuelto) antes de la entrega final.`,
+      traceCaseMissing: (featureId, caseId) =>
+        `La característica ${featureId} lista el caso "${caseId}", que no existe en la sección 5 del documento de pruebas de aceptación.`,
+      traceCaseOrphan: (caseId) =>
+        `El caso "${caseId}" de la sección 5 no está listado por ninguna característica CP-xx de la sección 4.`,
+      traceInconsistent: (caseId, featureId) =>
+        `La trazabilidad del caso "${caseId}" nombra ${featureId}, pero ${featureId} no lista a "${caseId}" en la sección 4.`,
+      traceFeatureUntested: (featureId) =>
+        `La característica ${featureId} no tiene casos de prueba asociados en la sección 4.`,
+      traceManualRefMissing: (ref, where) =>
+        `La referencia al manual "${ref}" (${where}) no coincide con ningún encabezado de manual-usuario.`,
     },
     layout: {
       pageLabel: (n) => `página ${n}`,
@@ -1917,6 +1947,17 @@ Comandos:
           na: 'Not applicable',
           pending: 'Not executed',
         },
+        traceCaption: 'Traceability matrix',
+        traceHeaders: ['Feature', 'Cases', 'Manual section', 'Result', 'Findings'],
+        traceManualMissing: '[to confirm]',
+        traceResult: ({ total, pass, fail, na, pending }) => {
+          if (total === 0 || pending === total) return 'Not executed';
+          const base = `${pass} of ${total} passed`;
+          const extras: string[] = [];
+          if (fail > 0) extras.push(`${fail} failed`);
+          if (na > 0) extras.push(`${na} N/A`);
+          return extras.length > 0 ? `${base} (${extras.join(', ')})` : base;
+        },
       },
       defaultClientRole: 'Client representative',
       taxIdLabel: 'Tax ID',
@@ -2087,6 +2128,16 @@ Comandos:
         `Critical acceptance cases not accepted: ${ids.join(', ')}. Fix the system and repeat the test before the final delivery.`,
       acceptanceCriticalObservation: (ids) =>
         `Open critical acceptance observations: ${ids.join(', ')}. Close them (status resolved) before the final delivery.`,
+      traceCaseMissing: (featureId, caseId) =>
+        `Feature ${featureId} lists case "${caseId}", which does not exist in section 5 of the acceptance tests document.`,
+      traceCaseOrphan: (caseId) =>
+        `Case "${caseId}" in section 5 is not listed by any CP-xx feature in section 4.`,
+      traceInconsistent: (caseId, featureId) =>
+        `Case "${caseId}" references ${featureId} in Traceability, but ${featureId} does not list "${caseId}" back in section 4.`,
+      traceFeatureUntested: (featureId) =>
+        `Feature ${featureId} has no test cases linked in section 4.`,
+      traceManualRefMissing: (ref, where) =>
+        `Manual reference "${ref}" (${where}) does not match any heading in manual-usuario.`,
     },
     layout: {
       pageLabel: (n) => `page ${n}`,

@@ -137,17 +137,18 @@ export interface CaseDef {
   expected: string | null;
 }
 
+export interface CaseTraceDef extends CaseDef {
+  traceability: string | null;
+}
+
 const SECTION_5_RE = /^5(?:[.)]|\s|$)/;
 const PRIORITY_RE = /^\*{0,2}(Critical|Cr[ií]tic[oa]|Normal)\b\*{0,2}\s*[.:]?\*{0,2}\s*/i;
 const STEPS_HEADER_RE = /^(pasos|steps)$/i;
 const EXPECTED_HEADER_RE = /^(resultado esperado|expected result)$/i;
+const TRACE_HEADER_RE = /^(trazabilidad|traceability)\b/i;
 
-/**
- * Cases of the document: rows of the tables under section 5 whose first cell is a PA-### identifier.
- * `blocks` are the blocks of the resolved document (variables expanded).
- */
-export function extractAcceptanceCases(blocks: BlockNode[]): CaseDef[] {
-  const cases: CaseDef[] = [];
+function scanSection5Tables(blocks: BlockNode[]): Array<{ def: CaseDef; traceability: string | null }> {
+  const rows: Array<{ def: CaseDef; traceability: string | null }> = [];
   const seen = new Set<string>();
   let inSection = false;
   let group = '';
@@ -165,6 +166,7 @@ export function extractAcceptanceCases(blocks: BlockNode[]): CaseDef[] {
     const headers = block.headers.map((h) => h.raw.trim());
     const stepsIdx = headers.findIndex((h) => STEPS_HEADER_RE.test(h));
     const expectedIdx = headers.findIndex((h) => EXPECTED_HEADER_RE.test(h));
+    const traceIdx = headers.findIndex((h) => TRACE_HEADER_RE.test(h));
     for (const row of block.rows) {
       const id = row[0]?.raw.trim() ?? '';
       if (!CASE_ID_RE.test(id) || seen.has(id)) continue;
@@ -176,17 +178,36 @@ export function extractAcceptanceCases(blocks: BlockNode[]): CaseDef[] {
         const value = idx >= 0 ? (row[idx]?.raw ?? '').trim() : '';
         return value || null;
       };
-      cases.push({
-        id,
-        group,
-        objective: priority ? rawObjective.slice(priority[0].length).trim() : rawObjective,
-        critical,
-        steps: cell(stepsIdx),
-        expected: cell(expectedIdx),
+      rows.push({
+        def: {
+          id,
+          group,
+          objective: priority ? rawObjective.slice(priority[0].length).trim() : rawObjective,
+          critical,
+          steps: cell(stepsIdx),
+          expected: cell(expectedIdx),
+        },
+        traceability: cell(traceIdx),
       });
     }
   }
-  return cases;
+  return rows;
+}
+
+/**
+ * Cases of the document: rows of the tables under section 5 whose first cell is a PA-### identifier.
+ * `blocks` are the blocks of the resolved document (variables expanded).
+ */
+export function extractAcceptanceCases(blocks: BlockNode[]): CaseDef[] {
+  return scanSection5Tables(blocks).map((r) => r.def);
+}
+
+/**
+ * Cases of section 5 together with their raw Traceability cell (call on raw parsed blocks
+ * when preserving `{{ref:manual-usuario#anchor}}` tokens matters).
+ */
+export function extractCaseTraceability(blocks: BlockNode[]): CaseTraceDef[] {
+  return scanSection5Tables(blocks).map((r) => ({ ...r.def, traceability: r.traceability }));
 }
 
 // ---------------------------------------------------------------------------
