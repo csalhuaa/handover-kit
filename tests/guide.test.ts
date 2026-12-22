@@ -72,7 +72,7 @@ describe('handover guide', () => {
 
   it('keeps the skills lean: entrega at most 8 KB, every other skill at most 6 KB', () => {
     for (const dir of fs.readdirSync(path.join(ROOT, 'skills'))) {
-      const size = fs.statSync(path.join(ROOT, 'skills', dir, 'SKILL.md')).size;
+      const size = Buffer.byteLength(fs.readFileSync(path.join(ROOT, 'skills', dir, 'SKILL.md'), 'utf8').replace(/\r\n/g, '\n'), 'utf8');
       const limit = dir === 'entrega' ? 8192 : 6144;
       expect(size, `skills/${dir}/SKILL.md is ${size} bytes`).toBeLessThanOrEqual(limit);
     }
