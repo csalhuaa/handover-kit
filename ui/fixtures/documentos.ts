@@ -37,12 +37,18 @@ const LINT_USUARIO: DocumentView['lint'] = [
   { line: 120, file: 'documents/manual-usuario/manual.md', rule: 'broken-ref', severity: 'warning', message: 'La referencia a #seccion-que-no-existe no apunta a ningún título.' },
 ];
 
+/** Marca cada bloque con su origen (`data-src`), como hace el servidor: una línea nueva cada 2 desde la 10. */
+function conOrigen(html: string, archivo: string): string {
+  let linea = 8;
+  return html.replace(/<(h[234]|p|li|tr|figure|aside|pre)(?=[ >])/g, (_m, tag: string) => `<${tag} data-src="${archivo}:${(linea += 2)}"`);
+}
+
 export function documento(tipo: string, state: StateResponse): DocumentView | null {
   const f = state.folios.find((x) => x.type === tipo);
   if (!f) return null;
   const esUsuario = tipo === 'manual-usuario';
-  const html = esUsuario ? MANUAL_USUARIO : generico(f.title);
-  const outline = [...html.matchAll(/<h([234]) id="([^"]+)">([^<]+)<\/h\1>/g)].map((m) => ({ level: Number(m[1]) as 2 | 3 | 4, text: m[3], anchor: m[2] }));
+  const html = conOrigen(esUsuario ? MANUAL_USUARIO : generico(f.title), `documents/${tipo}/${esUsuario ? 'manual.md' : '01-contenido.md'}`);
+  const outline = [...html.matchAll(/<h([234])[^>]* id="([^"]+)">([^<]+)<\/h\1>/g)].map((m) => ({ level: Number(m[1]) as 2 | 3 | 4, text: m[3], anchor: m[2] }));
   return {
     type: f.type,
     code: f.code,

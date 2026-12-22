@@ -101,6 +101,12 @@ export function postReview(body: NewReviewRequest): Promise<ReviewItem> {
   return request('/api/review', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 }
 
+/** Comentarios y notas de revisión de un documento; acepta la lista suelta o `{ items }`. */
+export async function getReviews(documento: string): Promise<ReviewItem[]> {
+  const r = await request<ReviewItem[] | { items: ReviewItem[] }>(`/api/review?document=${encodeURIComponent(documento)}`);
+  return Array.isArray(r) ? r : r.items;
+}
+
 export function postAction(name: string, args: string[]): Promise<ActionStart> {
   return request('/api/actions', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, args }) });
 }
