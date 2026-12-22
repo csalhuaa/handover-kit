@@ -480,6 +480,25 @@ describe('facts: changes', () => {
     expect(facts(repoDir, pkgDir, { sourceCommit: to }).changes).toMatchObject({ fromSource: 'none', uncertain: true });
   });
 
+  it('cuts a long [[CAMBIOS]] list at max= (default 60) with a closing row', () => {
+    const { repoDir, pkgDir } = makeRepo();
+    for (let i = 0; i < 64; i++) commit(repoDir, `feat: change ${i}`, `f${i}.txt`);
+    const to = git(repoDir, 'rev-parse', 'HEAD');
+    const d = facts(repoDir, pkgDir, { sourceCommit: to, previousCommit: 'root' });
+    const def = renderFactsBlock('CAMBIOS', undefined, d, 'es', '[[CAMBIOS]]')!;
+    if (!def.ok) throw new Error(def.error);
+    // 65 commits (64 + init): 60 rows plus the closing row.
+    expect(def.table.rows).toHaveLength(61);
+    expect(def.table.rows[60][1]).toBe(`y 5 cambios más; lista completa: git log ${to.slice(0, 7)}`);
+    const five = renderFactsBlock('CHANGES', 'max=5', d, 'en', '[[CHANGES max=5]]')!;
+    if (!five.ok) throw new Error(five.error);
+    expect(five.table.rows).toHaveLength(6);
+    expect(five.table.rows[5][1]).toBe(`and 60 more changes; full list: git log ${to.slice(0, 7)}`);
+    const all = renderFactsBlock('CAMBIOS', 'max=200', d, 'es', '[[CAMBIOS max=200]]')!;
+    expect(all.ok && all.table.rows).toHaveLength(65);
+    expect(renderFactsBlock('CAMBIOS', 'max=0', d, 'es', 'x')).toMatchObject({ ok: false });
+  });
+
   it('lists commits between delivery.previousCommit and source.commit grouped by type', () => {
     const { repoDir, pkgDir } = makeRepo();
     const prev = git(repoDir, 'rev-parse', 'HEAD');

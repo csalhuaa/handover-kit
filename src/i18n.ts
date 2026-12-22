@@ -20,6 +20,7 @@ export interface LintStrings {
   messages: {
     invalidConfig: (details: string) => string;
     missingImage: (imgPath: string) => string;
+  diagramTooDense: (file: string, kind: 'flowchart' | 'er', count: number, max: number) => string;
     missingLogo: (logoPath: string, configFile?: string) => string;
     tableMissingCaption: () => string;
     procedureMissingBlocks: (heading: string, missing: string[]) => string;
@@ -1160,6 +1161,8 @@ const STRINGS: Record<Locale, I18nStrings> = {
         invalidConfig: (details) => `Configuración inválida: ${details}`,
         missingImage: (imgPath) =>
           `Imagen referenciada no existe: "${imgPath}". Verifique la ruta o ejecute "handover recapture".`,
+        diagramTooDense: (file, kind, count, max) =>
+          `El diagrama ${file} tiene ${count} ${kind === 'er' ? 'entidades' : 'nodos'} (máximo recomendado ${max}): en A4 vertical queda ilegible. Divídalo en varios diagramas de unos 5 nodos.`,
         missingLogo: (logoPath, configFile = 'handover.config.yaml') =>
           `El logo configurado no existe: "${logoPath}". Verifique brand.logo en ${configFile}.`,
         tableMissingCaption: () =>
@@ -2063,6 +2066,8 @@ Comandos:
         invalidConfig: (details) => `Invalid configuration: ${details}`,
         missingImage: (imgPath) =>
           `Referenced image does not exist: "${imgPath}". Check the path or run "handover recapture".`,
+        diagramTooDense: (file, kind, count, max) =>
+          `Diagram ${file} has ${count} ${kind === 'er' ? 'entities' : 'nodes'} (recommended maximum ${max}): it is unreadable on portrait A4. Split it into several diagrams of about 5 nodes.`,
         missingLogo: (logoPath, configFile = 'handover.config.yaml') =>
           `Configured logo does not exist: "${logoPath}". Check brand.logo in ${configFile}.`,
         tableMissingCaption: () =>

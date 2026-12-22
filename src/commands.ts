@@ -127,6 +127,26 @@ const DEFAULT_IO: CliIo = {
 
 const DEFAULT_DIR = 'docs/handover';
 
+/**
+ * Package directory used when --dir is not given: the nearest folder walking up from the current one that
+ * has a handover.yaml itself (running from inside docs/handover) or holds docs/handover/handover.yaml
+ * (running from the repository root or a subfolder); `docs/handover` when none is found.
+ */
+export function defaultPackageDir(startDir: string = process.cwd()): string {
+  let current = path.resolve(startDir);
+  for (;;) {
+    const candidates = [current, path.join(current, DEFAULT_DIR)];
+    for (const candidate of candidates) {
+      if (fs.existsSync(path.join(candidate, 'handover.yaml'))) {
+        return path.relative(path.resolve(startDir), candidate) || '.';
+      }
+    }
+    const parent = path.dirname(current);
+    if (parent === current) return DEFAULT_DIR;
+    current = parent;
+  }
+}
+
 const EXAMPLE_LOGIN_RECIPE = `// Receta especial de inicio de sesión para handover recapture.
 // Firma requerida: export async function login(page, { user, password })
 // Las credenciales llegan desde las variables de entorno definidas en handover.yaml.
@@ -251,7 +271,8 @@ function parseDirOnlyArgs(
   locale: Locale,
 ): { dir: string; help: boolean } {
   const cli = getStrings(locale).cli;
-  let dir = DEFAULT_DIR;
+  // init creates the package: it never relocates to a handover.yaml found elsewhere.
+  let dir = command === 'init' ? DEFAULT_DIR : defaultPackageDir();
   let help = false;
 
   for (let i = 0; i < args.length; i++) {
@@ -288,7 +309,7 @@ function parseNewArgs(
   chapterPageBreak?: boolean;
 } {
   const cli = getStrings(locale).cli;
-  let dir = DEFAULT_DIR;
+  let dir = defaultPackageDir();
   let type: string | undefined;
   let help = false;
   const custom: { id?: string; title?: string; code?: string; chapterPageBreak?: boolean } = {};
@@ -350,7 +371,7 @@ function parseBuildArgs(
   const cli = getStrings(locale).cli;
   let type: string | undefined;
   let all = false;
-  let dir = DEFAULT_DIR;
+  let dir = defaultPackageDir();
   let out: string | undefined;
   let noPdf = false;
   let help = false;
@@ -399,7 +420,7 @@ function parseLintArgs(
 ): { type?: string; dir: string; refs: boolean; verbose: boolean; help: boolean } {
   const cli = getStrings(locale).cli;
   let type: string | undefined;
-  let dir = DEFAULT_DIR;
+  let dir = defaultPackageDir();
   let refs = false;
   let verbose = false;
   let help = false;
@@ -439,7 +460,7 @@ function parseRecaptureArgs(
 ): { type?: string; dir: string; only?: string; role?: string; headed: boolean; dump: boolean; help: boolean } {
   const cli = getStrings(locale).cli;
   let type: string | undefined;
-  let dir = DEFAULT_DIR;
+  let dir = defaultPackageDir();
   let only: string | undefined;
   let role: string | undefined;
   let headed = false;
@@ -498,7 +519,7 @@ function parseResultsArgs(
   locale: Locale,
 ): { subcommand?: string; name?: string; file?: string; dir: string; commit?: string; help: boolean } {
   const cli = getStrings(locale).cli;
-  let dir = DEFAULT_DIR;
+  let dir = defaultPackageDir();
   let commit: string | undefined;
   let help = false;
   const positional: string[] = [];
@@ -551,7 +572,7 @@ function parseExtractArgs(
   locale: Locale,
 ): { subcommand?: string; dir: string; spdx?: string; cyclonedx?: string; from?: string; help: boolean } {
   const cli = getStrings(locale).cli;
-  let dir = DEFAULT_DIR;
+  let dir = defaultPackageDir();
   let spdx: string | undefined;
   let cyclonedx: string | undefined;
   let from: string | undefined;
@@ -624,7 +645,7 @@ function parseSyncArgs(
   locale: Locale,
 ): { dir: string; only: string[]; skip: string[]; force: boolean; dryRun: boolean; help: boolean } {
   const cli = getStrings(locale).cli;
-  let dir = DEFAULT_DIR;
+  let dir = defaultPackageDir();
   let only: string[] = [];
   let skip: string[] = [];
   let force = false;
@@ -672,7 +693,7 @@ function parseCheckArgs(
   locale: Locale,
 ): { dir: string; final: boolean; json: boolean; brief: boolean; layout: boolean; type?: string; verbose: boolean; help: boolean } {
   const cli = getStrings(locale).cli;
-  let dir = DEFAULT_DIR;
+  let dir = defaultPackageDir();
   let final = false;
   let json = false;
   let brief = false;
@@ -1423,7 +1444,7 @@ export async function runBuild(args: string[], deps: CliDeps = {}): Promise<numb
 
 export async function runDiagrams(args: string[], deps: CliDeps = {}): Promise<number> {
   const io = deps.io ?? DEFAULT_IO;
-  let dir = DEFAULT_DIR;
+  let dir = defaultPackageDir();
   let force = false;
   let prune = false;
   let onlyType: string | undefined;
@@ -1932,7 +1953,7 @@ function parseTestArgs(
   const sep = args.indexOf('--');
   const own = sep === -1 ? args : args.slice(0, sep);
   const command = sep === -1 ? [] : args.slice(sep + 1);
-  let dir = DEFAULT_DIR;
+  let dir = defaultPackageDir();
   let report: string | undefined;
   let cwd: string | undefined;
   let allowDirty = false;
@@ -2209,7 +2230,7 @@ export async function runExtract(args: string[], deps: CliDeps = {}): Promise<nu
 export async function runSetCommit(args: string[], deps: CliDeps = {}): Promise<number> {
   const io = deps.io ?? DEFAULT_IO;
   const cli0 = getStrings('es').cli;
-  let dir = DEFAULT_DIR;
+  let dir = defaultPackageDir();
   let ref: string | undefined;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
@@ -2577,7 +2598,7 @@ function parseUiArgs(
 ): { dir: string; port: number; noOpen: boolean; help: boolean } {
   const strings = getStrings(locale);
   const cli = strings.cli;
-  let dir = DEFAULT_DIR;
+  let dir = defaultPackageDir();
   let port = 0;
   let noOpen = false;
   let help = false;
@@ -2691,7 +2712,7 @@ function parseReviewArgs(args: string[]): {
   help: boolean;
   unknown?: string;
 } {
-  let dir = DEFAULT_DIR;
+  let dir = defaultPackageDir();
   let open = false;
   let json = false;
   let help = false;

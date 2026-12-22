@@ -710,6 +710,8 @@ delivery:
     branch: main
   client:
     organization: "<Nombre de la organización>"
+    taxId: "<Identificador fiscal>"      # opcional; lo usa el acta de entrega ({{client.taxId}})
+    address: "<Domicilio legal>"         # opcional; lo usa el acta de entrega ({{client.address}})
     representative:
       name: "<Nombre del representante>"
       role: "<Cargo>"
@@ -774,6 +776,8 @@ export function buildManifestYamlFromLegacy(config: HandoverConfig): string {
     },
     client: {
       organization: config.organization,
+      taxId: '<Identificador fiscal>',
+      address: '<Domicilio legal>',
       representative: {
         name: '<Nombre del representante>',
         role: '<Cargo>',

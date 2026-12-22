@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { HandoverConfig } from '../src/config.js';
-import { lintManual } from '../src/manual/lint.js';
+import { groupNoisyWarnings, lintManual } from '../src/manual/lint.js';
 import { parseManual } from '../src/manual/parse.js';
 
 const tempDirs: string[] = [];
@@ -887,5 +887,90 @@ Tipo: consulta
     const md = `${COMPLETE_MINIMAL_ES_MANUAL}\n##### Demasiado profundo\n`;
     const result = await lintManual({ dir, config: makeConfig(), ast: parseManual(md), markdownText: md });
     expect(result.warnings.some((w) => w.code === 'heading-level-unsupported')).toBe(true);
+  });
+});
+
+describe('diagram-too-dense', () => {
+  function lintWithDiagram(source: string): Promise<Awaited<ReturnType<typeof lintManual>>> {
+    const dir = makeTempDir();
+    fs.mkdirSync(path.join(dir, 'manual-usuario', 'diagramas'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'manual-usuario', 'diagramas', 'd.mmd'), source);
+    const md = `# Manual\n\n## 1. Intro\n\n![Diagrama](diagramas/d.mmd)\n`;
+    return lintManual({ dir, config: makeConfig(), ast: parseManual(md), markdownText: md });
+  }
+
+  it('warns for a flowchart with more than 8 nodes and not for one with 5', async () => {
+    const dense = await lintWithDiagram(
+      'flowchart LR\n  A[Uno] --> B[Dos]\n  B --> C(Tres)\n  C --> D{Cuatro}\n  D --> E["Cinco (x)"]\n  E --> F\n  F --> G\n  G --> H\n  H --> I\n',
+    );
+    expect(dense.warnings.some((w) => w.code === 'diagram-too-dense' && w.message.includes('9 nodos'))).toBe(true);
+    const small = await lintWithDiagram('flowchart LR\n  A --> B & C\n  B --> D\n  C --> D\n  D --> E\n');
+    expect(small.warnings.some((w) => w.code === 'diagram-too-dense')).toBe(false);
+  });
+
+  it('warns for an ER diagram with more than 6 entities', async () => {
+    const entities = ['A', 'B', 'C', 'D', 'E', 'F', 'G'];
+    const rels = entities.slice(1).map((e, i) => `  ${entities[i]} ||--o{ ${e} : tiene`).join('\n');
+    const res = await lintWithDiagram(`erDiagram\n${rels}\n  A {\n    int id\n  }\n`);
+    expect(res.warnings.some((w) => w.code === 'diagram-too-dense' && w.message.includes('7 entidades'))).toBe(true);
+    const ok = await lintWithDiagram('erDiagram\n  A ||--o{ B : tiene\n  B ||--o{ C : tiene\n');
+    expect(ok.warnings.some((w) => w.code === 'diagram-too-dense')).toBe(false);
+  });
+});
+
+describe('groupNoisyWarnings for unresolved markers', () => {
+  const marker = (file: string, line: number) => ({
+    code: 'unresolved-marker',
+    file,
+    line,
+    message: `Marcador sin resolver: "[por confirmar]". Resuélvalo antes de la entrega.`,
+  });
+
+  it('emits one warning per document with the count and the first 5 locations across its files', () => {
+    const issues = [
+      ...[1, 2, 3].map((l) => marker('documents/manual-despliegue/01-a.md', l)),
+      ...[4, 5, 6, 7].map((l) => marker('documents/manual-despliegue/02-b.md', l)),
+      marker('documents/acta-entrega/manual.md', 9),
+    ];
+    const grouped = groupNoisyWarnings(issues, 'es');
+    expect(grouped).toHaveLength(2);
+    const doc = grouped.find((g) => g.file?.includes('manual-despliegue'))!;
+    expect(doc.message).toContain('7 marcadores sin resolver');
+    expect(doc.message).toContain('primeros 5');
+    expect(doc.message).toContain('01-a.md: línea 1');
+    expect(doc.message).toContain('02-b.md: línea 5');
+    expect(doc.message).not.toContain('línea 7');
+    // A single marker stays individual.
+    expect(grouped.some((g) => g.file === 'documents/acta-entrega/manual.md' && g.line === 9)).toBe(true);
+  });
+
+  it('never groups errors (check --final keeps one error per marker)', () => {
+    const errs = [1, 2, 3].map((l) => ({ ...marker('documents/x/manual.md', l), level: 'error' as const }));
+    expect(groupNoisyWarnings(errs, 'es')).toHaveLength(3);
+  });
+});
+
+describe('broken-reference for sections of another document', () => {
+  async function lintText(body: string) {
+    const dir = makeTempDir();
+    const md = `# Manual\n\n## 1. Intro\n\n${body}\n`;
+    return lintManual({ dir, config: makeConfig(), ast: parseManual(md), markdownText: md });
+  }
+  const broken = (res: Awaited<ReturnType<typeof lintManual>>) => res.warnings.filter((w) => w.code === 'broken-reference');
+
+  it('still flags a missing section of this document', async () => {
+    expect(broken(await lintText('Ver la sección 6.1 para el detalle.'))).toHaveLength(1);
+  });
+
+  it('skips references qualified with another document', async () => {
+    expect(broken(await lintText('Los resultados están en la sección 6.1 del informe de verificación.'))).toEqual([]);
+    expect(broken(await lintText('Según la sección 6.1 del manual de despliegue, se reinicia el servicio.'))).toEqual([]);
+    expect(broken(await lintText('Véase la sección 6.1 del documento GAF-IVF-001 para más datos.'))).toEqual([]);
+    expect(broken(await lintText('En el informe de verificación, sección 6.1, se lista la evidencia.'))).toEqual([]);
+    expect(broken(await lintText('See section 6.1 of the verification report.'))).toEqual([]);
+  });
+
+  it('does not let a qualifier in a previous sentence hide a broken reference', async () => {
+    expect(broken(await lintText('El informe de verificación está aparte. Ver la sección 6.1 para el detalle.'))).toHaveLength(1);
   });
 });

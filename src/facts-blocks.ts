@@ -41,6 +41,9 @@ export interface FactsBlockTable {
 
 export type FactsBlockResult = { ok: true; table: FactsBlockTable } | { ok: false; error: string };
 
+/** Rows of [[CAMBIOS]] above which the list is cut unless `max=` is given. */
+const DEFAULT_MAX_CHANGES = 60;
+
 const TRUE_VALUES = new Set(['si', 'sí', 'yes', 'true']);
 
 interface ParsedArgs {
@@ -63,6 +66,9 @@ const KEY_ALIASES: Record<string, string> = {
   tipos: 'types',
   types: 'types',
   archivo: 'file',
+  max: 'max',
+  maximo: 'max',
+  máximo: 'max',
   file: 'file',
 };
 
@@ -106,7 +112,7 @@ export function renderFactsBlock(
     services: ['file', 'source'],
     migrations: ['source'],
     scripts: ['kind', 'source'],
-    changes: ['types', 'source'],
+    changes: ['types', 'source', 'max'],
   };
   const args = parseArgs(rawArgs, allowedByKind[kind]);
   if (!args) return bad();
@@ -225,10 +231,19 @@ export function renderFactsBlock(
   }
   const ch = facts.changes;
   if (ch.uncertain) notices.push(b.changesNoRange(ch.reasons.join('; ')));
-  const rows = CHANGE_TYPES.filter((t) => types.includes(t)).flatMap((t) =>
+  const maxArg = args.values.get('max');
+  if (maxArg !== undefined && !/^[1-9]\d*$/.test(maxArg)) return bad();
+  const limit = maxArg !== undefined ? Number(maxArg) : DEFAULT_MAX_CHANGES;
+  const allRows = CHANGE_TYPES.filter((t) => types.includes(t)).flatMap((t) =>
     ch.commits
       .filter((c) => c.type === t)
       .map((c) => [b.type[t], c.subject, c.hash.slice(0, 7), c.prs.map((n) => `#${n}`).join(', ') || '—']),
   );
+  // A long history (typically a first delivery) is cut: the first rows plus one closing row with the rest.
+  const rows = allRows.length > limit ? allRows.slice(0, limit) : allRows;
+  if (allRows.length > limit && ch.to) {
+    const range = ch.from ? `${ch.from.slice(0, 7)}..${ch.to.slice(0, 7)}` : ch.to.slice(0, 7);
+    rows.push(['…', b.changesMore(allRows.length - limit, range), '', '']);
+  }
   return { ok: true, table: { caption: b.captions.changes, headers: b.headers.changes, rows, notices } };
 }

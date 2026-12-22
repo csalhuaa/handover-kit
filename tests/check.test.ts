@@ -773,7 +773,7 @@ describe('handover check', () => {
     expect(umLines[0]).toContain('línea 8 "[por confirmar]"');
     expect(umLines[0]).toContain('línea 9 "[por confirmar]"');
     expect(umLines[0]).toContain('línea 10 "[por confirmar]"');
-    expect(umLines[0]).not.toContain('línea 11');
+    expect(umLines[0]).toContain('línea 11 "[por confirmar]"'); // up to 5 locations are listed
     expect(groupedIo.logs[0]).toBe('0 errores, 8 avisos');
 
     // --verbose prints every individual warning

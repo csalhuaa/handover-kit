@@ -70,6 +70,12 @@ const MAX_PORTRAIT_HEIGHT_CM = 11.0;
 const COMPOSITE_GAP_CM = 0.4;
 const COVER_LOGO_WIDTH_CM = 4.0;
 const MAX_KEEP_TOGETHER_BODY_ROWS = 6;
+// A small table is only kept on one page when its estimated height is well below a page; otherwise the
+// rows flow (a table taller than a page would leave its heading and caption alone on a near-empty page).
+const MAX_KEEP_TOGETHER_HEIGHT_CM = (PAGE_HEIGHT_CM - MARGIN_TOP_CM - MARGIN_BOTTOM_CM) * 0.6;
+const TABLE_LINE_HEIGHT_CM = 0.42;
+const TABLE_ROW_PADDING_CM = 0.25;
+const TABLE_CELL_SIDE_PADDING_CM = 0.35;
 const MIN_COL_CHAR_WIDTH_CM = 0.19;
 const MIN_COL_PADDING_CM = 0.5;
 const MIN_COL_MAX_CM = 4.5;
@@ -908,6 +914,29 @@ function cellPlainText(cell: TableCellNode | undefined): string {
   return cell.inlines.map((n) => n.text).join('');
 }
 
+/** Rough rendered height of a table (header + body), from cell text length and column widths. */
+export function estimateTableHeightCm(
+  headers: TableCellNode[],
+  rows: TableCellNode[][],
+  colWidthsTwips: number[],
+): number {
+  const rowHeight = (cells: (TableCellNode | undefined)[]): number => {
+    let maxLines = 1;
+    colWidthsTwips.forEach((twips, colIdx) => {
+      const charsPerLine = Math.max(
+        1,
+        Math.floor(((twips / 567) - TABLE_CELL_SIDE_PADDING_CM) / MIN_COL_CHAR_WIDTH_CM),
+      );
+      const lines = cellPlainText(cells[colIdx])
+        .split('\n')
+        .reduce((acc, line) => acc + Math.max(1, Math.ceil(line.length / charsPerLine)), 0);
+      if (lines > maxLines) maxLines = lines;
+    });
+    return maxLines * TABLE_LINE_HEIGHT_CM + TABLE_ROW_PADDING_CM;
+  };
+  return rowHeight(headers) + rows.reduce((acc, row) => acc + rowHeight(row), 0);
+}
+
 export function computeTableColumnWidthsTwips(
   headers: TableCellNode[],
   rows: TableCellNode[][],
@@ -1001,8 +1030,11 @@ function buildTableBlock(
   const colWidthsTwips = computeTableColumnWidthsTwips(node.headers, node.rows, usableWidthCm);
   const totalWidthTwips = colWidthsTwips.reduce((acc, v) => acc + v, 0);
 
-  // Keep the whole table together only when it has <= 6 body rows; longer tables may break between rows.
-  const keepWholeTable = node.rows.length <= MAX_KEEP_TOGETHER_BODY_ROWS;
+  // Keep the whole table together only when it has <= 6 body rows and its estimated height fits comfortably
+  // on a page; longer or taller tables may break between rows (header row repeats, caption stays with it).
+  const keepWholeTable =
+    node.rows.length <= MAX_KEEP_TOGETHER_BODY_ROWS &&
+    estimateTableHeightCm(node.headers, node.rows, colWidthsTwips) <= MAX_KEEP_TOGETHER_HEIGHT_CM;
 
   const headerRow = new TableRow({
     tableHeader: true,
@@ -1351,21 +1383,15 @@ export async function renderDocx(options: RenderDocxOptions): Promise<Buffer> {
         const needsChapterBreak =
           block.level === 2 && bodyChildren.length > 0 && (chapterPageBreak || afterFrontMatter);
         if (block.level === 2) afterFrontMatter = false;
-        if (reference && needsChapterBreak) {
-          bodyChildren.push(
-            new Paragraph({
-              spacing: { before: 0, after: 0 },
-              children: [new PageBreak()],
-            }),
-          );
-        }
         const paraOpts: IParagraphOptions = {
           heading: headingLevel,
           // Explicit outline level: Word infers it from its built-in heading styles, LibreOffice
           // does not, and without it LibreOffice rebuilds the table of contents empty.
           outlineLevel: block.level - 2,
           keepNext: true,
-          ...(reference ? {} : { pageBreakBefore: needsChapterBreak }),
+          // pageBreakBefore on the heading itself (not an empty break paragraph): a break paragraph after a
+          // page that ends exactly full would produce a blank page.
+          pageBreakBefore: needsChapterBreak,
           children,
         };
         bodyChildren.push(new Paragraph(paraOpts));

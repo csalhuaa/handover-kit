@@ -18,6 +18,7 @@ export interface FactsStrings {
     incompleteEnvFile: (service: string, files: string[]) => string;
     missing: (block: string) => string;
     changesNoRange: (reason: string) => string;
+    changesMore: (count: number, range: string) => string;
     captions: { variables: string; services: string; migrations: string; scripts: string; changes: string };
     headers: {
       variables: string[];
@@ -91,6 +92,7 @@ const es: FactsStrings = {
       `[[VARIABLES]]: el servicio "${service}" usa env_file (${files.join(', ')}) que no está en el repositorio: la lista de sus variables puede estar incompleta`,
     missing: (block) => `[[${block}]] necesita data/facts.json. Ejecute "handover extract facts" (o "handover sync").`,
     changesNoRange: (reason) => `[[CAMBIOS]]: ${reason}`,
+    changesMore: (count, range) => `y ${count} cambios más; lista completa: git log ${range}`,
     captions: {
       variables: 'Variables de entorno',
       services: 'Servicios (docker compose)',
@@ -111,7 +113,7 @@ const es: FactsStrings = {
       services: '[[SERVICIOS archivo=<ruta|glob> origen=si]]',
       migrations: '[[MIGRACIONES origen=si]]',
       scripts: '[[SCRIPTS tipo=npm|make|just|task origen=si]]',
-      changes: '[[CAMBIOS tipos=feat,fix,perf,security,refactor,docs,chore,other]]',
+      changes: '[[CAMBIOS tipos=feat,fix,perf,security,refactor,docs,chore,other max=60]]',
     },
     healthcheck: { none: 'No declarado', disabled: 'Desactivado', present: 'Sí' },
     type: { feat: 'feat', fix: 'fix', perf: 'perf', security: 'security', refactor: 'refactor', docs: 'docs', chore: 'chore', other: 'otros' },
@@ -181,6 +183,7 @@ const en: FactsStrings = {
       `[[VARIABLES]]: service "${service}" uses env_file (${files.join(', ')}) which is not in the repository: its variable list may be incomplete`,
     missing: (block) => `[[${block}]] needs data/facts.json. Run "handover extract facts" (or "handover sync").`,
     changesNoRange: (reason) => `[[CHANGES]]: ${reason}`,
+    changesMore: (count, range) => `and ${count} more changes; full list: git log ${range}`,
     captions: {
       variables: 'Environment variables',
       services: 'Services (docker compose)',
@@ -201,7 +204,7 @@ const en: FactsStrings = {
       services: '[[SERVICES file=<path|glob> source=yes]]',
       migrations: '[[MIGRATIONS source=yes]]',
       scripts: '[[SCRIPTS kind=npm|make|just|task source=yes]]',
-      changes: '[[CHANGES types=feat,fix,perf,security,refactor,docs,chore,other]]',
+      changes: '[[CHANGES types=feat,fix,perf,security,refactor,docs,chore,other max=60]]',
     },
     healthcheck: { none: 'Not declared', disabled: 'Disabled', present: 'Yes' },
     type: { feat: 'feat', fix: 'fix', perf: 'perf', security: 'security', refactor: 'refactor', docs: 'docs', chore: 'chore', other: 'other' },

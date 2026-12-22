@@ -437,6 +437,77 @@ export function findTemplatePlaceholdersOnLine(lineWithoutComments: string): str
   return matches;
 }
 
+const OTHER_DOC_NOUN =
+  '(?:informe|acta|documento|reporte|gu[ií]a|notas|plan|manual\\s+(?:de|del|t[eé]cnico)|report|document|guide|notes|manual\\s+(?:of|for))';
+const OTHER_DOC_AFTER = new RegExp(`^\\s*,?\\s*(?:del|de la|de el|of the|in the)\\s+${OTHER_DOC_NOUN}`, 'i');
+const OTHER_DOC_BEFORE = new RegExp(`\\b(?:del|de la|en el|en la|of the|in the|from the)\\s+${OTHER_DOC_NOUN}`, 'i');
+const DOC_CODE = /\b[A-Z]{2,8}(?:-[A-Z0-9]{2,8})*-\d{2,}\b|\{\{\s*docs\./;
+
+/**
+ * True when the sentence around a "section 6.1" style reference names another document (a document code,
+ * "del informe", "del manual de ..."): the number then belongs to that document, not to this one.
+ */
+function refNamesOtherDocument(line: string, index: number, length: number): boolean {
+  let start = index;
+  while (start > 0 && !/[.!?]\s/.test(line.slice(start - 1, start + 1))) start--;
+  const tail = line.slice(index + length);
+  const endRel = tail.search(/[.!?](?:\s|$)/);
+  const end = endRel < 0 ? line.length : index + length + endRel;
+  const sentence = line.slice(start, end);
+  if (DOC_CODE.test(sentence)) return true;
+  if (OTHER_DOC_AFTER.test(line.slice(index + length, end))) return true;
+  return OTHER_DOC_BEFORE.test(line.slice(start, index));
+}
+
+const MAX_FLOWCHART_NODES = 8;
+const MAX_ER_ENTITIES = 6;
+
+/** Counts the nodes of a Mermaid flowchart (or the entities of an ER diagram); null when not too dense. */
+export function mermaidDensity(
+  sourcePath: string,
+): { kind: 'flowchart' | 'er'; count: number; max: number } | null {
+  let text: string;
+  try {
+    text = fs.readFileSync(sourcePath, 'utf8');
+  } catch {
+    return null;
+  }
+  const lines = text
+    .split(/\r?\n/)
+    .map((l) => l.replace(/%%.*$/, '').trim())
+    .filter(Boolean);
+  const header = lines.findIndex((l) => /^(flowchart|graph|erDiagram)\b/.test(l));
+  if (header < 0) return null;
+  const body = lines.slice(header + 1);
+  if (/^erDiagram/.test(lines[header])) {
+    const names = new Set<string>();
+    for (const l of body) {
+      const rel = /^(\S+)\s+[|}o][|o]?(?:--|\.\.)[|o]?[|o{]\s+(\S+)\s*:/.exec(l);
+      if (rel) {
+        names.add(rel[1]);
+        names.add(rel[2]);
+        continue;
+      }
+      const ent = /^(\w+)(?:\s*\[[^\]]*\])?\s*\{/.exec(l);
+      if (ent) names.add(ent[1]);
+    }
+    return names.size > MAX_ER_ENTITIES ? { kind: 'er', count: names.size, max: MAX_ER_ENTITIES } : null;
+  }
+  const ids = new Set<string>();
+  for (const raw of body) {
+    if (/^(subgraph|end|direction|classDef|class|style|linkStyle|click|accTitle|accDescr)\b/.test(raw)) continue;
+    let l = raw.replace(/"[^"]*"/g, '""').replace(/\|[^|]*\|/g, ' ');
+    let prev: string;
+    do {
+      prev = l;
+      l = l.replace(/\([^()]*\)|\[[^\[\]]*\]|\{[^{}]*\}/g, '');
+    } while (l !== prev);
+    l = l.replace(/:::[\w-]+/g, '').replace(/<?[-=.]+>?[ox]?/g, ' ');
+    for (const m of l.matchAll(/[A-Za-z_][\w]*/g)) ids.add(m[0]);
+  }
+  return ids.size > MAX_FLOWCHART_NODES ? { kind: 'flowchart', count: ids.size, max: MAX_FLOWCHART_NODES } : null;
+}
+
 export async function lintManual(options: LintManualOptions): Promise<LintResult> {
   const { dir, ast, markdownText } = options;
   const configDir = path.resolve(dir);
@@ -526,6 +597,7 @@ export async function lintManual(options: LintManualOptions): Promise<LintResult
     (b): b is Extract<BlockNode, { type: 'figure' }> => b.type === 'figure',
   );
 
+  const densityChecked = new Set<string>();
   for (const fig of figureBlocks) {
     for (const img of fig.images) {
       const resolved = resolveFigureImagePath(manualDir, img.path);
@@ -533,7 +605,20 @@ export async function lintManual(options: LintManualOptions): Promise<LintResult
       // A diagram source whose PNG is not rendered yet is not a lint error: `check` reports
       // diagram-stale and `build`/`handover diagrams` render it. Only a missing source is an error.
       const figSource = resolveFigureSourcePath(manualDir, img.path);
-      if (isDiagramSource(figSource) && (fig.generated || fs.existsSync(figSource))) continue;
+      if (isDiagramSource(figSource) && (fig.generated || fs.existsSync(figSource))) {
+        if (!fig.generated && figSource.toLowerCase().endsWith('.mmd') && !densityChecked.has(figSource)) {
+          densityChecked.add(figSource);
+          const density = mermaidDensity(figSource);
+          if (density) {
+            warnings.push({
+              code: 'diagram-too-dense',
+              ...loc(fig.line),
+              message: lintStrings.messages.diagramTooDense(img.path, density.kind, density.count, density.max),
+            });
+          }
+        }
+        continue;
+      }
       if (!fs.existsSync(resolved)) {
         errors.push({
           code: 'missing-image',
@@ -827,6 +912,7 @@ export async function lintManual(options: LintManualOptions): Promise<LintResult
     let m: RegExpExecArray | null;
     while ((m = crossRefRe.exec(withoutComments)) !== null) {
       const fullRef = m[0];
+      if (refNamesOtherDocument(withoutComments, m.index, fullRef.length)) continue;
       const kwNorm = normalizeText(m[1]);
       const numStr = m[2];
 
@@ -906,6 +992,16 @@ export async function lintManual(options: LintManualOptions): Promise<LintResult
 
 const GROUPED_WARNING_CODES = new Set(['template-placeholder', 'unresolved-marker']);
 
+/** Grouping key: unresolved markers are summed per document (all its files), template placeholders per file. */
+function groupKeyOf(issue: { code: string; file?: string }): string {
+  const file = issue.file ?? '';
+  if (issue.code === 'unresolved-marker') {
+    const m = /^(documents\/[^/]+)\//.exec(file.replace(/\\/g, '/'));
+    if (m) return `${m[1]}\0${issue.code}`;
+  }
+  return `${file}\0${issue.code}`;
+}
+
 function extractQuotedToken(message: string): string {
   const match = /: "(.+)"\. (?:Reemplácelo|Replace|Complételo|Resolve)/.exec(message);
   return match ? match[1] : message;
@@ -927,7 +1023,7 @@ export function groupNoisyWarnings<
     if (issue.level === 'error' || !GROUPED_WARNING_CODES.has(issue.code) || !issue.file) {
       continue;
     }
-    const key = `${issue.file}\0${issue.code}`;
+    const key = groupKeyOf(issue);
     const list = groups.get(key);
     if (list) {
       list.push(issue);
@@ -944,7 +1040,7 @@ export function groupNoisyWarnings<
       out.push(issue);
       continue;
     }
-    const key = `${issue.file}\0${issue.code}`;
+    const key = groupKeyOf(issue);
     const list = groups.get(key)!;
     if (list.length <= 1) {
       out.push(issue);
@@ -955,9 +1051,14 @@ export function groupNoisyWarnings<
     }
     emitted.add(key);
 
+    const isMarker = issue.code === 'unresolved-marker';
     const first3 = list
-      .slice(0, 3)
-      .map((item) => lintMessages.lineExample(item.line, extractQuotedToken(item.message)));
+      .slice(0, isMarker ? 5 : 3)
+      .map((item) => {
+        const example = lintMessages.lineExample(item.line, extractQuotedToken(item.message));
+        // A document group spans several files: say which one each marker is in.
+        return isMarker && new Set(list.map((l) => l.file)).size > 1 ? `${item.file}: ${example}` : example;
+      });
     const body =
       issue.code === 'template-placeholder'
         ? lintMessages.groupedTemplatePlaceholders(list.length, first3)

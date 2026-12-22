@@ -13,7 +13,7 @@ It is a recommended document of the package (skill `entrega`), useful when the d
 
 | Source | How it enters the document |
 |---|---|
-| Git history | `[[CAMBIOS]]` is the **raw, literal list** of commits between `delivery.previousCommit` (set it in `handover.yaml`; the last tag is used otherwise) and `delivery.source.commit`, grouped by Conventional Commit type, with PR numbers parsed from the subjects; non-conventional subjects go under «otros» untouched. Merged PRs (`gh pr list --state merged`) give titles and numbers. |
+| Git history | `[[CAMBIOS]]` is the **raw, literal list** of commits between `delivery.previousCommit` (set it in `handover.yaml`; the last tag is used otherwise) and `delivery.source.commit`, grouped by Conventional Commit type, with PR numbers parsed from the subjects; non-conventional subjects go under «otros» untouched. Lists over 60 rows are cut with a closing «y N cambios más» row (`[[CAMBIOS max=<n>]]` to adjust); in a first delivery summarize by milestones and make the block optional. Merged PRs (`gh pr list --state merged`) give titles and numbers. |
 | `findings.yaml` | Fixed findings (`[[HALLAZGOS estado=corregido]]`) and open ones as known problems (`[[HALLAZGOS estado=abierto]]`), with `{{findings.*}}`. Never copied by hand. |
 | Manifests and migrations | Component versions (`package.json` and similar), new migrations, new environment variables (diff of the example env file) for the update notes. |
 | `handover.yaml` | `{{product.version}}`, `{{source.commit}}`, `{{source.branch}}`, `{{dates.delivery}}`, contacts and related documents. |

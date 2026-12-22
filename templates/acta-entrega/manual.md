@@ -9,7 +9,7 @@ Tabla: Datos de las partes intervinientes
 | Dato | Detalle |
 |---|---|
 | Lugar y fecha de firma | <Ciudad, país> — {{dates.signature}} |
-| Cliente | **{{client.organization}}** — <Identificador fiscal y domicilio legal>. Representante: {{client.representative.name}} ({{client.representative.role}}) |
+| Cliente | **{{client.organization}}** — {{client.taxId}}, {{client.address}}. Representante: {{client.representative.name}} ({{client.representative.role}}) |
 | Equipo / proveedor | **{{provider.name}}** — <Unidad, razón social o referencia contractual; los integrantes se listan en la tabla de firmas> |
 | Aprobador designado | {{approver.name}} ({{approver.role}}) |
 

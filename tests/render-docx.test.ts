@@ -315,6 +315,29 @@ ${sixRows}
     expect(bodyRows[5][0]).not.toContain('w:keepNext');
   });
 
+  it('lets a short table with very tall rows flow instead of keeping it together', async () => {
+    const config = loadConfig(path.join(FIXTURE_DIR, 'handover.config.yaml'));
+    const long = Array.from({ length: 140 }, (_, i) => `paso${i} del caso de prueba`).join(' ');
+    const manual = parseManual(`# Manual
+## 1. Casos largos
+
+Tabla: Casos de prueba
+| ID | Descripcion |
+|---|---|
+| CP-1 | ${long} |
+| CP-2 | ${long} |
+| CP-3 | ${long} |
+`);
+    const buffer = await renderDocx({ manual, config, manualDir: MANUAL_DIR, configDir: FIXTURE_DIR });
+    const docXml = await (await JSZip.loadAsync(buffer)).file('word/document.xml')!.async('string');
+    const tbl = docXml.match(/<w:tbl>[\s\S]*?<\/w:tbl>/)![0];
+    const bodyRows = [...tbl.matchAll(/<w:tr>[\s\S]*?<\/w:tr>/g)].slice(1);
+    expect(bodyRows).toHaveLength(3);
+    for (const row of bodyRows) expect(row[0]).not.toContain('<w:keepNext/>');
+    expect(tbl).toContain('<w:tblHeader/>');
+    expect(docXml).toMatch(/Tabla[\s\S]*?<w:keepNext\/>/);
+  });
+
   it('produces valid unique Word bookmark names for hyphenated and >40-char ids and resolves bare asset names', async () => {
     const config = loadConfig(path.join(FIXTURE_DIR, 'handover.config.yaml'));
     const longA = 'seccion-con-identificador-muy-largo-para-probar-el-limite-alpha';
@@ -806,7 +829,7 @@ Tabla: Datos
     expect(docXml.match(/<w:pStyle w:val="PieRef"\/>/g) ?? []).toHaveLength(2);
   });
 
-  it('inserts explicit page breaks before chapters with referenceDoc regardless of Heading1 style', async () => {
+  it('sets pageBreakBefore on chapter headings with referenceDoc regardless of Heading1 style (no empty break paragraph)', async () => {
     const tmpDir = makeTempDir();
     const refPath = path.join(tmpDir, 'ref-breaks.docx');
     fs.writeFileSync(
@@ -853,11 +876,12 @@ Texto dos.
       chapterPageBreak: true,
     });
     const withBreaksXml = await (await JSZip.loadAsync(withBreaksBuf)).file('word/document.xml')!.async('string');
-    expect(withBreaksXml.match(/<w:br w:type="page"\/>/g) ?? []).toHaveLength(2);
+    expect(withBreaksXml.match(/<w:pageBreakBefore\/>/g) ?? []).toHaveLength(2);
+    expect(withBreaksXml).not.toContain('<w:br w:type="page"/>');
     // Headings carry an explicit outline level so LibreOffice can rebuild the table of contents.
     expect(withBreaksXml).toMatch(/<w:outlineLvl w:val="0"\/>[\s\S]*?1\. Primero/);
-    expect(withBreaksXml).toMatch(/<w:br w:type="page"\/>[\s\S]*?1\. Primero/);
-    expect(withBreaksXml).toMatch(/1\. Primero[\s\S]*?<w:br w:type="page"\/>[\s\S]*?2\. Segundo/);
+    expect(withBreaksXml).toMatch(/<w:pageBreakBefore\/>[\s\S]*?1\. Primero/);
+    expect(withBreaksXml).toMatch(/1\. Primero[\s\S]*?<w:pageBreakBefore\/>[\s\S]*?2\. Segundo/);
 
     const withoutBreaksBuf = await renderDocx({
       manual,
@@ -868,9 +892,9 @@ Texto dos.
     });
     const withoutBreaksXml = await (await JSZip.loadAsync(withoutBreaksBuf)).file('word/document.xml')!.async('string');
     // Without chapter breaks, the body still starts on a new page after the front matter (once).
-    expect(withoutBreaksXml.match(/<w:br w:type="page"\/>/g) ?? []).toHaveLength(1);
-    expect(withoutBreaksXml).toMatch(/<w:br w:type="page"\/>[\s\S]*?1\. Primero/);
-    expect(withoutBreaksXml).not.toContain('<w:pageBreakBefore/>');
+    expect(withoutBreaksXml.match(/<w:pageBreakBefore\/>/g) ?? []).toHaveLength(1);
+    expect(withoutBreaksXml).toMatch(/<w:pageBreakBefore\/>[\s\S]*?1\. Primero/);
+    expect(withoutBreaksXml).not.toContain('<w:br w:type="page"/>');
   });
 
   it('uses reference Title and TOCHeading styles without direct color or font overrides', async () => {

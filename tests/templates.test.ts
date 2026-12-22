@@ -5,6 +5,8 @@ import path from 'node:path';
 import JSZip from 'jszip';
 import { afterEach, describe, expect, it } from 'vitest';
 import { runCli, type CliIo } from '../src/commands.js';
+import { loadDocumentSource, prepareDocument } from '../src/document.js';
+import { loadPackage } from '../src/manifest.js';
 import { importTestResults } from '../src/results.js';
 
 const tempDirs: string[] = [];
@@ -101,6 +103,28 @@ describe('core document templates', () => {
     expect(lintIo.warns.filter((w) => w.includes('heading-numbering'))).toEqual([]);
   });
 
+  it('the acta-entrega template writes the client tax id and address from the manifest', async () => {
+    const dir = makeTempDir();
+    expect(await runCli(['init', '--dir', dir], { io: createCaptureIo().io })).toBe(0);
+    expect(await runCli(['new', 'acta-entrega', '--dir', dir], { io: createCaptureIo().io })).toBe(0);
+    const manual = fs.readFileSync(path.join(dir, 'documents', 'acta-entrega', 'manual.md'), 'utf8');
+    expect(manual).toContain('{{client.taxId}}');
+    expect(manual).toContain('{{client.address}}');
+    expect(manual).not.toContain('<Identificador fiscal y domicilio legal>');
+    const yaml = fs.readFileSync(path.join(dir, 'handover.yaml'), 'utf8');
+    expect(yaml).toContain('taxId:');
+    expect(yaml).toContain('address:');
+    fs.writeFileSync(
+      path.join(dir, 'handover.yaml'),
+      yaml.replace(/taxId: "[^"]*"/, 'taxId: "20123456789"').replace(/address: "[^"]*"/, 'address: "Av. Lima 123"'),
+    );
+    const pkg = loadPackage(dir);
+    const doc = pkg.documents.find((d) => d.type === 'acta-entrega')!;
+    const prepared = prepareDocument(pkg, doc, loadDocumentSource(doc.dir, doc.relDir)!, { findings: [], results: [] });
+    expect(prepared.varIssues.filter((i) => i.message.includes('client.'))).toEqual([]);
+    expect(prepared.resolvedMarkdown).toContain('20123456789, Av. Lima 123.');
+  });
+
   it('builds a full core package with findings.yaml and an imported test result using --no-pdf without errors', async () => {
     const { repoDir, commit } = initTempGitRepo();
     const pkgDir = path.join(repoDir, 'docs', 'handover');
@@ -125,6 +149,8 @@ delivery:
     branch: main
   client:
     organization: "Organización Cliente S.A."
+    taxId: "20123456789"
+    address: "Av. Lima 123"
     representative:
       name: "Representante Uno"
       role: "Gerente General"
@@ -311,6 +337,8 @@ delivery:
     branch: main
   client:
     organization: "Organización Cliente S.A."
+    taxId: "20123456789"
+    address: "Av. Lima 123"
     representative:
       name: "Representante Uno"
       role: "Gerente General"
