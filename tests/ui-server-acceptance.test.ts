@@ -351,8 +351,11 @@ describe('final check and events', () => {
     const seen: string[][] = [];
     const hub = createEventHub(packageDir, repoDir, { onChanged: (areas) => seen.push(areas) });
     try {
-      fs.writeFileSync(path.join(packageDir, 'acceptance.yaml'), 'cases: {}\n');
-      for (let i = 0; i < 20 && seen.length === 0; i++) await new Promise((r) => setTimeout(r, 200));
+      // On macOS the watcher starts a moment after watch() returns: a single early write could go unseen.
+      for (let i = 0; i < 20 && !seen.flat().includes('acceptance'); i++) {
+        if (i % 5 === 0) fs.writeFileSync(path.join(packageDir, 'acceptance.yaml'), `cases: {}\n# ${i}\n`);
+        await new Promise((r) => setTimeout(r, 200));
+      }
       expect(seen.flat()).toContain('acceptance');
     } finally {
       hub.close();
