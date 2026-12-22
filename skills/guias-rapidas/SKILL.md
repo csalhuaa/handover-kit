@@ -26,7 +26,7 @@ If the user manual does not exist or is not final, stop and say so: the guides w
 3. **What the role does (2.1):** two or three sentences from the manual, plus the single most important warning for that role (from the manual's `> **Importante:**` or `> **Atención:**` callouts).
 4. **Frequent tasks (2.2):** pick the 5 to 8 most frequent tasks of the role. Ask the user which are the most frequent if the manual does not make it obvious. Per task: 3 to 6 numbered steps, shortened from the manual's procedure, with the same labels in «comillas angulares», and one figure.
    - Reuse the manual's screenshot; do not take new ones unless the user asks, and then add its recipe in the manual first.
-   - End each task with «Dónde encontrar más» pointing to the manual title and anchor that exist (`handover lint --refs`).
+   - End each task with «Dónde encontrar más» as `{{ref:manual-usuario#<anchor>}}` (build prints number and title, and fails if the anchor does not exist).
 5. **Common problems:** at most three per role, with the exact message and the fix, from chapter 8 of the manual.
 6. Tasks shared by every role go in each guide that needs them, because the guides are separated; keep them short.
 7. Facts from the package go in as variables. Write the guides in the language of the `locale`, formal (usted) unless the client asks for "tú". Web: «pulse». Mobile: «toque».

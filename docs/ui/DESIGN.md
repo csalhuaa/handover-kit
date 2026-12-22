@@ -11,7 +11,7 @@
 Un escritorio gris con páginas blancas encima. Sobre las páginas solo hay dos colores con significado:
 
 - **Azul de bolígrafo:** lo que hace la persona (responder, comentar, la acción principal, lo elegido).
-- **Amarillo de resaltador:** lo señalado en el texto (pasajes comentados y `[por confirmar]`).
+- **Amarillo de resaltador:** lo señalado en el texto (pasajes comentados y preguntas `[por confirmar: ¿…?]`; las marcas sin pregunta van en rojo, porque las corrige el agente).
 
 Verde, rojo y ámbar quedan para el estado (vigente, error, atención) y siempre van con texto o con una forma distinta.
 

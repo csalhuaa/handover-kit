@@ -70,6 +70,7 @@ export interface FactsStrings {
     uncertainItem: string;
     blocks: string;
     notExtracted: string;
+    ambiguous: (fields: string) => string;
     stale: string;
   };
 }
@@ -161,6 +162,7 @@ const es: FactsStrings = {
     uncertainItem: '',
     blocks: 'Bloques disponibles: [[VARIABLES]] [[SERVICIOS]] [[MIGRACIONES]] [[SCRIPTS]] [[CAMBIOS]] [[ENDPOINTS]] [[ESQUEMA]] [[PRUEBAS]] [[HALLAZGOS]] [[DEPENDENCIAS]]',
     notExtracted: '(sin extraer)',
+    ambiguous: (fields) => `(ambiguo: ${fields})`,
     stale: 'AVISO: data/facts.json es de otro commit que la entrega: ejecute "handover extract facts".',
   },
 };
@@ -252,6 +254,7 @@ const en: FactsStrings = {
     uncertainItem: '',
     blocks: 'Available blocks: [[VARIABLES]] [[SERVICES]] [[MIGRATIONS]] [[SCRIPTS]] [[CHANGES]] [[ENDPOINTS]] [[SCHEMA]] [[TESTS]] [[FINDINGS]] [[DEPENDENCIES]]',
     notExtracted: '(not extracted)',
+    ambiguous: (fields) => `(ambiguous: ${fields})`,
     stale: 'WARNING: data/facts.json is from a different commit than the delivery: run "handover extract facts".',
   },
 };

@@ -26,7 +26,7 @@ export function situacion(f: FolioInfo): Situacion {
   }
   if (f.pending > 0 || f.lintWarnings > 0) {
     if (marca === 'vigente') marca = 'aviso';
-    partes.push(f.pending > 0 ? `${f.pending} por confirmar` : plural(f.lintWarnings, 'aviso', 'avisos'));
+    partes.push(f.pending > 0 ? plural(f.pending, 'pendiente', 'pendientes') : plural(f.lintWarnings, 'aviso', 'avisos'));
   }
   const largo = partes.length ? partes.join(', ') : 'Vigente';
   const corto = f.lintErrors > 0

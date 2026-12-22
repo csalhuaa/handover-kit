@@ -9,7 +9,7 @@
 
 <!-- guía: Diga para qué sirve el documento y a quién va dirigido (quien mantenga o integre el sistema). Las cantidades salen del bloque de resumen; no las escriba a mano. -->
 
-Este diccionario describe la base de datos de **{{product.name}}** v{{product.version}} en el commit {{source.commit}}: qué tablas existen, qué guarda cada columna, cómo se relacionan y qué reglas impone la propia base.
+Este diccionario describe la base de datos de **{{product.name}}** v{{product.version}} en el commit {{source.commitShort}}: qué tablas existen, qué guarda cada columna, cómo se relacionan y qué reglas impone la propia base.
 
 [[ESQUEMA resumen]]
 

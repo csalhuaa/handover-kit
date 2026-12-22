@@ -15,4 +15,4 @@ Repetitive repository facts (environment variables, compose services, scripts, m
 
 ## Documents with no skill of their own
 
-Follow their template and these rules: Every fact comes from the repository, the running application or the interview; Data from the package is cited with variables and blocks; What cannot be verified is marked `[por confirmar]`.
+Follow their template and these rules: Every fact comes from the repository, the running application or the interview; Data from the package is cited with variables and blocks; What cannot be verified is marked as `handover guide markers` says: a question for the person, or what is left to verify.

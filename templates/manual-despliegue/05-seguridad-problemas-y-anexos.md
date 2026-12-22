@@ -102,7 +102,7 @@ Tabla: Glosario de términos operativos
 Tabla: Bitácora de despliegues
 | Fecha | Entorno | Versión / commit | Responsable | Migraciones | Respaldo previo | Resultado |
 |---|---|---|---|---|---|---|
-| {{dates.delivery}} | <Entorno desplegado> | {{product.version}} ({{source.commit}}) | <Nombre de quien desplegó> | <Última migración aplicada o ninguna> | <Sí / No / N/A> | <Exitoso / Revertido / Observaciones> |
+| {{dates.delivery}} | <Entorno desplegado> | {{product.version}} ({{source.commitShort}}) | <Nombre de quien desplegó> | <Última migración aplicada o ninguna> | <Sí / No / N/A> | <Exitoso / Revertido / Observaciones> |
 
 ## Historial de versiones
 

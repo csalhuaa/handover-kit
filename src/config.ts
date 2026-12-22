@@ -89,7 +89,24 @@ export function createAppSchema(locale: Locale) {
 
 export const appSchema = createAppSchema('es');
 
+/** Validation messages in the language of the package, in words the person can act on. */
+export function useValidationLanguage(locale: Locale): void {
+  if (locale === 'en') {
+    z.config(z.locales.en());
+    return;
+  }
+  const spanish = z.locales.es().localeError;
+  z.config({
+    localeError: (issue) => {
+      if (issue.code === 'invalid_type' && issue.input === undefined) return 'Falta este dato.';
+      if (issue.code === 'too_small' && issue.origin === 'string' && issue.minimum === 1) return 'No puede quedar vacío.';
+      return spanish(issue);
+    },
+  });
+}
+
 export function createHandoverConfigSchema(locale: Locale) {
+  useValidationLanguage(locale);
   return z.object({
     locale: z.enum(['es', 'en']).default('es'),
     organization: z.string().min(1, 'organization is required'),
@@ -114,7 +131,7 @@ export class ConfigError extends Error {
     public readonly configPath: string,
     message: string,
   ) {
-    super(`Invalid config (${configPath}): ${message}`);
+    super(`${configPath}: ${message}`);
     this.name = 'ConfigError';
   }
 }

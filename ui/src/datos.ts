@@ -76,7 +76,8 @@ export function useCargaDatos(setup: SetupResponse | null): Datos {
   }, []);
 
   const plantillas = new Set(state?.folios.filter((f) => f.content === 'template').map((f) => f.type));
-  const visibles = plantillas.size ? items.filter((i) => i.owner !== 'human' || !i.document || !plantillas.has(i.document)) : items;
+  // Los huecos de un documento sin escribir no son pendientes sueltos: lo que falta es escribirlo.
+  const visibles = plantillas.size ? items.filter((i) => !i.document || !plantillas.has(i.document)) : items;
 
   return { state, items: visibles, respondido, notas: revision.items, notasEtag: revision.etag, setup, error, cargando, recargar };
 }

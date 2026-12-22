@@ -1,4 +1,5 @@
 import { SOURCE_ATTR, type DocumentLintIssue, type FolioInfo, type InboxItem, type ReviewItem } from '../../src/ui/contract';
+import { findBracketedMarkers, sameQuestion, type MarkerKind } from '../../src/markers';
 import { leerOrigen, normalizar, origenDe, type Ancla } from './anclas';
 
 /**
@@ -79,24 +80,41 @@ export function contextoDe(marca: HTMLElement): string {
   const corte = Math.max(previo.lastIndexOf('. '), previo.lastIndexOf('; '));
   let ini = corte >= 0 ? previo.slice(corte + 2) : previo;
   if (ini.length > 110) ini = `…${ini.slice(ini.indexOf(' ', ini.length - 110) + 1)}`;
-  const fin = /^\[por confirmar\][^.;]{0,40}[.;)]?/i.exec(resto)?.[0] ?? '[por confirmar]';
+  const fin = /^\[[^\]]*\][^.;]{0,40}[.;)]?/.exec(resto)?.[0] ?? marca.textContent ?? '';
   return `${ini} ${fin}`.trim();
 }
 
-const esFalta = (a: DocumentLintIssue): boolean => /\[por confirmar\]/i.test(a.message);
+const REGLAS_MARCA = new Set(['open-question', 'pending-verification', 'unresolved-marker']);
+const esMarca = (a: DocumentLintIssue): boolean => REGLAS_MARCA.has(a.rule);
+
+export interface Marca { clase: MarkerKind; /** La pregunta o lo que falta comprobar; vacío si la marca no lo dice. */ texto: string }
+export function leerMarca(el: HTMLElement): Marca {
+  const m = findBracketedMarkers(el.textContent ?? '')[0];
+  return { clase: m?.kind ?? 'unclear', texto: m?.text ?? '' };
+}
+
+/** La respuesta abierta de una marca: una pregunta vale en todo el paquete; lo demás, solo en su línea. */
+export function respuestaDe(el: HTMLElement, notas: ReviewItem[]): ReviewItem | undefined {
+  const { clase, texto } = leerMarca(el);
+  const abiertas = notas.filter((n) => n.kind === 'answer' && n.status === 'open');
+  if (clase === 'question') return abiertas.find((n) => sameQuestion(n.prompt, texto));
+  const o = origenDe(el);
+  const vecinas = findBracketedMarkers(el.closest(`[${SOURCE_ATTR}]`)?.textContent ?? '').filter((m) => m.kind === 'question');
+  return abiertas.find((n) => n.target.file === o?.file && n.target.line === o?.line && !vecinas.some((v) => sameQuestion(v.text, n.prompt)));
+}
 
 /** Todo lo señalado en la hoja, en el orden de lectura. */
-export function reunirBanderas(raiz: HTMLElement, avisos: DocumentLintIssue[], notas: ReviewItem[], anclas: Map<string, Ancla>): { banderas: Bandera[]; sinUbicar: DocumentLintIssue[] } {
-  const respuestas = new Set(notas.filter((n) => n.kind === 'answer' && n.status === 'open').map((n) => `${n.target.file}:${n.target.line}`));
+export function reunirBanderas(raiz: HTMLElement, avisos: DocumentLintIssue[], notas: ReviewItem[], anclas: Map<string, Ancla>, respuestas: ReviewItem[] = notas): { banderas: Bandera[]; sinUbicar: DocumentLintIssue[] } {
   const banderas: Bandera[] = [];
   const sinUbicar: DocumentLintIssue[] = [];
   raiz.querySelectorAll<HTMLElement>('mark.falta').forEach((el, i) => {
-    const o = origenDe(el);
-    if (o) banderas.push({ id: `f${i}`, tipo: 'falta', el, texto: contextoDe(el), hecha: respuestas.has(`${o.file}:${o.line}`) });
+    if (!origenDe(el)) return;
+    const { clase, texto } = leerMarca(el);
+    banderas.push({ id: `f${i}`, tipo: clase === 'question' ? 'falta' : 'aviso', el, texto: clase === 'question' ? texto : clase === 'verify' ? `Falta comprobar: ${texto}` : contextoDe(el), hecha: !!respuestaDe(el, respuestas) });
   });
   avisos.forEach((a, i) => {
-    // El hueco ya tiene su banderita amarilla: repetirlo como aviso no agrega nada.
-    if (esFalta(a) && a.file && a.line && bloqueEnLinea(raiz, a.file, a.line)?.querySelector('mark.falta')) return;
+    // La marca ya tiene su banderita: repetirla como aviso no agrega nada.
+    if (esMarca(a) && a.file && a.line && bloqueEnLinea(raiz, a.file, a.line)?.querySelector('mark.falta')) return;
     const el = ubicar(raiz, a);
     if (el) banderas.push({ id: `a${i}`, tipo: 'aviso', el, texto: a.message, hecha: false, aviso: a });
     else sinUbicar.push(a);
@@ -120,7 +138,7 @@ export function banderasDeTapa(f: FolioInfo, items: InboxItem[], notas: ReviewIt
   const total = f.sources.reduce((n, s) => n + s.lines, 0);
   if (!total) return [];
   const crudas: Array<{ tipo: TipoBandera; file: string | null; line: number | null; texto: string }> = [
-    ...items.filter((i) => i.document === f.type && !i.reviewId && i.owner !== 'kit').map((i) => ({ tipo: i.owner === 'human' ? 'falta' as const : 'aviso' as const, file: i.file, line: i.line, texto: i.title })),
+    ...items.filter((i) => !i.reviewId && i.owner !== 'kit').flatMap((i) => (i.places ?? [i]).filter((p) => p.document === f.type).map((p) => ({ tipo: i.owner === 'human' ? 'falta' as const : 'aviso' as const, file: p.file, line: p.line, texto: i.title }))),
     ...notas.filter((n) => n.target.document === f.type && n.status === 'open' && n.kind !== 'answer').map((n) => ({ tipo: 'nota' as const, file: n.target.file, line: n.target.line, texto: n.prompt })),
   ];
   const ranuras = new Map<number, BanderaTapa>();

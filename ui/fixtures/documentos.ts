@@ -10,7 +10,7 @@ const MANUAL_USUARIO = `
 <ol><li>Toca <strong>Crear cuenta</strong>.</li><li>Escribe tu correo y tu contraseña.</li><li>Abre el mensaje de confirmación y toca el enlace.</li></ol>
 <figure><img src="/api/asset?path=documents%2Fmanual-usuario%2Fcaptures%2Finicio.png" alt="Pantalla de inicio" loading="lazy" /><figcaption>Figura 1. Pantalla de inicio de AppExplorer.</figcaption></figure>
 <h3 id="buscar-ruta">Buscar una ruta</h3>
-<p>Escribe el nombre de un lugar en el buscador o toca <strong>Cerca de mí</strong>. El mapa muestra las rutas que pasan por esa zona. El horario de atención de la mesa de ayuda es de [por confirmar] a [por confirmar], hora de Lima.</p>
+<p>Escribe el nombre de un lugar en el buscador o toca <strong>Cerca de mí</strong>. El mapa muestra las rutas que pasan por esa zona. El horario de atención de la mesa de ayuda es de [por confirmar: ¿Desde qué hora atiende la mesa de ayuda?] a [por confirmar: ¿Hasta qué hora atiende la mesa de ayuda?], hora de Lima. El tiempo de carga del mapa sin conexión está [por verificar: requiere un teléfono sin datos móviles], y el límite de fotos es [por confirmar].</p>
 <aside class="callout callout-note">Las rutas que ya guardaste aparecen con una marca verde en el mapa.</aside>
 <h2 id="rutas-guardadas">Rutas guardadas</h2>
 <p>Una ruta guardada se puede abrir sin conexión. Cada usuario puede guardar hasta 50 rutas; al llegar al límite, borra una para guardar otra.</p>
@@ -27,11 +27,11 @@ const generico = (titulo: string): string => `
 <p>Este documento forma parte de la entrega de AppExplorer v2.0 y describe ${titulo.toLowerCase()} tal como quedó en el commit entregado.</p>
 <h2 id="detalle">Detalle</h2>
 <p>El contenido completo se arma desde los archivos del paquete, con las variables y los bloques ya expandidos.</p>
-<ul><li>Cada dato muestra de dónde sale.</li><li>Lo que falta se marca como [por confirmar].</li></ul>
+<ul><li>Cada dato muestra de dónde sale.</li><li>Lo que falta se marca en el texto.</li></ul>
 `;
 
 const LINT_USUARIO: DocumentView['lint'] = [
-  { line: 53, file: 'documents/manual-usuario/manual.md', rule: 'placeholder', severity: 'warning', message: 'Queda un marcador «[por confirmar]» sin resolver.' },
+  { line: 53, file: 'documents/manual-usuario/manual.md', rule: 'broken-table', severity: 'warning', message: 'La tabla no tiene título.' },
   { line: 61, file: 'documents/manual-usuario/manual.md', rule: 'figure-no-recipe', severity: 'warning', message: 'La imagen «guardar-ruta.png» no tiene receta de recaptura.' },
   { line: 88, file: 'documents/manual-usuario/manual.md', rule: 'steps-incomplete', severity: 'error', message: 'El procedimiento «Crear una cuenta» no tiene el paso de confirmación del correo.' },
   { line: 120, file: 'documents/manual-usuario/manual.md', rule: 'broken-ref', severity: 'warning', message: 'La referencia a #seccion-que-no-existe no apunta a ningún título.' },

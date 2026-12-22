@@ -977,9 +977,7 @@ describe('turn 2 refinements: manifest vars, catalog titles, chapterPageBreak, o
     const expectedTrue = [
       'manual-usuario',
       'manual-despliegue',
-      'manual-tecnico',
       'diccionario-datos',
-      'pruebas-aceptacion',
       'guias-rapidas',
     ];
     for (const type of DOCUMENT_TYPES) {

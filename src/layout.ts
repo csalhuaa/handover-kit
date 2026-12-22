@@ -717,6 +717,8 @@ function isStandaloneFooterLine(line: string): boolean {
   if (!trimmed) return false;
   if (/^\d+$/.test(trimmed)) return true;
   if (/^(?:p[áa]gina|page)\s+\d+(?:\s+(?:de|of|\/)\s+\d+)?$/i.test(trimmed)) return true;
+  // Footer of the kit: "GAF-MT-001, versión 1.0      Página 3 de 31".
+  if (/\s(?:p[áa]gina|page)\s+\d+\s+(?:de|of)\s+\d+$/i.test(trimmed) && trimmed.length < 160) return true;
   if (/^\d+\s*(?:\/|de|of)\s*\d+$/i.test(trimmed)) return true;
   return false;
 }

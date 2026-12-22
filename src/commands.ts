@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   checkPackage,
+  isOutputCurrent,
   groupCheckIssues,
   writeBuildInputsManifest,
   type CheckIssue,
@@ -24,6 +25,7 @@ import {
   loadDocumentSource,
   prepareDocument,
 } from './document.js';
+import { findMarkers, sameQuestion } from './markers.js';
 import {
   FINDINGS_FILENAME,
   loadFindings,
@@ -71,7 +73,6 @@ import {
   type Issue,
 } from './manual/lint.js';
 import { parseManual } from './manual/parse.js';
-import { MissingImagesError, renderDocx } from './manual/render-docx.js';
 import { convertDocxToPdf, type PdfConvertResult } from './pdf/convert.js';
 import {
   collectReferencedDiagrams,
@@ -293,10 +294,11 @@ function parseNewArgs(
 function parseBuildArgs(
   args: string[],
   locale: Locale,
-): { type?: string; all: boolean; dir: string; out?: string; noPdf: boolean; help: boolean } {
+): { type?: string; all: boolean; force: boolean; dir: string; out?: string; noPdf: boolean; help: boolean } {
   const cli = getStrings(locale).cli;
   let type: string | undefined;
   let all = false;
+  let force = false;
   let dir = defaultPackageDir();
   let out: string | undefined;
   let noPdf = false;
@@ -324,6 +326,8 @@ function parseBuildArgs(
       out = arg.slice('--out='.length);
     } else if (arg === '--all') {
       all = true;
+    } else if (arg === '--force') {
+      force = true;
     } else if (arg === '--no-pdf') {
       noPdf = true;
     } else if (arg === '--help' || arg === '-h') {
@@ -337,7 +341,7 @@ function parseBuildArgs(
     }
   }
 
-  return { type, all, dir, out, noPdf, help };
+  return { type, all, force, dir, out, noPdf, help };
 }
 
 function parseLintArgs(
@@ -1127,7 +1131,7 @@ export async function runLint(args: string[], deps: CliDeps = {}): Promise<numbe
 
 export async function runBuild(args: string[], deps: CliDeps = {}): Promise<number> {
   const io = deps.io ?? DEFAULT_IO;
-  const { type, all, dir, out, noPdf, help } = parseBuildArgs(args, 'es');
+  const { type, all, force, dir, out, noPdf, help } = parseBuildArgs(args, 'es');
   if (help) {
     io.log(getStrings('es').cli.usage);
     return 0;
@@ -1145,6 +1149,7 @@ export async function runBuild(args: string[], deps: CliDeps = {}): Promise<numb
 
   let failed = false;
   const pkgData = loadPackageData(pkg);
+  const kitBuild = formatVersion(readPackageVersion(), typeof __HANDOVER_BUILD__ !== 'undefined' ? __HANDOVER_BUILD__ : undefined);
 
   for (const doc of targets) {
     const source = loadDocumentSource(doc.dir, doc.relDir);
@@ -1200,6 +1205,19 @@ export async function runBuild(args: string[], deps: CliDeps = {}): Promise<numb
       io.warn(cli.buildWarningsCount(lintResult.warnings.length));
     }
 
+    const outPath = out
+      ? path.resolve(out)
+      : path.join(doc.dir, 'dist', getDocumentOutputFilename(doc, pkg.mode));
+    const pdfSettings = pkg.manifest?.pdf;
+    const wantsPdf = !noPdf && pdfSettings?.engine !== 'none';
+    const pdfPath = /\.docx$/i.test(outPath) ? outPath.replace(/\.docx$/i, '.pdf') : `${outPath}.pdf`;
+
+    // `--all` leaves alone what is already up to date; asking for one document always builds it.
+    if (all && !force && (!wantsPdf || fs.existsSync(pdfPath)) && isOutputCurrent(pkg, doc, outPath, source, parsed, kitBuild)) {
+      io.log(cli.buildSkipped(path.basename(outPath)));
+      continue;
+    }
+
     writeGeneratedDiagrams(doc.dir, prepared.generatedDiagrams);
     const diagramSources = collectReferencedDiagrams(doc.dir, parsed);
     if (diagramSources.length > 0) {
@@ -1220,10 +1238,7 @@ export async function runBuild(args: string[], deps: CliDeps = {}): Promise<numb
       }
     }
 
-    const outPath = out
-      ? path.resolve(out)
-      : path.join(doc.dir, 'dist', getDocumentOutputFilename(doc, pkg.mode));
-
+    const { renderDocx } = await import('./manual/render-docx.js');
     const buffer = await renderDocx({
       manual: parsed,
       config: pkg.config,
@@ -1234,15 +1249,17 @@ export async function runBuild(args: string[], deps: CliDeps = {}): Promise<numb
 
     fs.mkdirSync(path.dirname(outPath), { recursive: true });
     fs.writeFileSync(outPath, buffer);
-    writeBuildInputsManifest(outPath, pkg, doc, source, parsed);
+    writeBuildInputsManifest(outPath, pkg, doc, source, parsed, kitBuild);
 
     io.log(cli.buildSuccess(outPath, parsed.counts));
 
-    const pdfSettings = pkg.manifest?.pdf;
-    if (!noPdf && pdfSettings?.engine !== 'none') {
-      const pdfPath = /\.docx$/i.test(outPath)
-        ? outPath.replace(/\.docx$/i, '.pdf')
-        : `${outPath}.pdf`;
+    if (wantsPdf) {
+      // A PDF of the previous text must not pass for the new one if the conversion fails.
+      try {
+        fs.rmSync(pdfPath, { force: true });
+      } catch {
+        // Open in a viewer: the conversion reports it.
+      }
       const convertPdf = deps.convertPdf ?? ((d, p) =>
         convertDocxToPdf(d, p, {
           ...(pdfSettings ? { engine: pdfSettings.engine } : {}),
@@ -2641,6 +2658,23 @@ export async function runReview(args: string[], deps: CliDeps = {}): Promise<num
     io.error(rStrings.missingNote);
     return 1;
   }
+  const answered = loadReviewFile(pkg.dir, locale, repoDir).items.find((i) => i.id === parsed.id);
+  if (answered?.kind === 'answer') {
+    // The same question can be in several documents: closing it with one left would lose the answer.
+    const left = pkg.documents.flatMap((doc) => {
+      const source = loadDocumentSource(doc.dir, doc.relDir);
+      if (!source) return [];
+      return source.markdown.split(/\r?\n/).flatMap((text, i) => {
+        if (!findMarkers(text).some((m) => m.text && sameQuestion(m.text, answered.prompt))) return [];
+        const at = source.mapLine(i + 1);
+        return [`${at.file}:${at.line}`];
+      });
+    });
+    if (left.length > 0) {
+      io.error(rStrings.stillAsked(parsed.id, left));
+      return 1;
+    }
+  }
   try {
     updateReviewItem({
       pkgDir: pkg.dir,
@@ -2754,11 +2788,7 @@ export async function runCli(argv: string[], deps: CliDeps = {}): Promise<number
         return 1;
     }
   } catch (err) {
-    if (err instanceof ConfigError || err instanceof MissingImagesError) {
-      io.error(err.message);
-    } else {
-      io.error(err instanceof Error ? err.message : String(err));
-    }
+    io.error(err instanceof Error ? err.message : String(err));
     return 1;
   }
 }

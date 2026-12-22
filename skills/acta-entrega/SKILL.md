@@ -20,7 +20,7 @@ It is part of the delivery package (skill `entrega`).
   - how credentials are handed over;
   - the place and date of signing, if they were agreed.
 
-  Anything still missing stays as `[por confirmar]`. A document with `status: final` cannot have any.
+  Anything still missing stays as a question, `[por confirmar: ¿…?]` (`handover guide markers`). A document with `status: final` cannot have any.
 
 ## Write
 
@@ -41,4 +41,4 @@ It is part of the delivery package (skill `entrega`).
 
 - Write facts by hand that the manifest already has (versions, codes, commit, names of the parties).
 - Mark the acceptance on behalf of the client.
-- Send for signing an acta with `[por confirmar]` or with open blocker findings and no agreed handling.
+- Send for signing an acta with open questions or with open blocker findings and no agreed handling.

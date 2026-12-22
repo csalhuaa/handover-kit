@@ -62,11 +62,11 @@ Tabla: Entorno donde se ejecutó la verificación
 
 ### 2.2 Estrategia aplicada
 
-1. **Suites automatizadas:** ejecución de las pruebas unitarias, de integración y extremo a extremo sobre el commit {{source.commit}}, cuyos resúmenes se importan con `handover results import` y se presentan en la sección 4.
+1. **Suites automatizadas:** ejecución de las pruebas unitarias, de integración y extremo a extremo sobre el commit {{source.commitShort}}, cuyos resultados se presentan en la sección 4.
 2. **Recorrido manual por rol:** validación de los flujos críticos siguiendo el manual de usuario ({{docs.manual-usuario.code}}, v{{docs.manual-usuario.version}}) con cada rol configurado en la aplicación.
-3. **Verificación de correcciones y controles:** comprobación dirigida de los hallazgos marcados como corregidos en `findings.yaml` y de los controles de autorización y seguridad.
+3. **Verificación de correcciones y controles:** comprobación dirigida de los hallazgos corregidos (sección 5) y de los controles de autorización y seguridad.
 
-> **Nota:** Para asegurar trazabilidad, no copie conteos de pruebas a mano desde registros antiguos. Importe los reportes generados sobre el commit {{source.commit}} con `handover results import <nombre> <archivo>`.
+<!-- guía: No copie conteos de pruebas a mano. Importe los reportes generados sobre el commit {{source.commit}} con `handover results import <nombre> <archivo>`. -->
 
 ### 2.3 Criterios de calificación
 
@@ -115,14 +115,14 @@ Tabla: Verificación de controles de seguridad y requisitos no funcionales
 
 ### 4.4 Despliegue y operación
 
-<!-- guía: Resuma la verificación de los procedimientos del manual de despliegue ({{docs.manual-despliegue.code}}): una fila por procedimiento realmente ejecutado sobre una copia desechable del commit entregado. Evidencia: comando y línea clave de la salida. Lo que no se ejecutó se marca [por confirmar]; si el manual de despliegue no forma parte del paquete, elimine esta sección y renumere. -->
+<!-- guía: Resuma la verificación de los procedimientos del manual de despliegue ({{docs.manual-despliegue.code}}): una fila por procedimiento realmente ejecutado sobre una copia desechable del commit entregado. Evidencia: comando y línea clave de la salida. Lo que no se ejecutó se marca «No verificado» con lo que falta; si el manual de despliegue no forma parte del paquete, elimine esta sección y renumere. -->
 
 Tabla: Verificación de procedimientos de despliegue y operación
 | Procedimiento | Resultado | Evidencia |
 |---|---|---|
-| <Ej.: validación de variables obligatorias con la plantilla sin completar> | <Verificado / Con desviación / [por confirmar]> | <Comando ejecutado y línea clave de la salida> |
-| <Ej.: primer despliegue siguiendo el manual al pie de la letra> | <Verificado / Con desviación / [por confirmar]> | <Comando y resultado; servicios *healthy*, migraciones con código 0> |
-| <Ej.: respaldo y restauración de datos> | <Verificado / Con desviación / [por confirmar]> | <Dato modificado, restaurado y comprobado> |
+| <Ej.: validación de variables obligatorias con la plantilla sin completar> | <Verificado / Con desviación / No verificado: qué falta> | <Comando ejecutado y línea clave de la salida> |
+| <Ej.: primer despliegue siguiendo el manual al pie de la letra> | <Verificado / Con desviación / No verificado: qué falta> | <Comando y resultado; servicios *healthy*, migraciones con código 0> |
+| <Ej.: respaldo y restauración de datos> | <Verificado / Con desviación / No verificado: qué falta> | <Dato modificado, restaurado y comprobado> |
 
 ### 4.5 Evaluación de la finalización de pruebas
 
@@ -132,7 +132,7 @@ Tabla: Criterios de finalización de pruebas
 | Criterio de finalización | Resultado | Evidencia |
 |---|---|---|
 | <Ej.: todos los módulos y roles del alcance fueron recorridos> | <Cumplido / Parcial / No cumplido> | <Sección o anexo que lo respalda> |
-| <Ej.: las suites automatizadas se ejecutaron sobre el commit {{source.commit}} sin fallos> | <Cumplido / Parcial / No cumplido> | <Resultados de la sección 4.1> |
+| <Ej.: las suites automatizadas se ejecutaron sobre el commit {{source.commitShort}} sin fallos> | <Cumplido / Parcial / No cumplido> | <Resultados de la sección 4.1> |
 | <Ej.: ningún hallazgo bloqueante abierto> | <Cumplido / Parcial / No cumplido> | <Sección 6> |
 
 ## 5. Factores que bloquearon o limitaron el avance
@@ -148,7 +148,7 @@ Tabla: Factores que afectaron el avance de las pruebas
 
 <!-- guía: No reescriba ni copie manualmente la lista de defectos: la fuente única es findings.yaml. Use [[HALLAZGOS estado=todos]] y documente únicamente el análisis de impacto operativo de los hallazgos abiertos sin inventar identificadores inexistentes en findings.yaml. Un hallazgo confirmado ejecutando el procedimiento lleva `verified: { date, method }` en findings.yaml. -->
 
-Durante la verificación se registraron **{{findings.total}}** hallazgo(s) en `findings.yaml`: **{{findings.fixed}}** corregido(s) y **{{findings.open}}** abierto(s).
+Durante la verificación se registraron **{{findings.total}}** hallazgo(s): **{{findings.fixed}}** corregido(s) y **{{findings.open}}** abierto(s).
 
 [[HALLAZGOS estado=todos]]
 
@@ -192,7 +192,7 @@ Tabla: Entregables y activos de prueba reutilizables
 
 <!-- guía: Sintetice el resultado global sin ocultar pendientes y seleccione exactamente una recomendación explícita. Evidencia necesaria: resultados de la sección 4, hallazgos de la sección 6 y riesgos de la sección 7. -->
 
-Sobre la base de las pruebas ejecutadas en el commit {{source.commit}} de **{{product.name}}** v{{product.version}}, los resultados registrados en la sección 4 y el estado de **{{findings.open}}** hallazgo(s) abierto(s), se emite la siguiente recomendación:
+Sobre la base de las pruebas ejecutadas en el commit {{source.commitShort}} de **{{product.name}}** v{{product.version}}, los resultados registrados en la sección 4 y el estado de **{{findings.open}}** hallazgo(s) abierto(s), se emite la siguiente recomendación:
 
 - ☐ **Aceptar:** el sistema cumple los criterios verificados sin observaciones que afecten su operación.
 - ☐ **Aceptar con observaciones:** el sistema es apto para avanzar con las mitigaciones y plazos registrados en las secciones 6 y 7.
@@ -219,7 +219,7 @@ Condiciones previas antes de pasar a producción (si corresponde):
 Tabla: Evidencias de verificación
 | ID / caso | Tipo de evidencia | Archivo o enlace | Fecha | Commit |
 |---|---|---|---|---|
-| <Código del caso o suite> | <Captura / PDF / Reporte CI / Log / Correo> | <Ruta relativa o URL estable> | {{dates.delivery}} | {{source.commit}} |
+| <Código del caso o suite> | <Captura / PDF / Reporte CI / Log / Correo> | <Ruta relativa o URL estable> | {{dates.delivery}} | {{source.commitShort}} |
 
 ## Historial de versiones
 

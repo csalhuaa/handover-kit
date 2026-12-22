@@ -2,6 +2,39 @@
 
 Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). El proyecto sigue [versionado semántico](https://semver.org/lang/es/).
 
+## [2.11.0] - 2026-12-22
+
+### Añadido
+
+- **Preguntas que se entienden solas.** Lo que solo sabe una persona se escribe como pregunta completa, `[por confirmar: ¿Cuánto dura la garantía?]`; lo que falta comprobar, `[por verificar: qué falta]`. Un `[por confirmar]` sin explicación ya no llega a la persona: es trabajo del agente (`handover guide markers`).
+- La interfaz muestra la pregunta tal cual, agrupa la misma pregunta repetida en varios documentos y ofrece las respuestas rápidas «No aplica» y «Lo define el cliente».
+- `handover review resolve` no cierra una respuesta mientras la misma pregunta siga escrita en algún documento.
+- **Documentos Word rediseñados** (sin plantilla propia): portada nueva, producto y título en el encabezado, código, versión y «Página X de Y» en el pie, casillas de verificación reales.
+- `handover build --all` deja como está lo que no cambió; `--force` lo compila todo.
+- `{{source.commitShort}}` para citar el commit en el texto.
+- Avisos nuevos: enlaces a anclas que no existen (`broken-anchor`) y hallazgos abiertos sin acuerdo en el acta (`finding-without-agreement`).
+
+### Cambiado
+
+- El ancho de las columnas se reparte para que la tabla ocupe menos y no parta palabras; las columnas sin ningún dato no se imprimen.
+- El manual técnico y las pruebas de aceptación ya no empiezan cada capítulo en una página nueva (`chapterPageBreak: true` lo recupera).
+- Las plantillas ya no mencionan al cliente archivos ni comandos internos del kit.
+- Los errores de `handover.yaml` salen en el idioma del paquete.
+- Los comandos arrancan unas tres veces más rápido, y Word tarda menos de la mitad en generar cada PDF.
+
+### Corregido
+
+- **Los casos de prueba escritos como apartados no se leían** y daban errores falsos de trazabilidad.
+- Página en blanco cuando una tabla terminaba justo antes de un capítulo, y última línea del índice sola en una página.
+- Cambiar `findings.yaml` o los datos extraídos ya no marca como desactualizados documentos que no los usan; registrar la aceptación o cambiar un apartado citado desde otro documento, sí.
+- Si falla la conversión a PDF, no queda el PDF anterior como si fuera el nuevo.
+- Los procedimientos de hasta tres pasos ya no exigen «Antes de empezar» ni «Si algo falla».
+- Los marcadores dentro de comentarios HTML no cuentan como pendientes.
+
+### Seguridad
+
+- `zod` 4.6.6 (GHSA-mrhx-c7xc-m3w5).
+
 ## [2.10.0] - 2026-12-22
 
 ### Añadido

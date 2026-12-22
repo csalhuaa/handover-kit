@@ -45,7 +45,7 @@ export function Globo({ en, etiqueta, alCerrar, children }: { en: Punto; etiquet
 }
 
 /** Campo corto que crece con el texto; Ctrl+Intro envía. */
-export function CampoNota({ etiqueta, ayuda, enviar, boton, alCancelar, enfocar = true }: { etiqueta: string; ayuda?: ComponentChildren; enviar: (texto: string) => Promise<string | null>; boton: string; alCancelar?: () => void; enfocar?: boolean }) {
+export function CampoNota({ etiqueta, ayuda, enviar, boton, alCancelar, enfocar = true, rapidas = [] }: { etiqueta: string; ayuda?: ComponentChildren; enviar: (texto: string) => Promise<string | null>; boton: string; alCancelar?: () => void; enfocar?: boolean; rapidas?: readonly string[] }) {
   const [texto, setTexto] = useState('');
   const [ocupado, setOcupado] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -53,8 +53,8 @@ export function CampoNota({ etiqueta, ayuda, enviar, boton, alCancelar, enfocar 
   useEffect(() => {
     if (enfocar) campo.current?.focus({ preventScroll: true });
   }, []);
-  const mandar = async (): Promise<void> => {
-    const t = texto.trim();
+  const mandar = async (directa = texto): Promise<void> => {
+    const t = directa.trim();
     if (!t || ocupado) return;
     setOcupado(true);
     setError(null);
@@ -75,6 +75,11 @@ export function CampoNota({ etiqueta, ayuda, enviar, boton, alCancelar, enfocar 
         onInput={(e) => setTexto(e.currentTarget.value)}
         onKeyDown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); void mandar(); } }}
       />
+      {rapidas.length > 0 && (
+        <div class="rapidas" role="group" aria-label="Respuestas rápidas">
+          {rapidas.map((r) => <button key={r} type="button" disabled={ocupado || !!texto.trim()} onClick={() => void mandar(r)}>{r}</button>)}
+        </div>
+      )}
       {error && <p class="mal" role="alert">{error}</p>}
       <div class="campo-pie">
         {ayuda && <span class="ayuda">{ayuda}</span>}

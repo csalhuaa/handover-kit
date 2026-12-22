@@ -15,7 +15,7 @@ Node projects are read from their lockfile. **Any other ecosystem goes through a
 
 1. Check out the delivered commit with the dependencies installed. The licenses are read from each installed package, so without the installation they come out as `NOASSERTION`. Use the project's own command, for example `pnpm install --frozen-lockfile`.
 2. If a part of the repository is not delivered or not analyzed (for example a mobile app outside the scope), exclude it in `handover.yaml` with `dependencies.exclude`, and say so in the document.
-3. `handover extract dependencies --spdx sbom.spdx.json --cyclonedx sbom.cdx.json`. Both SBOM files are delivered along with the document, and are listed among the technical deliverables of the acta.
+3. `handover sync` (writes `data/dependencies.json`, `data/sbom.spdx.json` and `data/sbom.cdx.json`). Both SBOM files are delivered along with the document, and are listed among the technical deliverables of the acta.
 
 ### Other ecosystems (SBOM)
 

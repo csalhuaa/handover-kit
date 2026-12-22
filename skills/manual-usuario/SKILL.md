@@ -18,7 +18,7 @@ The person asking reviews and approves. You explore, capture, write, build and c
 ## 1. Set up and interview
 
 1. If `docs/handover/handover.yaml` does not exist, run `handover init` (or follow the `entrega` skill first). If there is no user manual, run `handover new manual-usuario`; it never overwrites files.
-2. Ask only what the code cannot tell you, in a single round: client and author; Who are the readers, and what is their technical level; URL and roles with test accounts; test data; what the manual does not cover; What document code and version should it carry, and who approves it. **Scope of clients:** web, mobile app, or both; a delivered mobile app is covered or the manual says explicitly in 1.2 that it is out of scope.
+2. Ask only what the code cannot tell you, in a single round: client and author; Who are the readers, and what is their technical level; URL and roles with test accounts; test data; what the manual does not cover; What document code and version should it carry, and who approves it. **Clients:** web, mobile app or both; if a delivered app is not covered, 1.2 says so.
 3. Fill in the cover of `manual.md` (replace every `<...>`) and `handover.yaml` (`delivery:`, `brand`, `app.baseUrl`, `app.roles`).
 4. Tell the user which environment variables to set per role; never ask them to paste passwords into the chat.
 
@@ -26,7 +26,7 @@ The person asking reviews and approves. You explore, capture, write, build and c
 
 Read routes, menus, role guards, forms and validations; list features per role, exact labels and messages, rules, permission matrix. Map each task to the template chapters (3 common, 4 core, 5 per role): `handover guide manual-plan`.
 
-Show the plan as a table. Wait for approval before writing. When autonomous and unable to wait, write the plan in your summary and mark each open decision `[por confirmar]` instead of stopping.
+Show the plan as a table. Wait for approval before writing. When autonomous and unable to wait, write the plan in your summary and write each open decision as a question (`[por confirmar: ¿…?]`) instead of stopping.
 
 ## 3. Explore and capture, for each task in the plan
 
@@ -46,9 +46,9 @@ A read-only task is marked `Tipo: consulta` (only «Pasos» and «Resultado»). 
 - Address the reader formally (usted) unless the client asks for "tú"; use the imperative ("Haga clic").
 - One action per step. Put buttons, menus, fields and tabs in «comillas angulares», exactly as on screen. Write menu paths with `→` («Reportes» → «Fichas Completadas»). Name icon-only buttons by the tooltip text.
 - Copy error messages exactly as in the code or on screen.
-- Plain language: no jargon, no names of tables, endpoints or code.
+- Plain language: no jargon, no names of tables, endpoints or code; nothing on how the manual was made (commits, builds, tools) nor bugs (`findings.yaml`).
 - Each figure goes right after its step; its caption says what it shows, not "Captura 3". Every table has `Tabla: <título>` on the line before it.
-- Callouts (Nota, Importante, Atención, Consejo): use them sparingly.
+- Use callouts sparingly.
 - After reordering, check cross-references with `handover lint --refs`.
 - Include the template's optional sections when they apply; chapters 8 and 10 (`handover guide manual-plan`).
 

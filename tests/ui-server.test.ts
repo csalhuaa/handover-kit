@@ -233,9 +233,9 @@ Tabla: Casos principales.
 
 | Caso | Responsable | Estado |
 | --- | --- | --- |
-| Probador público | [por confirmar] | Pendiente |
-| Probador público | [por confirmar] | Pendiente |
-| Probador público | [por confirmar] | Pendiente |
+| Probador público | [por confirmar: ¿Quién prueba sin sesión? Nombre y cargo] | Pendiente |
+| Probador público | [por confirmar: ¿Quién prueba sin sesión? Nombre y cargo] | Pendiente |
+| Probador público | [por confirmar: ¿Quién prueba sin sesión? Nombre y cargo] | Pendiente |
 
 Para más detalles véase la sección 99.1.
 `;
@@ -421,7 +421,7 @@ describe('handover ui local server', () => {
     });
     expect(pkgFile.status).toBe(200);
     const pkgSnippet = JSON.parse(pkgFile.body) as FileSnippet;
-    expect(pkgSnippet.lines.some((l) => l.includes('[por confirmar]'))).toBe(true);
+    expect(pkgSnippet.lines.some((l) => l.includes('[por confirmar: ¿Quién'))).toBe(true);
   });
 
   it('reports observations (not blocked) for draft warnings and builds human inbox titles', async () => {
@@ -490,15 +490,16 @@ describe('handover ui local server', () => {
 
     // Human: 3 identical cleaned [por confirmar] rows grouped into 1 item with clean comma-separated title
     const markerItems = inbox1.items.filter(
-      (i) => i.owner === 'human' && i.rule === 'unresolved-marker' && i.document === 'pruebas-aceptacion',
+      (i) => i.owner === 'human' && i.rule === 'open-question' && i.document === 'pruebas-aceptacion',
     );
     expect(markerItems).toHaveLength(1);
     expect(markerItems[0].occurrences).toBe(3);
-    expect(markerItems[0].title).toBe('Probador público, [por confirmar], Pendiente');
+    expect(markerItems[0].title).toBe('¿Quién prueba sin sesión? Nombre y cargo');
+    expect(markerItems[0].places).toHaveLength(3);
     expect(markerItems[0].detail).toBe('Plan y casos de pruebas de aceptación, línea 9');
     expect(markerItems[0].file).toBe('documents/pruebas-aceptacion/manual.md');
     expect(markerItems[0].line).toBe(9);
-    expect(markerItems[0].excerpt).toContain('| Probador público | [por confirmar] | Pendiente |');
+    expect(markerItems[0].excerpt).toContain('| Probador público | [por confirmar: ¿Quién prueba sin sesión? Nombre y cargo] | Pendiente |');
 
     // Long NOASSERTION message gets short friendly title and bounded detail
     const noAssertion = inbox1.items.find((i) => i.rule === 'deps-noassertion');
@@ -554,7 +555,7 @@ describe('handover ui local server', () => {
           line: 9,
           sha256: snippet.sha256,
         },
-        prompt: 'Probador público, [por confirmar], Pendiente',
+        prompt: '¿Quién prueba sin sesión? Nombre y cargo',
         reply: 'Ana Pérez, QA',
       }),
     });
@@ -572,7 +573,7 @@ describe('handover ui local server', () => {
     // Inbox item links open reviewId
     const inboxRes = await rawRequest(srv.port, { path: '/api/inbox', headers: { Cookie: cookie } });
     const inbox = JSON.parse(inboxRes.body) as InboxResponse;
-    const markerItem = inbox.items.find((i) => i.rule === 'unresolved-marker');
+    const markerItem = inbox.items.find((i) => i.rule === 'open-question');
     expect(markerItem?.reviewId).toBe('R-0001');
 
     // checkPackage reports review-open as warning normally, error with --final
@@ -619,7 +620,7 @@ describe('handover ui local server', () => {
     const manualPath = path.join(packageDir, 'documents', 'pruebas-aceptacion', 'manual.md');
     fs.writeFileSync(
       manualPath,
-      fs.readFileSync(manualPath, 'utf8').replace('| Probador público | [por confirmar] | Pendiente |', '| Probador público | Ana Pérez | Listo |'),
+      fs.readFileSync(manualPath, 'utf8').replace('| Probador público | [por confirmar: ¿Quién prueba sin sesión? Nombre y cargo] | Pendiente |', '| Probador público | Ana Pérez | Listo |'),
       'utf8',
     );
     const getReviewRes = await rawRequest(srv.port, { path: '/api/review', headers: { Cookie: cookie } });

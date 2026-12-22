@@ -239,7 +239,7 @@ function Faltas({ lista }: { lista: FinalCheckIssue[] }) {
 function Trazabilidad({ data, alElegirCaso }: { data: TraceabilityResponse; alElegirCaso: (id: string) => void }) {
   const renderManual = (m: TraceabilityFeatureView['manual'][number], i: number) =>
     m.missing || !m.heading
-      ? <span key={`m-${i}`} class="traza-faltante">[por confirmar]</span>
+      ? <span key={`m-${i}`} class="traza-faltante">Sin apartado en el manual</span>
       : <a key={`m-${i}`} class="traza-manual" href="#/expediente?doc=manual-usuario">{m.heading}</a>;
   return (
     <section class="grupo" id="trazabilidad" aria-labelledby="g-trazabilidad">

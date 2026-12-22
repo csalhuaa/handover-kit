@@ -9,6 +9,9 @@ import { CampoNota } from './globo';
 import { irA } from './router';
 import { conMarcas } from './vistas/comunes';
 
+/** Salidas que no exigen saber el dato; el agente sabe qué hacer con cada una (guide/review.md). */
+export const RAPIDAS = ['No aplica', 'Lo define el cliente'] as const;
+
 export const DUENO: Record<Owner, string> = { human: 'Te toca a ti', agent: 'Le toca al agente', kit: 'Lo resuelve el kit' };
 
 interface Fragmento {
@@ -69,6 +72,7 @@ export function DetallePendiente({ item, alResolver }: { item: InboxItem; alReso
       <p class={`dueno ${item.owner}`}>{DUENO[item.owner]}</p>
       <h2>{conMarcas(item.title)}</h2>
       {item.detail && <p>{item.detail}</p>}
+      {item.places && <p class="ayuda">La misma respuesta sirve para {item.places.length} lugares: {[...new Set(item.places.map((p) => state?.folios.find((f) => f.type === p.document)?.title ?? 'el paquete'))].join(', ')}.</p>}
 
       {nota && <p class="anotada"><strong>Tu respuesta:</strong> {nota.reply ?? nota.prompt} <span class="ayuda">Falta que el agente la lleve al documento.</span></p>}
 
@@ -76,7 +80,8 @@ export function DetallePendiente({ item, alResolver }: { item: InboxItem; alReso
         <CampoNota
           key={item.id}
           etiqueta={nota ? 'Cambiar la respuesta' : 'Escribe el dato que falta'}
-          ayuda={item.occurrences > 1 ? `Vale para las ${item.occurrences} menciones` : 'Ctrl+Intro para guardar'}
+          ayuda="Ctrl+Intro para guardar"
+          rapidas={item.rule === 'open-question' && !nota ? RAPIDAS : []}
           boton="Guardar"
           enviar={enviar}
           enfocar={false}

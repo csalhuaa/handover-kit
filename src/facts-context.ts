@@ -91,7 +91,7 @@ export function buildContext(options: BuildContextOptions): string {
     for (const x of svc.shown) {
       const ports = x.ports.map((p) => (p.host && p.container ? `${p.host}:${p.container}${p.protocol ? `/${p.protocol}` : ''}` : p.raw)).join(', ');
       const image = x.image ?? (x.build ? `build ${x.build.context ?? '.'}` : '?');
-      out.push(`- ${x.name}: ${image}${ports ? `; ${ports}` : ''}${x.profiles.length ? `; ${s.profile} ${x.profiles.join(',')}` : ''}${x.uncertain ? ` ${s.tbc}` : ''} (${x.file}:${x.line})`);
+      out.push(`- ${x.name}: ${image}${ports ? `; ${ports}` : ''}${x.profiles.length ? `; ${s.profile} ${x.profiles.join(',')}` : ''}${x.uncertain ? ` ${c.ambiguous(x.uncertainFields.join(', '))}` : ''} (${x.file}:${x.line})`);
     }
     if (svc.more > 0) out.push(`- ... +${svc.more}`);
     out.push('');

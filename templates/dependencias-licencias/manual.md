@@ -7,9 +7,9 @@
 
 <!-- guía: Describa el alcance del inventario y confirme que corresponde al commit entregado. Los datos de paquetes y licencias provienen de data/dependencies.json (generado por el extractor); no copie conteos manualmente. -->
 
-Este documento inventaría las dependencias de software de terceros utilizadas por **{{product.name}}** v{{product.version}} (rama {{source.branch}}, commit {{source.commit}}) y las licencias declaradas para cada paquete, con el fin de documentar las condiciones de uso, redistribución y uso comercial aplicables a **{{client.organization}}**.
+Este documento inventaría las dependencias de software de terceros utilizadas por **{{product.name}}** v{{product.version}} (rama {{source.branch}}, commit {{source.commitShort}}) y las licencias declaradas para cada paquete, con el fin de documentar las condiciones de uso, redistribución y uso comercial aplicables a **{{client.organization}}**.
 
-El inventario se genera automáticamente mediante `handover extract dependencies` a partir del lockfile del repositorio y de los archivos `package.json` instalados en `node_modules`. El resultado estructurado se almacena en `data/dependencies.json`, vinculado al commit entregado y verificado por `handover check`. El propósito de cada dependencia directa y las justificaciones de licencia se mantienen en `notes/dependencies.yaml`.
+El inventario se obtiene del archivo que fija las versiones de las dependencias en el repositorio y de los metadatos de cada paquete instalado, por lo que corresponde exactamente al código entregado. El propósito de cada dependencia directa lo redactó el equipo proveedor.
 
 > **Nota:** Este documento es un inventario técnico informativo y no constituye un dictamen legal. Si **{{client.organization}}** requiere certeza jurídica sobre una licencia o un escenario específico de distribución, debe consultarlo con su asesoría legal.
 
@@ -45,26 +45,19 @@ Tabla: Obligaciones principales según tipo de licencia
 | Permisivas | MIT, ISC, BSD-2-Clause, BSD-3-Clause, 0BSD | Conservar el aviso de copyright y el texto de licencia en copias o distribuciones del software. |
 | Apache-2.0 | Apache-2.0 | Conservar avisos de copyright, licencia y el archivo `NOTICE` si existe; indicar modificaciones realizadas. |
 | Copyleft débil | MPL-2.0, LGPL-2.1, LGPL-3.0 | Publicar modificaciones a los propios archivos bajo esa licencia; verificar condiciones de enlazado cuando aplique. |
-| Copyleft fuerte o restringidas | GPL-2.0, GPL-3.0, AGPL-3.0, SSPL-1.0 | Revisar y documentar la excepción o el modelo de uso en `notes/dependencies.yaml` antes de redistribuir u ofrecer como servicio. |
+| Copyleft fuerte o restringidas | GPL-2.0, GPL-3.0, AGPL-3.0, SSPL-1.0 | Revisar y documentar la excepción o el modelo de uso antes de redistribuir u ofrecer como servicio. |
 | Indeterminadas | NOASSERTION | Revisar manualmente el archivo `LICENSE` o el repositorio del paquete para confirmar su licencia real. |
 
 ## 6. Regeneración y archivos entregados
 
-<!-- guía: Indique los archivos SBOM estándar (SPDX 2.3 y CycloneDX 1.5) entregados junto con este documento y los comandos exactos para regenerarlos desde el commit entregado. -->
+<!-- guía: `handover sync` deja los dos archivos SBOM en data/; entréguelos junto con este documento. El cliente no necesita handover-kit: cualquier generador de SPDX o CycloneDX sirve para rehacerlos desde el commit entregado. -->
 
-Para regenerar `data/dependencies.json` y los inventarios estándar en formato SBOM desde el commit entregado, instale las dependencias del repositorio y ejecute:
-
-```bash
-handover extract dependencies --spdx sbom.spdx.json --cyclonedx sbom.cdx.json
-handover check
-```
+La lista completa de componentes se entrega también en dos formatos estándar, que leen las herramientas de análisis de vulnerabilidades y de licencias. Ambos describen el commit {{source.commitShort}}.
 
 Tabla: Archivos de inventario entregados junto con este documento
 | Archivo | Formato | Descripción |
 |---|---|---|
-| `data/dependencies.json` | JSON (`handover-kit`) | Inventario estructurado con metadatos de commit, estado del repositorio, dependencias y fuente de licencia. |
-| `notes/dependencies.yaml` | YAML | Propósito de dependencias directas y justificaciones de licencias de atención. |
 | `sbom.spdx.json` | SPDX 2.3 JSON | Lista de materiales de software (SBOM) en estándar SPDX. |
 | `sbom.cdx.json` | CycloneDX 1.5 JSON | Lista de materiales de software (SBOM) en estándar CycloneDX. |
 
-> **Importante:** Antes de generar la versión final, confirme que `handover check --final` no reporte errores de commit distinto, cambios sin confirmar ni licencias de atención sin justificación.
+<!-- guía: Antes de la versión final, `handover check --final` no debe reportar errores de commit distinto, cambios sin confirmar ni licencias de atención sin justificación. -->

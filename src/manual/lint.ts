@@ -1,3 +1,4 @@
+import { findMarkers } from '../markers.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { ConfigError, handoverConfigSchema, loadConfig, type HandoverConfig, type Locale } from '../config.js';
@@ -107,7 +108,11 @@ interface ProcedureSection {
   foundBlocks: Set<ProcedureBlockKey>;
   insideRoleHeading: boolean;
   lookup: boolean;
+  stepCount: number;
 }
+
+/** Up to this many steps, "before you start" and "if something fails" would only repeat the obvious. */
+const SHORT_PROCEDURE_STEPS = 3;
 
 function extractProcedureSections(
   ast: ParsedManual,
@@ -140,6 +145,7 @@ function extractProcedureSections(
     }
 
     const found = new Set<ProcedureBlockKey>();
+    let stepCount = 0;
     for (let j = i + 1; j < blocks.length; j++) {
       const inner = blocks[j];
       if (inner.type === 'heading') {
@@ -149,6 +155,9 @@ function extractProcedureSections(
       if (key) {
         found.add(key);
       }
+      if (inner.type === 'list_item' && inner.ordered) {
+        stepCount += 1;
+      }
     }
 
     if (found.has('steps')) {
@@ -157,6 +166,7 @@ function extractProcedureSections(
         line: block.line,
         foundBlocks: found,
         lookup: block.lookup === true,
+        stepCount,
         insideRoleHeading: ancestorHeadings.some((h) => headingMatchesAnyRole(h, normalizedRoleNames)),
       });
     }
@@ -243,36 +253,14 @@ function readStaticAllowlist(capturesDir: string): Set<string> {
   return allowed;
 }
 
-const UNRESOLVED_MARKER_PATTERNS: RegExp[] = [
-  /\[por confirmar\]/gi,
-  /\bpor confirmar\b/gi,
-  /\[pending\]/gi,
-  /\bTBD\b/gi,
-  /\bTODO\b/g,
-  /\[todo\]/gi,
-  /\btodo:/gi,
-];
-
 export function findUnresolvedMarkersOnLine(line: string): string[] {
-  const matches: string[] = [];
-  const coveredRanges: Array<[number, number]> = [];
-
-  for (const re of UNRESOLVED_MARKER_PATTERNS) {
-    re.lastIndex = 0;
-    let m: RegExpExecArray | null;
-    while ((m = re.exec(line)) !== null) {
-      const start = m.index;
-      const end = start + m[0].length;
-      const overlaps = coveredRanges.some(([s, e]) => start < e && end > s);
-      if (!overlaps) {
-        coveredRanges.push([start, end]);
-        matches.push(m[0]);
-      }
-    }
-  }
-
-  return matches;
+  return findMarkers(line).map((m) => m.raw);
 }
+
+/** Codes of the pending markers, by what has to be done with each one. */
+export const MARKER_CODES = { question: 'open-question', verify: 'pending-verification', unclear: 'unresolved-marker' } as const;
+const MARKER_CODE_SET = new Set<string>(Object.values(MARKER_CODES));
+export const isMarkerCode = (code: string): boolean => MARKER_CODE_SET.has(code);
 
 const TEMPLATE_PLACEHOLDER_RE = /<([^\s<>](?:[^<>\r\n]*[^\s<>])?)>/g;
 const AUTOLINK_RE = /^(?:https?:\/\/|mailto:|[^\s@]+@[^\s@]+\.[^\s@]+$)/i;
@@ -659,7 +647,11 @@ export async function lintManual(options: LintManualOptions): Promise<LintResult
       if (key === 'who' && proc.insideRoleHeading) {
         continue;
       }
-      if (proc.lookup && key !== 'steps' && key !== 'result') {
+      const short = proc.stepCount > 0 && proc.stepCount <= SHORT_PROCEDURE_STEPS;
+      if ((proc.lookup || short) && key !== 'who' && key !== 'steps' && key !== 'result') {
+        continue;
+      }
+      if (proc.lookup && key === 'who') {
         continue;
       }
       if (!proc.foundBlocks.has(key)) {
@@ -841,6 +833,8 @@ export async function lintManual(options: LintManualOptions): Promise<LintResult
   const references: ResolvedReference[] = [];
 
   const commentState = { inComment: false };
+  const markerCommentState = { inComment: false };
+  const anchors = new Set(ast.blocks.flatMap((b) => (b.type === 'heading' && b.anchor ? [b.anchor] : [])));
   let codeFenceChar: string | null = null;
   let codeFenceLen = 0;
 
@@ -849,12 +843,18 @@ export async function lintManual(options: LintManualOptions): Promise<LintResult
     const raw = lines[i];
     const trimmed = raw.trim();
 
-    // Unresolved markers check (scan raw line)
-    for (const marker of findUnresolvedMarkersOnLine(raw)) {
+    // Pending markers: code blocks count (they are printed), HTML comments do not.
+    for (const marker of findMarkers(codeFenceChar ? raw : stripHtmlComments(raw, markerCommentState))) {
+      const m = lintStrings.messages;
       warnings.push({
-        code: 'unresolved-marker',
+        code: MARKER_CODES[marker.kind],
         ...loc(lineNum),
-        message: lintStrings.messages.unresolvedMarker(marker),
+        message:
+          marker.kind === 'question'
+            ? m.openQuestion(marker.text)
+            : marker.kind === 'verify'
+              ? m.pendingVerification(marker.text)
+              : m.unresolvedMarker(marker.raw),
       });
     }
 
@@ -883,6 +883,15 @@ export async function lintManual(options: LintManualOptions): Promise<LintResult
     const withoutComments = stripHtmlComments(raw, commentState);
     if (!withoutComments.trim()) {
       continue;
+    }
+
+    for (const [, anchor] of withoutComments.replace(/`[^`]*`/g, '').matchAll(/\]\(#([^)\s]+)\)/g)) {
+      if (anchors.has(anchor)) continue;
+      warnings.push({
+        code: 'broken-anchor',
+        ...loc(lineNum),
+        message: lintStrings.messages.brokenAnchor(anchor),
+      });
     }
 
     // Variables inside inline code spans are kept literally by design — warn unless escaped (\{{)
@@ -990,12 +999,12 @@ export async function lintManual(options: LintManualOptions): Promise<LintResult
   return { errors, warnings, references };
 }
 
-const GROUPED_WARNING_CODES = new Set(['template-placeholder', 'unresolved-marker']);
+const GROUPED_WARNING_CODES = new Set<string>(['template-placeholder', ...Object.values(MARKER_CODES)]);
 
 /** Grouping key: unresolved markers are summed per document (all its files), template placeholders per file. */
 function groupKeyOf(issue: { code: string; file?: string }): string {
   const file = issue.file ?? '';
-  if (issue.code === 'unresolved-marker') {
+  if (isMarkerCode(issue.code)) {
     const m = /^(documents\/[^/]+)\//.exec(file.replace(/\\/g, '/'));
     if (m) return `${m[1]}\0${issue.code}`;
   }
@@ -1051,7 +1060,7 @@ export function groupNoisyWarnings<
     }
     emitted.add(key);
 
-    const isMarker = issue.code === 'unresolved-marker';
+    const isMarker = isMarkerCode(issue.code);
     const first3 = list
       .slice(0, isMarker ? 5 : 3)
       .map((item) => {
@@ -1062,7 +1071,11 @@ export function groupNoisyWarnings<
     const body =
       issue.code === 'template-placeholder'
         ? lintMessages.groupedTemplatePlaceholders(list.length, first3)
-        : lintMessages.groupedUnresolvedMarkers(list.length, first3);
+        : issue.code === MARKER_CODES.question
+          ? lintMessages.groupedOpenQuestions(list.length, first3)
+          : issue.code === MARKER_CODES.verify
+            ? lintMessages.groupedPendingVerifications(list.length, first3)
+            : lintMessages.groupedUnresolvedMarkers(list.length, first3);
     const prefixMatch = /^(\[[^\]]+\]\s+)/.exec(issue.message);
     const grouped = { ...issue, message: prefixMatch ? `${prefixMatch[1]}${body}` : body };
     delete grouped.line;

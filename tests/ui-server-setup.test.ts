@@ -314,10 +314,10 @@ describe('handover ui setup screen', () => {
     const pkg = loadPackage(packageDir);
     const doc = pkg.documents.find((d) => d.type === 'notas-version')!;
     const tech = path.join(packageDir, 'documents', 'manual-tecnico');
-    // CRLF line endings are still the template; an edit is not.
+    // Neither CRLF line endings nor a changed line make it a written document; its own text does.
     for (const name of fs.readdirSync(tech).filter((n) => n.endsWith('.md'))) {
       const file = path.join(tech, name);
-      fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n').replace(/\n/g, '\r\n'), 'utf8');
+      fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n').replace(/\n## /, '\nUna línea cambiada.\n\n## ').replace(/\n/g, '\r\n'), 'utf8');
     }
     fs.writeFileSync(path.join(doc.dir, 'manual.md'), '# Notas\n\nTexto propio.\n', 'utf8');
     const docxName = getDocumentOutputFilename(doc, pkg.mode).replace(/\.docx$/, ' año (v1).docx');

@@ -39,7 +39,7 @@ export interface FolioInfo {
   pending: number;
   lintWarnings: number;
   lintErrors: number;
-  /** 'template' while every markdown file is still identical to the kit template (nobody wrote it yet). */
+  /** 'template' while the text is still that of the kit template (nobody wrote it yet). */
   content: 'template' | 'written';
   /** Markdown files of the document in reading order, relative to the package dir, with their length: places an item inside the document. */
   sources: Array<{ file: string; lines: number }>;
@@ -78,6 +78,8 @@ export interface InboxItem {
   excerpt: string | null;
   /** Occurrences grouped into this item (same text in the same table/document). */
   occurrences: number;
+  /** Every place of a question asked more than once: one answer serves all of them. */
+  places?: Array<{ document: string | null; file: string | null; line: number | null }>;
   /** Only for owner 'kit'. */
   action?: KitAction;
   /** Open review.yaml entry already attached to this item. */

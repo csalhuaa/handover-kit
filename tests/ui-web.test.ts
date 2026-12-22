@@ -492,20 +492,42 @@ describe('interfaz web: lector', () => {
     expect(await globo.getByRole('textbox').count()).toBe(0);
   });
 
-  it('un [por confirmar] se responde desde el texto', async () => {
+  it('una pregunta se lee y se responde desde el texto', async () => {
     const page = await lector();
-    const marca = page.getByRole('article').getByRole('button', { name: 'Por confirmar. Responder' }).first();
+    const marca = page.getByRole('article').getByRole('button', { name: 'Pregunta para ti. Responder: ¿Desde qué hora atiende la mesa de ayuda?' });
     await marca.click();
     const globo = page.getByRole('dialog', { name: 'Responder el dato que falta' });
+    await globo.getByText('¿Desde qué hora atiende la mesa de ayuda?').waitFor();
     await globo.getByRole('textbox', { name: 'Escribe el dato que falta' }).fill('8:00');
     const pedido = page.waitForRequest((r) => r.url().endsWith('/api/review') && r.method() === 'POST');
     await globo.getByRole('button', { name: 'Responder' }).click();
-    expect((await pedido).postDataJSON()).toMatchObject({ kind: 'answer', reply: '8:00', target: { document: 'manual-usuario', file: 'documents/manual-usuario/manual.md' } });
+    expect((await pedido).postDataJSON()).toMatchObject({ kind: 'answer', prompt: '¿Desde qué hora atiende la mesa de ayuda?', reply: '8:00', target: { document: 'manual-usuario', file: 'documents/manual-usuario/manual.md' } });
     await globo.waitFor({ state: 'detached' });
     await expect.poll(() => marca.getAttribute('class')).toContain('respondida');
+    // La respuesta se lee en su sitio y la otra pregunta de la misma línea sigue abierta.
+    expect(await marca.getAttribute('data-respuesta')).toBe('8:00');
+    const otra = page.getByRole('article').getByRole('button', { name: /¿Hasta qué hora/ });
+    expect(await otra.getAttribute('class')).not.toContain('respondida');
+    await otra.click();
+    const rapida = page.waitForRequest((r) => r.url().endsWith('/api/review') && r.method() === 'POST');
+    await globo.getByRole('button', { name: 'Lo define el cliente' }).click();
+    expect((await rapida).postDataJSON()).toMatchObject({ prompt: '¿Hasta qué hora atiende la mesa de ayuda?', reply: 'Lo define el cliente' });
+    await globo.waitFor({ state: 'detached' });
     await marca.press('Enter');
     await globo.getByText('8:00').waitFor();
     await globo.getByRole('textbox', { name: 'Cambiar la respuesta' }).waitFor();
+  });
+
+  it('lo que no es pregunta dice de quién es y qué falta', async () => {
+    const page = await lector();
+    const texto_ = page.getByRole('article');
+    const globo = page.getByRole('dialog', { name: 'Responder el dato que falta' });
+    await texto_.getByRole('button', { name: 'Sin comprobar. Ver' }).click();
+    await globo.getByText('Falta comprobar: requiere un teléfono sin datos móviles').waitFor();
+    await page.keyboard.press('Escape');
+    await texto_.getByRole('button', { name: 'Falta un dato. Ver' }).click();
+    await globo.getByText('El agente no explicó qué falta aquí.').waitFor();
+    expect(await globo.getByRole('button', { name: 'No aplica' }).count()).toBe(0);
   });
 
   it('un aviso de la revisión ubica su pasaje', async () => {
@@ -912,7 +934,7 @@ describe('interfaz web: aceptación', () => {
     const page = await acta();
     const traza = page.getByRole('region', { name: /^Trazabilidad/ });
     await traza.getByText('Acceso y sesión').waitFor();
-    await traza.getByText('[por confirmar]').waitFor();
+    await traza.getByText('Sin apartado en el manual').waitFor();
     await traza.getByText(/La característica CP-02 lista el caso "PA-009"/).waitFor();
     await traza.getByText(/Agrega PA-009 a la sección 5/).waitFor();
     await traza.getByRole('button', { name: 'PA-001' }).click();

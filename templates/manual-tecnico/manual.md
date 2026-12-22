@@ -11,7 +11,7 @@
 
 <!-- guía: Diga a quién va dirigido (el equipo que mantendrá o ampliará el sistema) y qué conocimientos supone. Este manual explica cómo está construido el sistema y cómo cambiarlo sin romperlo; la instalación está en el manual de despliegue y el significado de los datos en el diccionario de datos. -->
 
-Este manual describe cómo está construido **{{product.name}}** v{{product.version}} (rama {{source.branch}}, commit {{source.commit}}) y cómo mantenerlo y ampliarlo. Está dirigido al equipo técnico de **{{client.organization}}** o a quien este designe.
+Este manual describe cómo está construido **{{product.name}}** v{{product.version}} (rama {{source.branch}}, commit {{source.commitShort}}) y cómo mantenerlo y ampliarlo. Está dirigido al equipo técnico de **{{client.organization}}** o a quien este designe.
 
 ### 1.2 Documentos relacionados
 
@@ -71,7 +71,7 @@ Las tablas siguientes resumen las operaciones de la API extraídas de su especif
 
 ## 8. Pruebas
 
-<!-- guía: Tipos de prueba, cómo se ejecutan localmente y en la integración continua, y qué cubre cada suite. Los conteos salen de results/ (handover import). -->
+<!-- guía: Tipos de prueba, cómo se ejecutan localmente y en la integración continua, y qué cubre cada suite. Los conteos salen de results/ (`handover test`). -->
 
 [[PRUEBAS]]
 

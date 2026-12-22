@@ -30,29 +30,30 @@ Recommended, depending on the project; propose each with a one-line reason: `pru
 
 ## How to split the work: one agent per document
 
-Five documents in one context pass 300k tokens, re-read at every step. Split:
+Five documents in one context pass 300k tokens. Split:
 
 1. **You (the coordinator)** run the interview, `handover sync`, `handover context` and the tests, keeping only the plan, paths and short summaries. Do not draft documents in this context.
-2. **One agent per document**, each with a fresh context, in section 3's order, at most two at a time, and never two on the same document. Brief each with: the package path and its type (it edits only `documents/<tipo>/`, plus `findings.yaml` if its skill says so); "read `data/context.md` first, then only the skill `<tipo>` and the guide topics it points to"; its open review items (`handover review list --open`); what to return (pages, `[por confirmar]` left with reasons, proposed findings, kit defects; No more than 30 lines).
-3. Without subagents, work one document at a time, re-reading `data/context.md` rather than keeping earlier files in mind.
+2. **One agent per document**, each with a fresh context, in section 3's order, at most two at a time, and never two on the same document. Brief each with: the package path and its type (it edits only `documents/<tipo>/`, plus `findings.yaml` if its skill says so); "read `data/context.md` first, then only the skill `<tipo>` and the guide topics it points to"; its open review items (`handover review list --open`); what to return (pages, questions left for the person, proposed findings, kit defects; No more than 30 lines).
+3. Without subagents, work one document at a time, re-reading `data/context.md`.
 4. **Look at pages, not at whole documents:** only the cover, TOC and flagged pages, one at a time at 60 dpi; never contact sheets (`handover guide layout`).
 
 ## Facts, context and review
 
 - **Run `handover context` first** (writes `data/context.md`); it is an **index, not a substitute for reading the code**.
 - Use the blocks `[[VARIABLES]]`, `[[SERVICIOS]]`, `[[MIGRACIONES]]`, `[[SCRIPTS]]`, `[[CAMBIOS]]`, not transcription. **Never read `data/*.json` directly.**
-- Verify at least the 5 most important extracted facts and **every `[por confirmar]` one**; report a mismatch as a **kit defect**, do not silently correct the document (`handover guide facts`).
+- Verify at least the 5 most important extracted facts and every ambiguous one; report a mismatch as a **kit defect** (`handover guide facts`).
+- **Ask only what the person alone knows**, as a full question: `[por confirmar: ¿…?]` (`handover guide markers`).
 - **Before editing a document**, run `handover review list --open`, apply each reply, close it with `handover review resolve <id> --note "<what changed, file>"`. Never edit review.yaml by hand or answer on the person's behalf (`handover guide review`).
 
 ## 3. Order of work
 
-This order comes from real deliveries; changing it makes documents contradict each other.
+Changing this order makes documents contradict each other.
 
 1. **User manual first** (skill `manual-usuario`): the others cite it, and touring the application by role finds the product's defects. Record each one in `findings.yaml`. If it cannot be written yet (app not running), say so and follow the fallback in skill `pruebas-aceptacion`.
 2. **Report the findings**, ordered by severity. Fixes happen in the product repository; when merged, set `status: fixed` with `fix.commit`. If the user decides not to fix one, mark it `accepted`, reason in `note`.
 3. **Freeze the delivered commit:** once the fixes are in, write that commit in `delivery.source.commit` (`handover set-commit [<ref>]`), check it out, and update the user manual if fixes changed any screen. Install the project's dependencies, then run `handover sync`. Non-Node stacks need an SBOM: `handover guide sbom`.
 4. **Test results from that exact commit:** `handover sync`, the project's pre-test build, then the suites **through `handover test <nombre> --report <archivo> -- <comando...>`** (refuses a dirty tree, ties the result to HEAD). Never write test counts by hand: use `{{results.<nombre>.*}}` and `[[PRUEBAS]]`. Imports, `--cwd`, provenance: `handover guide tests`.
-5. **Deployment manual:** Every command you document must have been run, or be marked `[por confirmar]` with what is missing. Never present an untested step as tested.
+5. **Deployment manual:** Every command you document must have been run, or be marked `[por verificar: <what is missing>]`. Never present an untested step as tested.
 6. **Verification report:** what was verified, how, with what result; cites `[[PRUEBAS]]` and `[[HALLAZGOS]]`; honest about gaps.
 7. **The recommended documents** the user approved, then the **release notes** (from git, PRs and findings).
 8. **Delivery certificate, last:** `[[PARTES]]`, `[[ENTREGABLES]]` and `[[HALLAZGOS estado=abierto]]` as observations. Leave the signature date blank for the client unless agreed.
@@ -65,7 +66,7 @@ Outputs land in `documents/<tipo>/dist/`. Rebuild after the last change to `find
 
 1. Run `handover sync`, `handover build --all`, then `handover check` (`handover check --brief` for routine checks). Fix every error (the fix is printed as `→ <command>`).
 2. Run `handover check --layout` after building; inspect only the flagged pages, the cover and the TOC (`handover guide layout`). `--layout` points to pages; it does not approve layout.
-3. Give the user a summary per document (pages, status), open findings and `[por confirmar]` items left.
+3. Give the user a summary per document (pages, status), open findings and the questions left for them, written out.
 4. When the client provides the missing data, set the documents to `status: final`; `handover check --final` must pass with no errors before anything is sent to be signed.
 5. Keep previous versions. A correction raises `documents[].version` and adds a version-history line.
 6. Diagrams (prefer `flowchart LR` and at most 6 to 8 nodes): `handover guide diagrams`.

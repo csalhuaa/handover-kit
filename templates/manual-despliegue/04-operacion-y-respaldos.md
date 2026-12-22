@@ -145,7 +145,7 @@ Tabla: Política de respaldos y retención
 Tabla: Evidencia de ensayos de restauración ejecutados
 | Fecha | Entorno del ensayo | Commit / versión | Respaldo usado | Conteos verificados | Resultado y observaciones |
 |---|---|---|---|---|---|
-| <AAAA-MM-DD del último ensayo ejecutado> | <Contenedores desechables / servidor de pruebas> | {{source.commit}} | <Identificador o fecha de la copia> | <Tablas/filas y objetos comparados> | <Exitoso / Con observaciones; indicar tiempo total de restauración (RTO)> |
+| <AAAA-MM-DD del último ensayo ejecutado> | <Contenedores desechables / servidor de pruebas> | {{source.commitShort}} | <Identificador o fecha de la copia> | <Tablas/filas y objetos comparados> | <Exitoso / Con observaciones; indicar tiempo total de restauración (RTO)> |
 
 ## 9. Monitoreo y alertas
 

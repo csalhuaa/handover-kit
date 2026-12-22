@@ -70,6 +70,7 @@ import {
 import {
   findTemplatePlaceholdersOnLine,
   findUnresolvedMarkersOnLine,
+  isMarkerCode,
   lintManual,
 } from './manual/lint.js';
 import { parseManual } from './manual/parse.js';
@@ -109,9 +110,10 @@ export interface CheckIssue {
 function fixHintFor(issue: CheckIssue, locale: Locale): string | undefined {
   const { code, area, file } = issue;
   const hints = getStrings(locale).check.fixHints;
-  const dataArea = area === 'dependencies' || area === 'schema' || area === 'api';
+  const dataArea = area === 'dependencies' || area === 'schema' || area === 'api' || area === 'facts';
   if (dataArea && code === 'data-dirty') return hints.commitOutside;
   if (code === 'schema-missing') return hints.schemaMissing;
+  if (code === 'facts-missing') return 'handover extract facts';
   if (dataArea && (code === 'data-commit-mismatch' || code === 'api-missing')) {
     return 'handover sync';
   }
@@ -527,10 +529,24 @@ export function getBuildInputsManifestPath(outPath: string): string {
 
 export interface BuildInputsManifest {
   inputs: Record<string, string>;
+  /** Build of the kit that produced the output; another one may render it differently. */
+  kit?: string;
 }
 
 function hashFileSha256(absPath: string): string {
   return createHash('sha256').update(fs.readFileSync(absPath)).digest('hex');
+}
+
+/** Shared files a document never prints: a change in them does not make its output stale. */
+function unusedSharedInputs(source: DocumentSource | null): Set<string> {
+  const unused = new Set<string>();
+  if (!source) return unused;
+  const text = source.markdown;
+  const blocks = [...text.matchAll(/\[\[\s*([A-Za-z_]+)/g)].map((m) => m[1].toUpperCase());
+  if (!blocks.some((b) => FACTS_BLOCK_NAMES.has(b))) unused.add(FACTS_REL_PATH);
+  const printsFindings = blocks.some((b) => /^(HALLAZGOS|FINDINGS|TRAZABILIDAD|TRACEABILITY)$/.test(b)) || /\{\{[^}]*findings|\bH-\d/i.test(text);
+  if (!printsFindings) unused.add(FINDINGS_FILENAME);
+  return unused;
 }
 
 export function collectDocumentInputs(
@@ -570,14 +586,18 @@ export function collectDocumentInputs(
     }
   }
   addFile(pkg.configPath);
-  addFile(path.join(pkg.dir, FINDINGS_FILENAME));
+  const unused = unusedSharedInputs(source);
+  if (!unused.has(FINDINGS_FILENAME)) addFile(path.join(pkg.dir, FINDINGS_FILENAME));
   addFile(path.join(pkg.dir, DATA_DIRNAME, DEPENDENCIES_FILENAME));
   addFile(path.join(pkg.dir, NOTES_DIRNAME, DEPENDENCIES_NOTES_FILENAME));
   addFile(path.join(pkg.dir, SCHEMA_REL_PATH));
   addFile(path.join(pkg.dir, SCHEMA_NOTES_REL_PATH));
   addFile(path.join(pkg.dir, API_REL_PATH));
   addFile(path.join(pkg.dir, API_NOTES_REL_PATH));
-  addFile(path.join(pkg.dir, FACTS_REL_PATH));
+  if (!unused.has(FACTS_REL_PATH)) addFile(path.join(pkg.dir, FACTS_REL_PATH));
+  if (/\[\[\s*(REGISTRO_|OBSERVACIONES_|RESUMEN_|ACCEPTANCE_|TRAZABILIDAD|TRACEABILITY)/i.test(source?.markdown ?? '')) {
+    addFile(path.join(pkg.dir, ACCEPTANCE_FILENAME));
+  }
 
   const resultsDir = path.join(pkg.dir, RESULTS_DIRNAME);
   if (fs.existsSync(resultsDir) && fs.statSync(resultsDir).isDirectory()) {
@@ -605,6 +625,13 @@ export function collectDocumentInputs(
   for (const { absPath, relPath } of sorted) {
     inputs[relPath] = hashFileSha256(absPath);
   }
+  // {{ref:...}} prints the number and title of a section of another document: only its headings matter.
+  const cited = new Set([...(source?.markdown ?? '').matchAll(/\{\{\s*ref:([\w-]+)#/g)].map((m) => m[1]));
+  for (const type of [...cited].sort()) {
+    const other = pkg.documents.find((d) => d.type === type);
+    const headings = other && loadDocumentSource(other.dir, other.relDir)?.markdown.match(/^#{1,6} .*$/gm);
+    if (headings) inputs[`${other.relDir} (#)`] = createHash('sha256').update(headings.join('\n')).digest('hex');
+  }
   return inputs;
 }
 
@@ -614,13 +641,31 @@ export function writeBuildInputsManifest(
   doc: ResolvedDocument,
   source: DocumentSource,
   parsed: ParsedManual,
+  kit?: string,
 ): void {
   const manifest: BuildInputsManifest = {
     inputs: collectDocumentInputs(pkg, doc, source, parsed),
+    ...(kit ? { kit } : {}),
   };
   const inputsPath = getBuildInputsManifestPath(outPath);
   fs.mkdirSync(path.dirname(inputsPath), { recursive: true });
   fs.writeFileSync(inputsPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
+}
+
+/** The output exists, this same build of the kit made it, and nothing it prints has changed since. */
+export function isOutputCurrent(
+  pkg: LoadedPackage,
+  doc: ResolvedDocument,
+  outPath: string,
+  source: DocumentSource,
+  parsed: ParsedManual,
+  kit: string,
+): boolean {
+  return (
+    fs.existsSync(outPath) &&
+    readBuildInputsManifest(outPath)?.kit === kit &&
+    detectStaleOutput(pkg, doc, outPath, source, parsed) === null
+  );
 }
 
 function readBuildInputsManifest(outPath: string): BuildInputsManifest | null {
@@ -647,7 +692,8 @@ function readBuildInputsManifest(outPath: string): BuildInputsManifest | null {
     ) {
       const entries = Object.entries(raw.inputs as Record<string, unknown>);
       if (entries.every(([, v]) => typeof v === 'string')) {
-        return { inputs: raw.inputs as Record<string, string> };
+        const kit = 'kit' in raw && typeof raw.kit === 'string' ? raw.kit : undefined;
+        return { inputs: raw.inputs as Record<string, string>, ...(kit ? { kit } : {}) };
       }
     }
     return null;
@@ -728,7 +774,9 @@ function detectStaleOutput(
   const saved = readBuildInputsManifest(outPath);
   if (saved) {
     const current = collectDocumentInputs(pkg, doc, source, parsed);
+    const unused = unusedSharedInputs(source);
     for (const [relPath, oldHash] of Object.entries(saved.inputs)) {
+      if (unused.has(relPath)) continue; // listed by builds made before unused files were left out
       if (!(relPath in current) || current[relPath] !== oldHash) {
         return relPath;
       }
@@ -1730,7 +1778,7 @@ export async function checkPackage(options: CheckPackageOptions): Promise<CheckR
     const elevatePlaceholders = final || doc.status === 'final';
     for (const warn of lintResult.warnings) {
       const isPlaceholder =
-        warn.code === 'unresolved-marker' || warn.code === 'template-placeholder';
+        isMarkerCode(warn.code) || warn.code === 'template-placeholder';
       issues.push({
         code: warn.code,
         level: isPlaceholder && elevatePlaceholders ? 'error' : 'warning',
@@ -1744,6 +1792,8 @@ export async function checkPackage(options: CheckPackageOptions): Promise<CheckR
     // Rule 10: references matching /\bH-\d{3,}\b/ that do not exist in findings.yaml
     if (!findingsState.loadFailed) {
       const lines = resolvedMarkdown.split('\n');
+      // Findings with a row written by hand (id -> 0-based line).
+      const tabledFindings = new Map<string, number>();
       const commentState = { inComment: false };
       let codeFenceChar: string | null = null;
       let codeFenceLen = 0;
@@ -1780,6 +1830,7 @@ export async function checkPackage(options: CheckPackageOptions): Promise<CheckR
         let m: RegExpExecArray | null;
         while ((m = FINDING_REF_RE.exec(withoutComments)) !== null) {
           const id = m[0];
+          if (trimmed.startsWith('|')) tabledFindings.set(id, i);
           if (!knownFindingIds.has(id)) {
             const loc = source.mapLine(i + 1);
             issues.push({
@@ -1792,6 +1843,20 @@ export async function checkPackage(options: CheckPackageOptions): Promise<CheckR
             });
           }
         }
+      }
+
+      // The certificate settles what happens with each open finding: a table with only some of them is out of date.
+      const unsettled = findingsState.findings.filter((f) => f.status === 'open' && !tabledFindings.has(f.id)).map((f) => f.id);
+      if (doc.type === 'acta-entrega' && tabledFindings.size > 0 && unsettled.length > 0) {
+        const loc = source.mapLine(Math.max(...tabledFindings.values()) + 1);
+        issues.push({
+          code: 'finding-without-agreement',
+          level: 'warning',
+          area: doc.type,
+          file: loc.file,
+          ...(loc.line !== undefined ? { line: loc.line } : {}),
+          message: cStrings.findingWithoutAgreement(unsettled),
+        });
       }
     }
   }

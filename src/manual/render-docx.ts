@@ -69,6 +69,7 @@ const MAX_COMPOSITE_HEIGHT_CM = 12.0;
 const MAX_PORTRAIT_HEIGHT_CM = 11.0;
 const COMPOSITE_GAP_CM = 0.4;
 const COVER_LOGO_WIDTH_CM = 4.0;
+const COVER_LOGO_MAX_HEIGHT_CM = 3.0;
 const MAX_KEEP_TOGETHER_BODY_ROWS = 6;
 // A small table is only kept on one page when its estimated height is well below a page; otherwise the
 // rows flow (a table taller than a page would leave its heading and caption alone on a near-empty page).
@@ -210,10 +211,15 @@ const SYMBOL_FONT = 'Segoe UI Symbol';
 const SYMBOL_CHARS_RE = /([\u2610-\u2612\u26A0\u2713\u2714\u2717\u2718]+)/g;
 
 function createTextRunsWithSymbolFont(base: IRunOptions & { text: string }): TextRun[] {
-  const { text, ...rest } = base;
+  const { text: raw, ...rest } = base;
+  // A checkbox never stays alone at the end of a line, away from its option.
+  // Short options ("☐ No aplica") also stay in one piece.
+  const text = raw.replace(/([\u2610-\u2612]) (?=\S)(No (?=[a-z]))?/g, (_, box: string, no?: string) =>
+    `${box}\u00A0${no ? 'No\u00A0' : ''}`,
+  );
   const parts = text.split(SYMBOL_CHARS_RE);
   if (parts.length <= 1) {
-    return [new TextRun(base)];
+    return [new TextRun({ ...rest, text })];
   }
   const runs: TextRun[] = [];
   for (let i = 0; i < parts.length; i++) {
@@ -245,10 +251,12 @@ function createTextRunsWithSymbolFont(base: IRunOptions & { text: string }): Tex
  * there. Only the docx runs carry it: the document text, lint and check never see it.
  */
 const IDENT_MIN_LENGTH = 10;
-// Plain identifiers only (letters, digits, `_`, `.`): emails, URLs and paths keep their text untouched.
-const IDENT_RE = /^[A-Za-z][A-Za-z0-9_.]*[A-Za-z0-9]$/;
+// Plain identifiers only (letters, digits, `_`, `.`), also inside a list or parentheses (`MINIO_USER,`): emails,
+// URLs and paths keep their text untouched.
+const IDENT_RE = /^\(?[A-Za-z][A-Za-z0-9_.]*[A-Za-z0-9][,;:)]*$/;
 // Maven coordinates (group:artifact): break only after `.` and `:`, never inside the hyphenated artifact name.
 const MAVEN_RE = /^[A-Za-z][A-Za-z0-9_.-]*:[A-Za-z0-9_.-]*[A-Za-z0-9]$/;
+
 export function allowIdentifierBreaks(text: string): string {
   return text.replace(/\S+/g, (word) => {
     if (word.length < IDENT_MIN_LENGTH) return word;
@@ -768,6 +776,77 @@ function computeCompositeSlotSizeCm(
   return { widthCm, heightCm };
 }
 
+const COVER_LONG_TITLE = 34;
+
+/** Cover of the kit when there is no corporate template: left aligned, title over a rule, control data at the foot. */
+function buildOwnCover(manual: ParsedManual, config: HandoverConfig, configDir: string, primaryHex: string): FileChild[] {
+  const children: FileChild[] = [];
+  const logoPath = config.brand.logo ? path.resolve(configDir, config.brand.logo) : undefined;
+  let logoHeightCm = 0;
+  if (logoPath && fs.existsSync(logoPath)) {
+    const logoRun = createImageRun(logoPath, (w, h) => {
+      const scale = Math.min(COVER_LOGO_WIDTH_CM / w, COVER_LOGO_MAX_HEIGHT_CM / h);
+      logoHeightCm = h * scale;
+      return { widthCm: w * scale, heightCm: logoHeightCm };
+    });
+    children.push(new Paragraph({ spacing: { after: ptToTwips(8) }, children: [logoRun] }));
+  }
+  children.push(
+    new Paragraph({
+      spacing: { after: 0 },
+      children: [new TextRun({ text: config.organization, bold: true, size: ptToHalfPt(12), color: DARK_HEX })],
+    }),
+    new Paragraph({
+      spacing: { before: cmToTwips(Math.max(3, 6 - logoHeightCm)), after: ptToTwips(6), line: 240, lineRule: LineRuleType.AUTO },
+      children: [
+        new TextRun({
+          text: manual.cover.title,
+          bold: true,
+          size: ptToHalfPt(manual.cover.title.length > COVER_LONG_TITLE ? 28 : 36),
+          color: primaryHex,
+        }),
+      ],
+    }),
+    new Paragraph({
+      spacing: { after: cmToTwips(5) },
+      border: { bottom: { style: BorderStyle.SINGLE, size: 24, color: primaryHex, space: 14 } },
+      children: [new TextRun({ text: manual.cover.subtitle ?? '', size: ptToHalfPt(18), color: DARK_HEX })],
+    }),
+  );
+
+  if (manual.cover.metadata.length > 0) {
+    const colWidths = [cmToTwips(5), cmToTwips(USABLE_WIDTH_CM - 5)];
+    const none = { style: BorderStyle.NONE, size: 0, color: 'auto' };
+    const line = { style: BorderStyle.SINGLE, size: 4, color: TABLE_BORDER_HEX };
+    children.push(
+      new Table({
+        layout: TableLayoutType.FIXED,
+        columnWidths: colWidths,
+        width: { size: colWidths[0] + colWidths[1], type: WidthType.DXA },
+        borders: { top: line, bottom: line, left: none, right: none, insideHorizontal: line, insideVertical: none },
+        rows: manual.cover.metadata.map(
+          (entry) =>
+            new TableRow({
+              cantSplit: true,
+              children: [
+                [new TextRun({ text: entry.key, size: ptToHalfPt(10), color: GRAY_HEX })],
+                renderInlines(entry.inlines, { sizePt: 10, linkColor: primaryHex }),
+              ].map(
+                (runs, i) =>
+                  new TableCell({
+                    width: { size: colWidths[i], type: WidthType.DXA },
+                    margins: { top: 70, bottom: 70, left: i === 0 ? 0 : 100, right: 100 },
+                    children: [new Paragraph({ spacing: { after: 0 }, children: runs })],
+                  }),
+              ),
+            }),
+        ),
+      }),
+    );
+  }
+  return children;
+}
+
 function buildCoverChildren(
   manual: ParsedManual,
   config: HandoverConfig,
@@ -775,6 +854,7 @@ function buildCoverChildren(
   primaryHex: string,
   reference?: LoadedReferenceDoc,
 ): FileChild[] {
+  if (!reference) return buildOwnCover(manual, config, configDir, primaryHex);
   const children: FileChild[] = [];
 
   for (let k = 0; k < 3; k++) {
@@ -937,6 +1017,65 @@ export function estimateTableHeightCm(
   return rowHeight(headers) + rows.reduce((acc, row) => acc + rowHeight(row), 0);
 }
 
+/** Pieces Word cannot split across lines: it breaks at spaces, after hyphens between letters and where we allow it. */
+function unbreakableWords(text: string): string[] {
+  return allowIdentifierBreaks(text).replace(/([a-záéíóúñ]{3}-)(?=[a-záéíóúñ])/g, '$1 ').split(/[\s\u200B]+/);
+}
+
+const BALANCE_STEP_CM = 0.25;
+const BALANCE_MAX_MOVES = 60;
+const BALANCE_SAMPLE_ROWS = 80;
+
+/**
+ * Moves width between columns while that makes the table shorter: a prose column squeezed by long identifiers
+ * would otherwise stretch every row. No column goes below its longest word that can fit on one line.
+ */
+function balanceWidths(headers: TableCellNode[], rows: TableCellNode[][], initial: number[]): number[] {
+  if (initial.length < 2 || rows.length === 0) return initial;
+  const sample = [headers, ...rows.slice(0, BALANCE_SAMPLE_ROWS)];
+  const lengths = sample.map((row) => initial.map((_, i) => cellPlainText(row[i]).split('\n').map((l) => l.length)));
+  const floors = initial.map((width, i) => {
+    let longest = 1;
+    for (const row of sample) {
+      for (const word of unbreakableWords(cellPlainText(row[i]))) {
+        if (word.length > longest && word.length * MIN_COL_CHAR_WIDTH_CM + MIN_COL_PADDING_CM <= MIN_COL_MAX_CM) longest = word.length;
+      }
+    }
+    return Math.min(width, longest * MIN_COL_CHAR_WIDTH_CM + MIN_COL_PADDING_CM);
+  });
+  const linesOf = (i: number, width: number): number[] => {
+    const perLine = Math.max(1, Math.floor((width - TABLE_CELL_SIDE_PADDING_CM) / MIN_COL_CHAR_WIDTH_CM));
+    return lengths.map((row) => row[i].reduce((acc, l) => acc + Math.max(1, Math.ceil(l / perLine)), 0));
+  };
+  const widths = [...initial];
+  const lines = widths.map((w, i) => linesOf(i, w));
+  const total = (cols: number[][]): number => lengths.reduce((acc, _, r) => acc + Math.max(...cols.map((c) => c[r])), 0);
+  let current = total(lines);
+  for (let move = 0; move < BALANCE_MAX_MOVES; move++) {
+    let best: { from: number; to: number; amount: number; height: number } | null = null;
+    for (let from = 0; from < widths.length; from++) {
+      // A single step may not save a line yet, so larger moves are tried too.
+      for (const amount of [BALANCE_STEP_CM, BALANCE_STEP_CM * 3]) {
+        if (widths[from] - amount < floors[from]) continue;
+        const thinner = linesOf(from, widths[from] - amount);
+        for (let to = 0; to < widths.length; to++) {
+          if (to === from) continue;
+          const wider = linesOf(to, widths[to] + amount);
+          const height = total(lines.map((c, i) => (i === from ? thinner : i === to ? wider : c)));
+          if (height < current && (!best || height < best.height)) best = { from, to, amount, height };
+        }
+      }
+    }
+    if (!best) break;
+    widths[best.from] -= best.amount;
+    widths[best.to] += best.amount;
+    lines[best.from] = linesOf(best.from, widths[best.from]);
+    lines[best.to] = linesOf(best.to, widths[best.to]);
+    current = best.height;
+  }
+  return widths;
+}
+
 export function computeTableColumnWidthsTwips(
   headers: TableCellNode[],
   rows: TableCellNode[][],
@@ -954,7 +1093,7 @@ export function computeTableColumnWidthsTwips(
   const mini = headers.map((header, colIdx) => {
     const texts = [cellPlainText(header), ...rows.map((r) => cellPlainText(r[colIdx]))];
     const maxWordLen = texts.reduce((acc, text) => {
-      for (const word of text.split(/\s+/)) {
+      for (const word of unbreakableWords(text)) {
         if (word.length > acc) acc = word.length;
       }
       return acc;
@@ -973,31 +1112,34 @@ export function computeTableColumnWidthsTwips(
     const totalSlack = slack.reduce((acc, v) => acc + v, 0);
     if (totalSlack >= excess && totalSlack > 0) {
       widthsCm = widthsCm.map((w, idx) => w - (excess * slack[idx]) / totalSlack);
-    } else if (sumCm > 0) {
-      // Extreme case: the minimum widths do not fit. Keep genuinely narrow columns (short words
-      // such as "Nulo", "Sí", dates) at their minimum, and let wide columns share the rest.
-      const NARROW_CM = 2.5;
-      const NARROW_MAX_LEN = 12;
-      const WIDE_FLOOR_CM = 1.5;
-      const isNarrow = mini.map((m, idx) => m <= NARROW_CM && largo[idx] <= NARROW_MAX_LEN);
-      const narrowTotal = mini.reduce((acc, m, idx) => acc + (isNarrow[idx] ? m : 0), 0);
-      const wideIdx = isNarrow.map((n, idx) => (!n ? idx : -1)).filter((idx) => idx >= 0);
-      const remaining = usableWidthCm - narrowTotal;
-      const wideLen = wideIdx.reduce((acc, idx) => acc + largo[idx], 0) || 1;
-      const proposed = mini.map((m, idx) => (isNarrow[idx] ? m : (remaining * largo[idx]) / wideLen));
-      if (
-        wideIdx.length > 0 &&
-        remaining >= wideIdx.length * WIDE_FLOOR_CM &&
-        wideIdx.every((idx) => proposed[idx] >= WIDE_FLOOR_CM)
-      ) {
-        widthsCm = proposed;
-      } else {
-        widthsCm = widthsCm.map((w) => (w * usableWidthCm) / sumCm);
+    } else {
+      // The minimum widths do not fit: lower only the widest ones to a common ceiling. The short columns
+      // (roles, dates, "Sí") keep theirs, so no ordinary word is split.
+      let ceiling = usableWidthCm;
+      let left = usableWidthCm;
+      const ascending = [...mini].sort((a, b) => a - b);
+      for (const [i, m] of ascending.entries()) {
+        const share = left / (ascending.length - i);
+        if (m > share) {
+          ceiling = share;
+          break;
+        }
+        left -= m;
       }
+      widthsCm = mini.map((m) => Math.min(m, ceiling));
     }
   }
 
-  return widthsCm.map(cmToTwips);
+  return balanceWidths(headers, rows, widthsCm).map(cmToTwips);
+}
+
+const TABLE_SPACERS = new WeakSet<object>();
+
+/** Small gap after a table. It is dropped before a page break: alone on the next page it would leave a blank one. */
+function tableSpacer(): Paragraph {
+  const spacer = new Paragraph({ spacing: { before: 0, after: 0, line: ptToTwips(10), lineRule: LineRuleType.EXACT } });
+  TABLE_SPACERS.add(spacer);
+  return spacer;
 }
 
 function buildTableBlock(
@@ -1145,7 +1287,7 @@ function buildTableBlock(
     }),
   );
 
-  out.push(new Paragraph({ spacing: { after: ptToTwips(2) } }));
+  out.push(tableSpacer());
   return out;
 }
 
@@ -1206,7 +1348,7 @@ function buildCalloutBlock(
     ],
   });
 
-  return [calloutTable, new Paragraph({ spacing: { after: ptToTwips(2) } })];
+  return [calloutTable, tableSpacer()];
 }
 
 function buildCodeBlock(node: Extract<BlockNode, { type: 'code_block' }>): FileChild[] {
@@ -1301,39 +1443,35 @@ export async function renderDocx(options: RenderDocxOptions): Promise<Buffer> {
   const coverChildren = buildCoverChildren(manual, config, configDir, primaryHex, reference);
   const bodyChildren: FileChild[] = [];
 
+  // A long front matter is set tighter, so that its last line or two do not take a page of their own.
+  const frontMatterEntries = manual.blocks.filter(
+    (b) => (b.type === 'heading' && b.level <= 3) || b.type === 'figure' || b.type === 'table',
+  ).length;
+  const tocGap = frontMatterEntries > 40 ? 0 : ptToTwips(2);
+  const tocLine = frontMatterEntries > 40 ? 226 : 240;
+
   // The body always starts on a new page after the front matter (TOC and lists of figures/tables),
   // even for documents whose chapters do not break pages.
   let afterFrontMatter = false;
+  const frontMatterTitle = (text: string, gapBefore: boolean): Paragraph =>
+    new Paragraph({
+      ...(tocHeadingStyleId
+        ? { style: tocHeadingStyleId }
+        : { spacing: { before: gapBefore ? ptToTwips(16) : 0, after: ptToTwips(5) } }),
+      keepNext: true,
+      children: [
+        new TextRun({
+          text,
+          ...(tocHeadingStyleId ? {} : { bold: true, size: ptToHalfPt(16) }),
+          ...(reference ? {} : { color: primaryHex }),
+        }),
+      ],
+    });
   for (const [blockIdx, block] of manual.blocks.entries()) {
     switch (block.type) {
       case 'toc': {
         afterFrontMatter = true;
-        bodyChildren.push(
-          reference
-            ? new Paragraph({
-                ...(tocHeadingStyleId
-                  ? { style: tocHeadingStyleId }
-                  : { spacing: { after: ptToTwips(5) } }),
-                keepNext: true,
-                children: [
-                  new TextRun({
-                    text: strings.tocTitle,
-                    ...(tocHeadingStyleId ? {} : { bold: true, size: ptToHalfPt(16) }),
-                  }),
-                ],
-              })
-            : new Paragraph({
-                spacing: { after: ptToTwips(5) },
-                children: [
-                  new TextRun({
-                    text: strings.tocTitle,
-                    bold: true,
-                    size: ptToHalfPt(16),
-                    color: primaryHex,
-                  }),
-                ],
-              }),
-        );
+        bodyChildren.push(frontMatterTitle(strings.tocTitle, false));
         bodyChildren.push(
           new TableOfContents(strings.tocTitle, {
             hyperlink: true,
@@ -1380,9 +1518,17 @@ export async function renderDocx(options: RenderDocxOptions): Promise<Buffer> {
         const children = block.anchor
           ? [new Bookmark({ id: toBookmarkName(block.anchor), children: headingRuns })]
           : headingRuns;
+        // The title of a list of figures or tables belongs to the front matter: it follows the contents
+        // on the same page and is not one more chapter of them.
+        const following = manual.blocks[blockIdx + 1]?.type;
+        if (block.level === 2 && (following === 'list_of_figures' || following === 'list_of_tables')) {
+          bodyChildren.push(frontMatterTitle(block.text, bodyChildren.length > 0));
+          break;
+        }
         const needsChapterBreak =
           block.level === 2 && bodyChildren.length > 0 && (chapterPageBreak || afterFrontMatter);
         if (block.level === 2) afterFrontMatter = false;
+        if (needsChapterBreak && TABLE_SPACERS.has(bodyChildren[bodyChildren.length - 1])) bodyChildren.pop();
         const paraOpts: IParagraphOptions = {
           heading: headingLevel,
           // Explicit outline level: Word infers it from its built-in heading styles, LibreOffice
@@ -1410,7 +1556,12 @@ export async function renderDocx(options: RenderDocxOptions): Promise<Buffer> {
 
       case 'list_item': {
         const leftCm = 0.9 + 0.8 * block.level;
-        const leadText = block.ordered
+        const first = block.inlines[0];
+        const box = !block.ordered && first?.type === 'text' ? /^([\u2610-\u2612])\s+/.exec(first.text) : null;
+        const inlines = box ? [{ ...first, text: first.text.slice(box[0].length) } as InlineNode, ...block.inlines.slice(1)] : block.inlines;
+        const leadText = box
+          ? box[1]
+          : block.ordered
           ? `${block.number ?? 1}.`
           : block.level === 0
             ? '•'
@@ -1429,9 +1580,9 @@ export async function renderDocx(options: RenderDocxOptions): Promise<Buffer> {
             ],
             spacing: { after: ptToTwips(3) },
             children: [
-              new TextRun({ text: leadText }),
+              ...createTextRunsWithSymbolFont({ text: leadText }),
               new TextRun({ children: [new Tab()] }),
-              ...renderInlines(block.inlines, { linkColor: primaryHex }),
+              ...renderInlines(inlines, { linkColor: primaryHex }),
             ],
           }),
         );
@@ -1493,7 +1644,7 @@ export async function renderDocx(options: RenderDocxOptions): Promise<Buffer> {
               rows: [new TableRow({ cantSplit: true, children: cells })],
             }),
           );
-          bodyChildren.push(new Paragraph({ spacing: { after: ptToTwips(2) } }));
+          bodyChildren.push(tableSpacer());
           break;
         }
         const count = block.images.length;
@@ -1564,9 +1715,12 @@ export async function renderDocx(options: RenderDocxOptions): Promise<Buffer> {
   }
 
   const version = extractDocumentVersion(manual);
-  const headerText = version
-    ? `${manual.cover.title} — ${strings.versionLabel} ${version}`
-    : manual.cover.title;
+  const code = manual.cover.metadata.find((e) => /^(c[oó]digo|(document )?code)\b/i.test(e.key))?.value;
+  // Document control on every page: what it is above, which issue of it below.
+  const controlText = [code, version ? `${strings.versionLabel} ${version}` : ''].filter(Boolean).join(', ');
+  const rightTab = [{ type: TabStopType.RIGHT, position: cmToTwips(usableWidthCm) }];
+  const hairline = { style: BorderStyle.SINGLE, size: 4, color: TABLE_BORDER_HEX, space: 4 };
+  const small = (text: string): TextRun => new TextRun({ text, size: ptToHalfPt(8), color: GRAY_HEX });
 
   const builtInParagraphStyles: IParagraphStyleOptions[] = [
     {
@@ -1595,8 +1749,8 @@ export async function renderDocx(options: RenderDocxOptions): Promise<Buffer> {
       paragraph: {
         spacing: {
           before: 0,
-          after: ptToTwips(2),
-          line: 240,
+          after: tocGap,
+          line: tocLine,
           lineRule: LineRuleType.AUTO,
         },
       },
@@ -1613,10 +1767,22 @@ export async function renderDocx(options: RenderDocxOptions): Promise<Buffer> {
         indent: { left: ptToTwips(10.5) },
         spacing: {
           before: 0,
-          after: ptToTwips(2),
-          line: 240,
+          after: tocGap,
+          line: tocLine,
           lineRule: LineRuleType.AUTO,
         },
+      },
+    },
+    {
+      id: 'TableofFigures',
+      name: 'table of figures',
+      basedOn: 'Normal',
+      next: 'Normal',
+      uiPriority: 99,
+      semiHidden: true,
+      unhideWhenUsed: true,
+      paragraph: {
+        spacing: { before: 0, after: tocGap, line: tocLine, lineRule: LineRuleType.AUTO },
       },
     },
   ];
@@ -1657,6 +1823,7 @@ export async function renderDocx(options: RenderDocxOptions): Promise<Buffer> {
                       eastAsia: font,
                     },
                     size: ptToHalfPt(10.5),
+                    language: { value: config.locale === 'en' ? 'en-US' : 'es-ES' },
                   },
                   paragraph: {
                     spacing: {
@@ -1722,14 +1889,9 @@ export async function renderDocx(options: RenderDocxOptions): Promise<Buffer> {
             default: new Header({
               children: [
                 new Paragraph({
-                  alignment: AlignmentType.RIGHT,
-                  children: [
-                    new TextRun({
-                      text: headerText,
-                      size: ptToHalfPt(8),
-                      color: GRAY_HEX,
-                    }),
-                  ],
+                  tabStops: rightTab,
+                  border: { bottom: hairline },
+                  children: [small(manual.cover.subtitle ?? ''), new TextRun({ children: [new Tab()] }), small(manual.cover.title)],
                 }),
               ],
             }),
@@ -1738,15 +1900,14 @@ export async function renderDocx(options: RenderDocxOptions): Promise<Buffer> {
             default: new Footer({
               children: [
                 new Paragraph({
-                  alignment: AlignmentType.CENTER,
+                  tabStops: rightTab,
                   children: [
+                    small(controlText),
+                    new TextRun({ children: [new Tab()] }),
                     new TextRun({
-                      text: `${strings.pageLabel} `,
+                      children: [`${strings.pageLabel} `, PageNumber.CURRENT, ` ${strings.pageOf} `, PageNumber.TOTAL_PAGES],
                       size: ptToHalfPt(8),
-                    }),
-                    new TextRun({
-                      children: [PageNumber.CURRENT],
-                      size: ptToHalfPt(8),
+                      color: GRAY_HEX,
                     }),
                   ],
                 }),

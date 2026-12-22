@@ -12,7 +12,7 @@
 
 1. <Conéctese por SSH al servidor y verifique la sincronización horaria y la versión del sistema operativo y de contenedores.>
 2. <Configure los registros DNS (A o CNAME) requeridos para cada servicio público y verifique que resuelvan a la IP esperada.>
-3. <Instale o verifique la plataforma de despliegue (p. ej., panel de contenedores, Docker Compose u orquestador) y clone el repositorio en la ruta operativa del servidor en la rama {{source.branch}} y commit {{source.commit}}.>
+3. <Instale o verifique la plataforma de despliegue (p. ej., panel de contenedores, Docker Compose u orquestador) y clone el repositorio en la ruta operativa del servidor en la rama {{source.branch}} y commit {{source.commitShort}}.>
 
 **Resultado:** El servidor está accesible, los nombres DNS resuelven correctamente y los archivos de despliegue están disponibles en la ruta esperada.
 
@@ -49,7 +49,7 @@
 1. <Indique si las migraciones corren automáticamente durante el despliegue o se ejecutan con un comando explícito; incluya el comando exacto del repositorio.>
 2. <Verifique en el registro de salida que todas las migraciones finalizaron sin errores y confirme la última migración aplicada consultando la tabla o esquema correspondiente.>
 
-**Resultado:** El esquema de base de datos está completo y coincide con el commit {{source.commit}}.
+**Resultado:** El esquema de base de datos está completo y coincide con el commit {{source.commitShort}}.
 
 **Si algo falla:** Detenga el arranque de la aplicación si una migración falló. No modifique el esquema manualmente en producción; registre el mensaje de error exacto y escale según la sección 12.2.
 

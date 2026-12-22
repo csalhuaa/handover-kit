@@ -3,6 +3,7 @@ import path from 'node:path';
 import YAML, { isSeq, YAMLMap, YAMLSeq } from 'yaml';
 import { z } from 'zod';
 import {
+  useValidationLanguage,
   brandSchema,
   ConfigError,
   createAppSchema,
@@ -72,7 +73,7 @@ export const DOCUMENT_CATALOG: Record<DocumentType, DocumentCatalogEntry> = {
   'pruebas-aceptacion': {
     sigla: 'PA',
     level: 'recommended',
-    chapterPageBreak: true,
+    chapterPageBreak: false,
     titles: { es: 'Plan y casos de pruebas de aceptación', en: 'Acceptance test plan and cases' },
   },
   'notas-version': {
@@ -84,7 +85,7 @@ export const DOCUMENT_CATALOG: Record<DocumentType, DocumentCatalogEntry> = {
   'manual-tecnico': {
     sigla: 'MT',
     level: 'recommended',
-    chapterPageBreak: true,
+    chapterPageBreak: false,
     titles: { es: 'Manual técnico', en: 'Technical manual' },
   },
   'diccionario-datos': {
@@ -394,6 +395,7 @@ export const documentEntrySchema = z.object({
 });
 
 export function createManifestSchema(locale: Locale) {
+  useValidationLanguage(locale);
   const m = getStrings(locale).manifest;
   return z
     .object({

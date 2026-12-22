@@ -74,7 +74,7 @@ Tabla: Componentes incluidos en la versión
 
 <!-- guía: La fuente única de hallazgos es findings.yaml; no duplique ni reescriba manualmente filas ni invente identificadores. Los bloques [[HALLAZGOS estado=corregido]] y [[HALLAZGOS estado=abierto]] se generan automáticamente. Use la lista final solo para limitaciones de plataforma o entorno no registradas en findings.yaml. -->
 
-Estado consolidado en `findings.yaml`: **{{findings.total}}** hallazgo(s) registrados, **{{findings.fixed}}** corregido(s) y **{{findings.open}}** abierto(s).
+Estado de los hallazgos: **{{findings.total}}** registrado(s), **{{findings.fixed}}** corregido(s) y **{{findings.open}}** abierto(s).
 
 ### 4.1 Hallazgos corregidos
 
@@ -84,7 +84,7 @@ Estado consolidado en `findings.yaml`: **{{findings.total}}** hallazgo(s) regist
 
 [[HALLAZGOS estado=abierto]]
 
-Limitaciones operativas o de entorno adicionales (no registradas como hallazgos en `findings.yaml`):
+Limitaciones operativas o de entorno adicionales:
 
 - <Ejemplo: plataformas no soportadas, entorno provisional o validaciones pendientes; si no hay limitaciones adicionales, elimine esta lista.>
 
@@ -127,7 +127,7 @@ Si esta entrega es una instalación nueva, omita estos pasos y consulte el manua
 Tabla: Versiones anteriores del producto
 | Versión | Fecha | Rango Git o etiqueta | Resumen de hitos |
 |---|---|---|---|
-| {{product.version}} | {{dates.delivery}} | <Etiqueta o rango hasta {{source.commit}}> | <Resumen breve de esta versión> |
+| {{product.version}} | {{dates.delivery}} | <Etiqueta o rango hasta {{source.commitShort}}> | <Resumen breve de esta versión> |
 
 ### 6.3 Contactos de soporte
 

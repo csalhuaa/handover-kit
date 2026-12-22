@@ -26,13 +26,22 @@ function readMarkdownSet(dir: string): Map<string, string> {
   return files;
 }
 
-/** 'template' while the markdown files are still those of the kit template (or there are none yet). */
+const TEMPLATE_SHARE = 0.85;
+
+/**
+ * 'template' while almost every line is still one of the kit template (or there are no files yet). Not an exact
+ * comparison: a document created with an older version of the kit, or with a word changed, is not written either.
+ */
 function documentContent(doc: ResolvedDocument): FolioInfo['content'] {
   const own = readMarkdownSet(doc.dir);
   if (own.size === 0) return 'template';
   const template = readMarkdownSet(resolveTemplateDir(doc.custom ? 'personalizado' : doc.type));
-  const same = own.size === template.size && [...own].every(([name, text]) => template.get(name) === text);
-  return same ? 'template' : 'written';
+  const linesOf = (files: Map<string, string>) =>
+    [...files.values()].flatMap((text) => text.split('\n')).map((line) => line.trim()).filter((line) => line !== '');
+  const known = new Set(linesOf(template));
+  const lines = linesOf(own);
+  const shared = lines.filter((line) => known.has(line)).length;
+  return shared >= known.size * TEMPLATE_SHARE && shared >= lines.length * TEMPLATE_SHARE ? 'template' : 'written';
 }
 
 /** Length of each markdown file, in reading order. */
@@ -144,8 +153,9 @@ export async function buildStateResponse(options: {
 
   const pendingByDoc = new Map<string, number>();
   for (const item of inbox.items) {
-    if (item.document) {
-      pendingByDoc.set(item.document, (pendingByDoc.get(item.document) ?? 0) + 1);
+    // A question shared by several documents is pending in each of them.
+    for (const document of new Set((item.places ?? [item]).map((p) => p.document))) {
+      if (document) pendingByDoc.set(document, (pendingByDoc.get(document) ?? 0) + 1);
     }
   }
 

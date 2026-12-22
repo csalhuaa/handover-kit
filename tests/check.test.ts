@@ -769,7 +769,7 @@ describe('handover check', () => {
     expect(tpLines[0]).toContain('línea 6 "<tres>"');
     expect(tpLines[0]).not.toContain('<cuatro>');
     expect(umLines).toHaveLength(1);
-    expect(umLines[0]).toContain('4 marcadores sin resolver');
+    expect(umLines[0]).toContain('4 marcadores que no dicen qué falta');
     expect(umLines[0]).toContain('línea 8 "[por confirmar]"');
     expect(umLines[0]).toContain('línea 9 "[por confirmar]"');
     expect(umLines[0]).toContain('línea 10 "[por confirmar]"');

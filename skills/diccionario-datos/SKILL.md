@@ -42,7 +42,7 @@ Comments in the database (`COMMENT ON`) are used when there is no note; the note
    - the extraction comes from the delivered commit without uncommitted changes;
    - each table with undescribed columns is reported, with their names;
    - a note about a table or column that no longer exists is an error: the note is stale, fix or remove it.
-3. For PostgreSQL, the schema extracted with PGlite reflects the migrations, not the version of the production server: write the production PostgreSQL version as `[por confirmar]` unless the user gives it.
+3. For PostgreSQL, the schema extracted with PGlite reflects the migrations, not the version of the production server: write the production PostgreSQL version as `[por confirmar: ¿Qué versión de PostgreSQL usa el servidor de producción?]` unless the user gives it.
 4. After regrouping tables in `groups`, run `handover diagrams --prune` to remove the orphaned generated ER diagrams.
 5. Look at the PDF. Long types and defaults must not break the tables.
 

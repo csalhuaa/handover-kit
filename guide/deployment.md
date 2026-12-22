@@ -27,9 +27,9 @@ Check, at least, and keep the evidence (command and key output line) for the ver
 - `bash -n <script>` on every shell script.
 - `git ls-files --eol` to find scripts with CRLF line endings.
 
-Deployment risks are often found just by reading the compose files and scripts (migrations that are not automated, a service without a healthcheck): record them as findings in `findings.yaml`. Everything you did not execute stays `[por confirmar]`. When you confirm a defect by running it, record it with `verified: { date, method }` (date and the command or procedure that reproduced it).
+Deployment risks are often found just by reading the compose files and scripts (migrations that are not automated, a service without a healthcheck): record them as findings in `findings.yaml`. Everything you did not execute stays `[por verificar: <what is missing>]`. When you confirm a defect by running it, record it with `verified: { date, method }` (date and the command or procedure that reproduced it).
 
-**Cannot be verified locally**, write `[por confirmar]` with what is missing to verify it: DNS, public TLS certificates, the PaaS user interface, external storage such as S3 or R2, host cron jobs, firewalls, email delivery. When the user gives you access to the real environment, verify these there and remove the marker.
+**Cannot be verified locally**, write `[por verificar: <what is missing>]` (one marker per section is enough when everything in it depends on the same server; `handover guide markers`): DNS, public TLS certificates, the PaaS user interface, external storage such as S3 or R2, host cron jobs, firewalls, email delivery. When the user gives you access to the real environment, verify these there and remove the marker.
 
 ## Blocks and facts
 

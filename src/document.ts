@@ -305,6 +305,12 @@ export function buildVariableContext(
 
 const FORBIDDEN_PATH_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
+/** Drops the columns nobody filled in: an empty "Teléfono" column reads as a forgotten one. */
+function withoutEmptyColumns(headers: string[], rows: string[][]): { headers: string[]; rows: string[][] } {
+  const keep = headers.map((_, i) => rows.length === 0 || rows.some((r) => r[i]?.trim()));
+  return { headers: headers.filter((_, i) => keep[i]), rows: rows.map((r) => r.filter((_, i) => keep[i])) };
+}
+
 function lookupDottedPath(root: unknown, parts: string[]): string | undefined {
   let cur: unknown = root;
   for (const part of parts) {
@@ -361,6 +367,9 @@ function resolveVariablePath(varPath: string, context: VariableContext): string 
   if (!context.delivery) {
     return undefined;
   }
+
+  // Short form for running text; the full commit goes on the cover and where it has to be exact.
+  if (varPath === 'source.commitShort') return context.delivery.source?.commit?.slice(0, 7);
 
   return lookupDottedPath(context.delivery, parts);
 }
@@ -995,9 +1004,8 @@ export function resolveDataBlocks(
         c.phone ? rManifest(c.phone, `delivery.contacts[${i}].phone`) : '',
         c.email ? rManifest(c.email, `delivery.contacts[${i}].email`) : '',
       ]);
-      expanded.push(
-        table(block.line, bStrings.captions.contacts, bStrings.headers.contacts, rows),
-      );
+      const shown = withoutEmptyColumns(bStrings.headers.contacts, rows);
+      expanded.push(table(block.line, bStrings.captions.contacts, shown.headers, shown.rows));
       continue;
     }
 
@@ -1012,14 +1020,8 @@ export function resolveDataBlocks(
         rManifest(env.url, `delivery.environments[${i}].url`),
         env.note ? rManifest(env.note, `delivery.environments[${i}].note`) : '',
       ]);
-      expanded.push(
-        table(
-          block.line,
-          bStrings.captions.environments,
-          bStrings.headers.environments,
-          rows,
-        ),
-      );
+      const shown = withoutEmptyColumns(bStrings.headers.environments, rows);
+      expanded.push(table(block.line, bStrings.captions.environments, shown.headers, shown.rows));
       continue;
     }
 
@@ -1552,6 +1554,10 @@ export function applyGeneratedCover(
 
   if (!parsed.cover.title) {
     parsed.cover.title = rManifest(doc.title, `${docPathPrefix}.title`);
+  }
+  // The cover and every page header name the product, also when the document does not write it.
+  if (!parsed.cover.subtitle && pkg.manifest.delivery) {
+    parsed.cover.subtitle = rManifest(pkg.manifest.delivery.product.name, 'delivery.product.name');
   }
 
   if (parsed.cover.metadata.length > 0) {

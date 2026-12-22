@@ -327,7 +327,15 @@ kbd { font: 500 12px var(--sans); color: var(--gris); }
 .page-break { border: 0; border-top: 1px dashed var(--linea); }
 .indice-generado, .documento :is(h2, h3):has(+ .indice-generado) { display: none; }
 .falta { cursor: pointer; font-weight: 550; background: var(--marcador-2); }
+.falta:is(.verify, .unclear) { background: var(--rojo-tenue); color: var(--rojo); }
 .falta.respondida { background: var(--azul-tenue); color: var(--azul); }
+/* La respuesta se lee en su sitio antes de que el agente la lleve al texto. */
+.falta.respondida[data-respuesta]::after { content: " " attr(data-respuesta); font-weight: 700; }
+.globo-pregunta { font-size: 16px; font-weight: 600; line-height: 1.4; text-wrap: pretty; }
+.rapidas { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.rapidas button { padding: 5px 12px; border: 1px solid var(--linea); border-radius: 999px; background: var(--hoja); color: var(--gris); font: inherit; font-size: 13px; cursor: pointer; }
+.rapidas button:hover:not(:disabled) { border-color: var(--azul); color: var(--azul); }
+.rapidas button:disabled { opacity: .45; cursor: default; }
 .resaltado { outline: 2px solid var(--azul); outline-offset: 6px; border-radius: 2px; }
 .ancla-marca { background: var(--marcador); }
 ::highlight(ancla) { background-color: var(--marcador); }

@@ -4,7 +4,7 @@
 
 ### 1.1 Propósito y alcance
 
-Este manual describe cómo instalar, configurar, poner en marcha, operar y respaldar **{{product.name}}** (versión {{product.version}}, rama {{source.branch}}, commit {{source.commit}}) para **{{client.organization}}**.
+Este manual describe cómo instalar, configurar, poner en marcha, operar y respaldar **{{product.name}}** (versión {{product.version}}, rama {{source.branch}}, commit {{source.commitShort}}) para **{{client.organization}}**.
 
 Tabla: Alcance del manual
 | Incluye | No incluye |

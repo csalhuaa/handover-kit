@@ -26,7 +26,7 @@ Work on a clean clone of the delivered commit (`git worktree` or fresh clone; ne
 - **Build from a complete checkout.** A sparse clone breaks image builds; that is your copy's problem. Do not record it as a defect.
 - **Generate throwaway secrets** (`openssl rand -hex 32`) and never print them in reports or documents.
 
-Check at least required variables, variable table vs code, first deployment, initial setup, health checks, backup **and restore** (a backup without a tested restore is not verified), update and rollback, TLS, scripts, and keep the evidence (command and key output line) for the verification report. The checklist, what you can verify without Docker, and what cannot be verified locally (write `[por confirmar]` with what is missing): `handover guide deployment`. Everything you did not execute stays `[por confirmar]`. Record risks found by reading, and defects confirmed by running (`verified: { date, method }`), in `findings.yaml`.
+Check at least required variables, variable table vs code, first deployment, initial setup, health checks, backup **and restore** (a backup without a tested restore is not verified), update and rollback, TLS, scripts, and keep the evidence (command and key output line) for the verification report. The checklist, what you can verify without Docker, and what cannot be verified locally (write `[por verificar: <what is missing>]`): `handover guide deployment`. Everything you did not execute stays marked that way. Record risks found by reading, and defects confirmed by running (`verified: { date, method }`), in `findings.yaml`.
 
 ## 3. Write
 
@@ -41,7 +41,7 @@ Check at least required variables, variable table vs code, first deployment, ini
 ## 4. Check and deliver
 
 1. `handover lint manual-despliegue`, `handover build manual-despliegue`, and look at the PDF: long commands must not be cut off, tables must fit the page.
-2. Tell the user, in a short table, which procedures were verified, which deviate and which remain `[por confirmar]`, and the defects recorded.
+2. Tell the user, in a short table, which procedures were verified, which deviate and which remain to be verified, and the defects recorded.
 3. The verification evidence goes to the report (`informe-verificacion`), in its deployment and operation section.
 
 ## Never

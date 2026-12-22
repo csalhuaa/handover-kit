@@ -12,7 +12,7 @@ import { corto, fechaBuild, hace, plural } from '../format';
 import { CampoNota } from '../globo';
 import { Icono } from '../iconos';
 import { Tapa } from '../pdf';
-import { responder } from '../pendientes';
+import { RAPIDAS, responder } from '../pendientes';
 import { useRecurso } from '../recurso';
 import { irA } from '../router';
 import { conMarcas, ErrorLectura } from './comunes';
@@ -83,7 +83,7 @@ function Pregunta({ items: todos, folios }: { items: InboxItem[]; folios: FolioI
         <span>{plural(items.length, 'dato que', 'datos que')} solo tú conoces</span>
         {folio && item.file && item.line && <a href={`#/expediente?doc=${folio.type}&en=${encodeURIComponent(`${item.file}:${item.line}`)}`}>Verlo en {folio.title}</a>}
       </p>
-      <CampoNota key={item.id} etiqueta="Escribe el dato que falta" boton="Guardar y seguir" enviar={enviar} enfocar={seguidas > 0} ayuda={<>
+      <CampoNota key={item.id} etiqueta="Escribe el dato que falta" boton="Guardar y seguir" enviar={enviar} enfocar={seguidas > 0} rapidas={item.rule === 'open-question' ? RAPIDAS : []} ayuda={<>
         {items.length > 1 && <button class="boton plano" type="button" onClick={() => setSalto(salto + 1)}>Saltar esta</button>}
         <button class="boton plano" type="button" onClick={() => irA('bandeja', { owner: 'human' })}>Ver todas en lista</button>
       </>} />
@@ -186,6 +186,7 @@ export function Mesa() {
     const tuyos = items.filter((i) => i.owner === 'human' && !i.reviewId);
     const alDia = s.folios.filter((f) => f.build === 'fresh').length;
     const t = actas.datos?.available ? actas.datos.totals : null;
+    const mudas = pendientes.filter((i) => i.rule === 'unresolved-marker' && !i.reviewId).length;
     const paraAgente = pendientes.length + abiertas.length;
     return [
       {
@@ -195,9 +196,10 @@ export function Mesa() {
           : <p>Todos los documentos tienen contenido propio. Ábrelos abajo para leerlos y comentarlos.</p>,
       },
       {
-        id: 'responder', nombre: 'Responder', hecho: tuyos.length === 0 && sinEscribir.length === 0, dato: tuyos.length ? plural(tuyos.length, 'dato tuyo', 'datos tuyos') : sinEscribir.length ? 'Después de escribir' : 'Nada pendiente',
+        id: 'responder', nombre: 'Responder', hecho: tuyos.length === 0 && mudas === 0 && sinEscribir.length === 0, dato: tuyos.length ? plural(tuyos.length, 'dato tuyo', 'datos tuyos') : mudas ? 'Faltan las preguntas' : sinEscribir.length ? 'Después de escribir' : 'Nada pendiente',
         cuerpo: tuyos.length ? <Pregunta items={tuyos} folios={s.folios} />
-          : sinEscribir.length ? <p>Al escribir, el agente deja como [por confirmar] lo que no pueda comprobar en el código. Esas preguntas aparecerán aquí.</p>
+          : mudas ? <><p>{mudas === 1 ? 'Falta un dato' : `Faltan ${mudas} datos`} en los documentos, pero el agente no explicó cuáles. Con este encargo resuelve lo que está en el código y te deja aquí preguntas concretas.</p><Encargo /></>
+          : sinEscribir.length ? <p>Al escribir, el agente te deja preguntas sobre lo que no está en el código. Aparecerán aquí.</p>
           : <p>Respondiste todo lo que dependía de ti.</p>,
       },
       {

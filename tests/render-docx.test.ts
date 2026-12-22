@@ -421,7 +421,7 @@ Ver [A](#mi-id), [B](#mi_id), [C](#${longA}), [D](#${longB}).
     }
 
     // Surrounding text stays out of the Segoe UI Symbol run
-    const pendienteRun = findRunWithText(' Pendiente');
+    const pendienteRun = findRunWithText('Pendiente');
     expect(pendienteRun).toBeDefined();
     expect(pendienteRun).not.toContain('Segoe UI Symbol');
 
@@ -514,7 +514,8 @@ describe('test-results table widths', () => {
     const rows = [['backend-integration-tests', '9', '120', '118', '2', '0', 'abc1234', '20/12/2026'].map(cell)];
     const widthsCm = computeTableColumnWidthsTwips(headers, rows).map(twipsToCm);
     expect(widthsCm.reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(16.01);
-    expect(widthsCm[7]).toBeGreaterThanOrEqual(2.3);
+    // Ten digits of Calibri 9.5 pt need 1.7 cm, plus 0.35 of padding.
+    expect(widthsCm[7]).toBeGreaterThanOrEqual(2.15);
   });
 });
 

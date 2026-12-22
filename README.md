@@ -106,7 +106,7 @@ Copia la carpeta `skills/` dentro del directorio de skills de tu agente. Cada sk
 
    Después puedes hacer commit de la documentación (`docs/handover/`) por separado: los commits que solo tocan esa carpeta no invalidan los datos ni los resultados. Cualquier cambio fuera de ella sí los invalida.
 
-5. **Compila todos los documentos** a Word (`.docx`) y PDF (usa `--no-pdf` si solo necesitas `.docx`):
+5. **Compila todos los documentos** a Word (`.docx`) y PDF (usa `--no-pdf` si solo necesitas `.docx`; lo que no cambió se deja como está, salvo con `--force`):
 
    ```bash
    handover build --all
@@ -233,7 +233,7 @@ El extractor **lista lo que está escrito literalmente y nunca infiere significa
 - **Entrega:** qué está hecho y qué sigue (escribir, responder, corregir, compilar, probar, firmar), con las mismas reglas que `handover check`, y cada documento con su portada y su descarga en Word y PDF.
 - **Encargo para el agente:** los documentos los escribe tu agente. La interfaz arma el texto con lo que falta escribir, tus respuestas y tus comentarios; lo copias y lo pegas en el agente.
 - **Por resolver:** los datos que solo tú conoces. Tu respuesta queda en `docs/handover/review.yaml` y pasa a la siguiente pregunta.
-- **Documento:** en **Texto** seleccionas un pasaje y lo comentas (tecla C), o pulsas un `[por confirmar]` para responderlo. Las banderitas del borde señalan lo que falta (amarillas, tuyas; rojas, del agente) y se recorren con la tecla N. En **PDF** ves el archivo que recibirá el cliente.
+- **Documento:** en **Texto** seleccionas un pasaje y lo comentas (tecla C), o pulsas una pregunta resaltada para responderla. Las banderitas del borde señalan lo que falta (amarillas, tuyas; rojas, del agente) y se recorren con la tecla N. En **PDF** ves el archivo que recibirá el cliente.
 - **Capturas y diagramas:** visor con zoom, pantalla completa, dónde aparece cada imagen, la fuente del diagrama y un campo para pedir un cambio.
 - **Aceptación:** el cliente marca cada caso (Conforme, No conforme, No aplica), abre una observación en los no conformes y puede registrarla como hallazgo. Todo queda en `docs/handover/acceptance.yaml`; los bloques `[[TRAZABILIDAD]]` (también usable en `informe-verificacion`), `[[REGISTRO_ACEPTACION]]`, `[[OBSERVACIONES_ACEPTACION]]` y `[[RESUMEN_ACEPTACION]]` lo llevan al papel, y `handover check` avisa de casos sin ejecutar, trazabilidad inconsistente (`trace-*`) y, con `--final`, de casos o observaciones críticas o referencias faltantes sin cerrar.
 - **Buscar (Ctrl+K):** cualquier pantalla, apartado, pendiente, hallazgo o acción.

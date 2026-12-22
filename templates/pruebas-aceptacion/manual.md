@@ -11,7 +11,7 @@
 
 ### 1.1 Propósito
 
-Este documento define el plan, los criterios de aceptación y los casos de prueba que permiten a **{{client.organization}}** validar **{{product.name}}**, versión {{product.version}} (rama {{source.branch}}, commit {{source.commit}}), con fecha de entrega {{dates.delivery}}. Los casos se derivan de los procedimientos documentados en el Manual de usuario ({{docs.manual-usuario.code}}, versión {{docs.manual-usuario.version}}). La estructura está basada en los elementos de especificación de pruebas de ISO/IEC/IEEE 29119-3 (diseño de pruebas, casos, procedimiento y registro de ejecución); no declara conformidad con la norma.
+Este documento define el plan, los criterios de aceptación y los casos de prueba que permiten a **{{client.organization}}** validar **{{product.name}}**, versión {{product.version}} (rama {{source.branch}}, commit {{source.commitShort}}), con fecha de entrega {{dates.delivery}}. Los casos se derivan de los procedimientos documentados en el Manual de usuario ({{docs.manual-usuario.code}}, versión {{docs.manual-usuario.version}}). La estructura está basada en los elementos de especificación de pruebas de ISO/IEC/IEEE 29119-3 (diseño de pruebas, casos, procedimiento y registro de ejecución); no declara conformidad con la norma.
 
 Una vez ejecutados y firmados, los resultados de las secciones 6 y 8 sirven como registro formal de aceptación del sistema.
 
@@ -66,7 +66,7 @@ Período acordado de ejecución: <Fecha de inicio> a <Fecha de cierre>.
 Tabla: Criterios de entrada antes de iniciar la ejecución
 | Criterio | Verificación | Estado |
 |---|---|---|
-| Entorno de prueba operativo sobre el commit {{source.commit}} | <Acceso verificado a la aplicación y servicios asociados> | ☐ Sí ☐ No |
+| Entorno de prueba operativo sobre el commit {{source.commitShort}} | <Acceso verificado a la aplicación y servicios asociados> | ☐ Sí ☐ No |
 | Manual de usuario ({{docs.manual-usuario.code}}) disponible para los probadores | <Confirmar entrega de la versión {{docs.manual-usuario.version}}> | ☐ Sí ☐ No |
 | Cuentas y datos de prueba ficticios preparados | <Confirmar entrega de accesos por canal seguro> | ☐ Sí ☐ No |
 | Verificación interna previa del equipo proveedor concluida | <Confirmar disponibilidad de la evidencia o informe de verificación> | ☐ Sí ☐ No |
@@ -101,7 +101,7 @@ Los casos se clasifican como **Crítico** (sostienen el flujo principal de negoc
 
 ### 3.3 Hallazgos abiertos conocidos
 
-Actualmente `findings.yaml` registra **{{findings.open}}** hallazgo(s) abierto(s). Si usted observa alguno de ellos durante la prueba, cítelo por su identificador en la columna «Observación» sin registrarlo como una falla nueva.
+Hay **{{findings.open}}** hallazgo(s) abierto(s) ya conocidos. Si observa alguno durante la prueba, escriba su identificador en la columna «Observación» en lugar de registrarlo como una falla nueva.
 
 [[HALLAZGOS estado=abierto]]
 
@@ -140,7 +140,7 @@ Las características que quedan fuera de esta ejecución se consignan en el alca
 
 ## 5. Casos de prueba de aceptación
 
-<!-- guía: Derive cada caso directamente de los procedimientos del manual de usuario ({{docs.manual-usuario.code}}), nunca invente flujos que no estén implementados ni documentados. Cada caso tiene identificador, objetivo, prioridad, trazabilidad hacia una característica de la sección 4 o un apartado del manual, precondiciones, datos de entrada, pasos y resultado esperado. El resultado real y el estado se registran en la sección 6, no aquí. Use identificadores correlativos PA-001, PA-002, PA-003... y repita el patrón de subsección y tabla para cada rol o módulo del sistema. Indique en la columna «Objetivo y referencia» el ancla o título del apartado del manual de usuario, sin usar números de página fijos. -->
+<!-- guía: Derive cada caso directamente de los procedimientos del manual de usuario ({{docs.manual-usuario.code}}), nunca invente flujos que no estén implementados ni documentados. Cada caso tiene identificador, objetivo, prioridad, trazabilidad hacia una característica de la sección 4 o un apartado del manual, precondiciones, datos de entrada, pasos y resultado esperado. El resultado real y el estado se registran en la sección 6, no aquí. Use identificadores correlativos PA-001, PA-002, PA-003... y repita el patrón de subsección y tabla para cada rol o módulo del sistema. En «Trazabilidad» escriba la característica (CP-01) y el apartado del manual con la variable ref:manual-usuario#ancla entre llaves dobles, que muestra su número y título; no escriba anclas ni páginas. Un caso con muchos pasos puede ir como apartado (#### PA-001 — Título, con la lista Prioridad, Trazabilidad, Precondiciones, Pasos y Resultado esperado) en lugar de fila. -->
 
 Tabla: Grupos de casos de prueba
 | Grupo | Rol o módulo | Rango de ID | Total | Críticos |
@@ -155,8 +155,8 @@ Tabla: Grupos de casos de prueba
 Tabla: Casos de prueba — <Rol o módulo 1>
 | ID | Objetivo y prioridad | Trazabilidad | Precondiciones y datos de entrada | Pasos | Resultado esperado |
 |---|---|---|---|---|---|
-| PA-001 | <Crítico. Verificar ingreso y visibilidad de opciones según el rol.> | <Característica CP-0X. Ref.: {{docs.manual-usuario.code}}, apartado «Iniciar sesión» (ancla #<ancla>)> | <Cuenta de prueba activa entregada por canal seguro; datos de entrada: indique los valores concretos a ingresar> | 1. <Abra la dirección del entorno de pruebas>. 2. <Ingrese usuario y contraseña>. 3. <Pulse «Ingresar» y verifique el menú>. | <El sistema abre la vista inicial del rol y oculta opciones de otros roles> |
-| PA-002 | <Normal. Verificar operación frecuente principal del rol.> | <Característica CP-0X. Ref.: {{docs.manual-usuario.code}}, apartado «<Título>» (ancla #<ancla>)> | <PA-001 Conforme; datos semilla cargados; datos de entrada: indique los valores concretos a ingresar> | 1. <Navegue al módulo correspondiente>. 2. <Complete los campos obligatorios>. 3. <Guarde y verifique el listado>. | <El registro se guarda con el estado esperado y aparece en la consulta> |
+| PA-001 | <Crítico. Verificar ingreso y visibilidad de opciones según el rol.> | <CP-0X; ref a manual-usuario#ancla> | <Cuenta de prueba activa entregada por canal seguro; datos de entrada: indique los valores concretos a ingresar> | 1. <Abra la dirección del entorno de pruebas>. 2. <Ingrese usuario y contraseña>. 3. <Pulse «Ingresar» y verifique el menú>. | <El sistema abre la vista inicial del rol y oculta opciones de otros roles> |
+| PA-002 | <Normal. Verificar operación frecuente principal del rol.> | <CP-0X; ref a manual-usuario#ancla> | <PA-001 Conforme; datos semilla cargados; datos de entrada: indique los valores concretos a ingresar> | 1. <Navegue al módulo correspondiente>. 2. <Complete los campos obligatorios>. 3. <Guarde y verifique el listado>. | <El registro se guarda con el estado esperado y aparece en la consulta> |
 
 ### 5.2 <Rol o módulo 2: nombre del flujo>
 
@@ -165,7 +165,7 @@ Tabla: Casos de prueba — <Rol o módulo 1>
 Tabla: Casos de prueba — <Rol o módulo 2>
 | ID | Objetivo y prioridad | Trazabilidad | Precondiciones y datos de entrada | Pasos | Resultado esperado |
 |---|---|---|---|---|---|
-| PA-003 | <Crítico. Verificar control de permisos o flujo de cierre/aprobación.> | <Característica CP-0X. Ref.: {{docs.manual-usuario.code}}, apartado «<Título>» (ancla #<ancla>)> | <PA-002 Conforme; cuenta del rol 2 activa; datos de entrada: indique los valores concretos a ingresar> | 1. <Ingrese con el rol correspondiente>. 2. <Intente ejecutar la acción autorizada y una acción restringida>. 3. <Verifique el resultado y el registro generado>. | <La acción autorizada se completa; la acción restringida se bloquea y el estado queda registrado correctamente> |
+| PA-003 | <Crítico. Verificar control de permisos o flujo de cierre/aprobación.> | <CP-0X; ref a manual-usuario#ancla> | <PA-002 Conforme; cuenta del rol 2 activa; datos de entrada: indique los valores concretos a ingresar> | 1. <Ingrese con el rol correspondiente>. 2. <Intente ejecutar la acción autorizada y una acción restringida>. 3. <Verifique el resultado y el registro generado>. | <La acción autorizada se completa; la acción restringida se bloquea y el estado queda registrado correctamente> |
 
 ## 6. Registro de ejecución
 

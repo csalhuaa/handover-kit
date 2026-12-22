@@ -5,45 +5,50 @@ import type { CheckIssue, CheckResult } from '../../check.js';
 import type { Locale } from '../../config.js';
 import { redactCommand } from '../../facts-util.js';
 import { getStrings } from '../../i18n.js';
+import { isMarkerCode, MARKER_CODES } from '../../manual/lint.js';
 import type { LoadedPackage } from '../../manifest.js';
+import { findMarkers, sameQuestion } from '../../markers.js';
 import type { InboxItem, InboxResponse, KitAction, Owner, ReviewItem } from '../contract.js';
 import { isDeniedSecretPath } from './file.js';
 
 const MAX_TITLE_LEN = 90;
 const MAX_DETAIL_LEN = 200;
 
+/** What only a person can answer or decide. Everything the agent can look up or fix goes to the agent. */
 const HUMAN_CODES = new Set([
-  'unresolved-marker',
-  'template-placeholder',
+  'open-question',
   'manifest-placeholder',
+  'deps-attention-license',
+  'head-differs-from-delivered',
+  'source-commit-missing',
+  'blocker-finding-open',
+  'acceptance-pending',
+  'acceptance-critical-failed',
+]);
+
+const AGENT_CODES = new Set([
+  'unresolved-marker',
+  'pending-verification',
+  'template-placeholder',
   'deps-noassertion',
   'deps-missing-purpose',
-  'deps-attention-license',
   'deps-licenses-unread',
+  'deps-notes-invalid',
   'schema-undescribed',
   'api-undescribed',
   'facts-uncertain',
-  'head-differs-from-delivered',
   'data-dirty',
   'result-dirty',
   'result-commit-mismatch',
   'result-unverified-provenance',
-  'source-commit-missing',
+  'result-invalid',
   'source-repo-not-git',
   'source-commit-not-found',
-  'blocker-finding-open',
   'finding-fix-commit-missing',
   'finding-fix-commit-unknown',
   'finding-fix-not-in-delivery',
   'findings-invalid',
-  'result-invalid',
-  'deps-notes-invalid',
-  'acceptance-pending',
-  'acceptance-critical-failed',
   'acceptance-invalid',
-]);
-
-const AGENT_CODES = new Set([
   'procedure-missing-block',
   'image-missing-recipe',
   'invalid-capture-recipe',
@@ -300,6 +305,12 @@ function findOpenReviewId(
 ): string | undefined {
   for (const rev of openReviews) {
     if (rev.status !== 'open') continue;
+    // Two questions can share a line: the answer belongs to its question, not to the line.
+    if (item.rule === MARKER_CODES.question) {
+      if (sameQuestion(rev.prompt, item.title)) return rev.id;
+      continue;
+    }
+    if (item.excerpt && findMarkers(item.excerpt).some((m) => m.text && sameQuestion(m.text, rev.prompt))) continue;
     const sameFile = (rev.target.file ?? null) === (item.file ?? null);
     const sameLine = (rev.target.line ?? null) === (item.line ?? null);
     const sameDoc = (rev.target.document ?? null) === (item.document ?? null);
@@ -354,10 +365,14 @@ export function buildInboxFromCheck(
     const cleanMessage = redactCommand(stripDocPrefix(issue.message, issue.area));
     const excerpt = readExcerpt(pkg.dir, relFile, line, fileCache);
 
-    if (owner === 'human' && issue.code === 'unresolved-marker') {
+    if (isMarkerCode(issue.code)) {
       const markerText = extractMarkerToken(cleanMessage);
-      const titleSource = excerpt ?? cleanMessage;
-      const title = cleanMarkerTitle(titleSource, markerText);
+      const isQuestion = issue.code === MARKER_CODES.question;
+      // A question or a missing check speaks for itself; a bare marker only makes sense with its line.
+      const title =
+        issue.code === MARKER_CODES.unclear || !markerText
+          ? cleanMarkerTitle(excerpt ?? cleanMessage, markerText)
+          : markerText;
       const docLabel = document ? (docTitles.get(document) ?? document) : relFile;
       const detail =
         docLabel && line !== null
@@ -368,15 +383,17 @@ export function buildInboxFromCheck(
               ? uiStrings.lineOnly(line)
               : null;
 
-      // Group identical cleaned titles within the same document.
-      const groupKey = `${owner}\0${issue.code}\0${document ?? ''}\0${title}`;
+      // The same question is asked once for the whole package; the rest is grouped within its document.
+      const groupKey = `${owner}\0${issue.code}\0${isQuestion ? '' : (document ?? '')}\0${title.toLowerCase()}`;
       const existing = groupedMarkers.get(groupKey);
       if (existing) {
         existing.occurrences += 1;
+        existing.places ??= [{ document: existing.document, file: existing.file, line: existing.line }];
+        existing.places.push({ document, file: relFile, line });
         continue;
       }
 
-      const id = reserveUniqueId(stableId(owner, issue.code, relFile, title), `${line ?? ''}`);
+      const id = reserveUniqueId(stableId(owner, issue.code, isQuestion ? null : relFile, title), `${line ?? ''}`);
       const item: InboxItem = {
         id,
         owner,

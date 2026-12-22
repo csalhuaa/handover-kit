@@ -26,12 +26,17 @@ export function textoEncargo(d: Pick<Datos, 'state' | 'items' | 'notas' | 'setup
   if (sinEscribir.length) {
     pasos.push(`Escribe los documentos que siguen con el texto de la plantilla, cada uno con su skill y verificando contra el código:\n${sinEscribir.map((f) => `   - ${f.title} (\`${f.type}\`)`).join('\n')}`);
   }
-  if (pendientes.length) {
-    const lista = pendientes.slice(0, MAX).map((i) => `   - ${i.title}${i.file ? ` (${i.file}${i.line ? `:${i.line}` : ''})` : ''}`);
-    if (pendientes.length > MAX) lista.push(`   - y ${pendientes.length - MAX} más, que verás con \`handover check\``);
+  const mudas = pendientes.filter((i) => i.rule === 'unresolved-marker' && !i.reviewId);
+  if (mudas.length) {
+    pasos.push(`Hay ${plural(mudas.length, 'marca que no dice', 'marcas que no dicen')} qué falta, y así no las puedo responder. Lee \`handover guide markers\` y resuelve cada una: comprueba tú lo que esté en el código, registra defectos y decisiones como hallazgos, y déjame solo preguntas concretas (\`[por confirmar: ¿…?]\`). \`handover check --verbose\` las lista.`);
+  }
+  const resto = pendientes.filter((i) => i.rule !== 'unresolved-marker');
+  if (resto.length) {
+    const lista = resto.slice(0, MAX).map((i) => `   - ${i.title}${i.file ? ` (${i.file}${i.line ? `:${i.line}` : ''})` : ''}`);
+    if (resto.length > MAX) lista.push(`   - y ${resto.length - MAX} más, que verás con \`handover check\``);
     pasos.push(`Corrige lo que marcó la revisión del kit:\n${lista.join('\n')}`);
   }
-  pasos.push('Compila con `handover build --all`, corre `handover check` y dime qué queda abierto. Lo que no puedas comprobar en el repositorio déjalo como [por confirmar]: yo lo respondo en la interfaz.');
+  pasos.push('Compila con `handover build --all`, corre `handover check` y dime qué queda abierto. Lo que solo yo sepa, déjamelo como una pregunta que se entienda sin abrir el documento (`[por confirmar: ¿…?]`); la respondo en la interfaz.');
   return `Trabaja en la entrega de ${state.product.name} v${state.product.version}, en \`${setup?.packageDir ?? 'docs/handover'}\`, con la skill \`entrega\`.\n\n${pasos.map((p, i) => `${i + 1}. ${p}`).join('\n')}\n`;
 }
 

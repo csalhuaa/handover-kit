@@ -3,7 +3,7 @@
     {
       "id": "human-placeholder-1",
       "owner": "human",
-      "rule": "placeholder",
+      "rule": "open-question",
       "document": "pruebas-aceptacion",
       "title": "Falta el nombre del probador de flujos públicos",
       "detail": "Pruebas de aceptación, rol PA-001 a PA-007",

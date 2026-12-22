@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { chromium, type BrowserContext, type Page } from 'playwright';
+import type { BrowserContext, Page } from 'playwright';
 import { z } from 'zod';
 import type { Locale } from '../config.js';
 import { getStrings } from '../i18n.js';
@@ -602,6 +602,7 @@ export async function runRecapture(options: RecaptureOptions): Promise<Recapture
   if (webShotsByRole.size > 0 && app.baseUrl) {
     const baseUrl = app.baseUrl;
     const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'handover-recapture-'));
+    const { chromium } = await import('playwright');
     const browser = await chromium.launch({ headless });
 
     try {

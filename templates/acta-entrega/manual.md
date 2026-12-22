@@ -35,13 +35,13 @@ Mediante la presente acta se deja constancia de que **{{provider.name}}** entreg
 
 <!-- guía: Cite el informe de verificación por código y versión y refleje los resultados oficiales importados en results/. No copie conteos manualmente; una vez importadas las suites, puede añadir cifras puntuales mediante variables de resultado (total, passed, failed, skipped, commit, date). Nota: las variables docs.informe-verificacion.* requieren que informe-verificacion exista en documents: en handover.yaml. -->
 
-La verificación previa a esta entrega se documenta en el **Informe de verificación funcional** ({{docs.informe-verificacion.code}}, versión {{docs.informe-verificacion.version}}), ejecutado sobre el commit {{source.commit}}.
+La verificación previa a esta entrega se documenta en el **Informe de verificación funcional** ({{docs.informe-verificacion.code}}, versión {{docs.informe-verificacion.version}}), ejecutado sobre el commit {{source.commitShort}}.
 
 [[PRUEBAS]]
 
 <Opcional: resuma en una oración el resultado clave usando los nombres reales de suite importados en results/ y las variables results.<nombre>.passed, results.<nombre>.total, results.<nombre>.failed, results.<nombre>.skipped y results.<nombre>.commit (escritas entre llaves dobles, sin comillas invertidas).>
 
-Estado consolidado de hallazgos registrados en `findings.yaml`: **{{findings.total}}** en total, **{{findings.fixed}}** corregido(s) y **{{findings.open}}** abierto(s).
+Estado consolidado de los hallazgos de la verificación: **{{findings.total}}** en total, **{{findings.fixed}}** corregido(s) y **{{findings.open}}** abierto(s).
 
 ## 5. Observaciones abiertas y manejo acordado
 
@@ -76,7 +76,7 @@ Tabla: Condiciones de garantía y soporte
 
 <!-- guía: Deje una única casilla marcada al momento de firmar. Si se marca «Conforme con observaciones», las observaciones y sus plazos deben constar en la sección 5. -->
 
-**{{client.organization}}** declara haber recibido los entregables listados en la sección 3 correspondientes a **{{product.name}}** v{{product.version}} (commit {{source.commit}}) y expresa su conformidad marcando una opción:
+**{{client.organization}}** declara haber recibido los entregables listados en la sección 3 correspondientes a **{{product.name}}** v{{product.version}} (commit {{source.commitShort}}) y expresa su conformidad marcando una opción:
 
 - ☐ **Conforme**, sin observaciones.
 - ☐ **Conforme con observaciones**, según los acuerdos registrados en la sección 5.

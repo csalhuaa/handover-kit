@@ -160,6 +160,9 @@ describe('lintManual', () => {
 **Pasos:**
 
 1. Haga clic en «Nuevo».
+2. Escriba el nombre.
+3. Elija el rol.
+4. Haga clic en «Guardar».
 `;
     const ast = parseManual(md);
 
@@ -211,6 +214,9 @@ Overview text.
 **Steps:**
 
 1. Click «Delete».
+2. Pick a reason.
+3. Type the name.
+4. Click «Confirm».
 
 ## 4. Troubleshooting
 
@@ -572,6 +578,9 @@ General.
 **Pasos:**
 
 1. Haga clic en «Cerrar».
+2. Elija el motivo.
+3. Adjunte la foto.
+4. Confirme.
 
 ## 5. Guía por rol
 
@@ -935,7 +944,7 @@ describe('groupNoisyWarnings for unresolved markers', () => {
     const grouped = groupNoisyWarnings(issues, 'es');
     expect(grouped).toHaveLength(2);
     const doc = grouped.find((g) => g.file?.includes('manual-despliegue'))!;
-    expect(doc.message).toContain('7 marcadores sin resolver');
+    expect(doc.message).toContain('7 marcadores que no dicen qué falta');
     expect(doc.message).toContain('primeros 5');
     expect(doc.message).toContain('01-a.md: línea 1');
     expect(doc.message).toContain('02-b.md: línea 5');

@@ -44,7 +44,7 @@ Convenciones utilizadas:
 
 <!-- Figura: ![Pantalla de inicio de sesión y vista principal del rol 1](assets/rol1-tarea-01.png) -->
 
-Dónde encontrar más: {{docs.manual-usuario.code}}, apartado «<Título del apartado>» (ancla #<ancla-en-manual>).
+Dónde encontrar más: {{docs.manual-usuario.code}}, <apartado, con la variable ref:manual-usuario#ancla entre llaves dobles>.
 
 #### 2.2.2 <Tarea frecuente 2>
 
@@ -54,7 +54,7 @@ Dónde encontrar más: {{docs.manual-usuario.code}}, apartado «<Título del apa
 
 <!-- Figura: ![Descripción de la captura de la tarea 2](assets/rol1-tarea-02.png) -->
 
-Dónde encontrar más: {{docs.manual-usuario.code}}, apartado «<Título del apartado>» (ancla #<ancla-en-manual>).
+Dónde encontrar más: {{docs.manual-usuario.code}}, <apartado, con la variable ref:manual-usuario#ancla entre llaves dobles>.
 
 #### 2.2.3 <Tarea frecuente 3>
 
@@ -64,7 +64,7 @@ Dónde encontrar más: {{docs.manual-usuario.code}}, apartado «<Título del apa
 
 <!-- Figura: ![Descripción de la captura de la tarea 3](assets/rol1-tarea-03.png) -->
 
-Dónde encontrar más: {{docs.manual-usuario.code}}, apartado «<Título del apartado>» (ancla #<ancla-en-manual>).
+Dónde encontrar más: {{docs.manual-usuario.code}}, <apartado, con la variable ref:manual-usuario#ancla entre llaves dobles>.
 
 #### 2.2.4 <Tarea frecuente 4>
 
@@ -74,7 +74,7 @@ Dónde encontrar más: {{docs.manual-usuario.code}}, apartado «<Título del apa
 
 <!-- Figura: ![Descripción de la captura de la tarea 4](assets/rol1-tarea-04.png) -->
 
-Dónde encontrar más: {{docs.manual-usuario.code}}, apartado «<Título del apartado>» (ancla #<ancla-en-manual>).
+Dónde encontrar más: {{docs.manual-usuario.code}}, <apartado, con la variable ref:manual-usuario#ancla entre llaves dobles>.
 
 #### 2.2.5 <Tarea frecuente 5>
 
@@ -84,7 +84,7 @@ Dónde encontrar más: {{docs.manual-usuario.code}}, apartado «<Título del apa
 
 <!-- Figura: ![Descripción de la captura de la tarea 5](assets/rol1-tarea-05.png) -->
 
-Dónde encontrar más: {{docs.manual-usuario.code}}, apartado «<Título del apartado>» (ancla #<ancla-en-manual>).
+Dónde encontrar más: {{docs.manual-usuario.code}}, <apartado, con la variable ref:manual-usuario#ancla entre llaves dobles>.
 
 ### 2.3 A quién acudir
 
@@ -112,7 +112,7 @@ Si necesita restablecer su acceso, resolver una duda operativa o reportar un err
 
 <!-- Figura: ![Descripción de la captura de la tarea 1 del rol 2](assets/rol2-tarea-01.png) -->
 
-Dónde encontrar más: {{docs.manual-usuario.code}}, apartado «<Título del apartado>» (ancla #<ancla-en-manual>).
+Dónde encontrar más: {{docs.manual-usuario.code}}, <apartado, con la variable ref:manual-usuario#ancla entre llaves dobles>.
 
 #### 3.2.2 <Tarea frecuente 2>
 
@@ -122,7 +122,7 @@ Dónde encontrar más: {{docs.manual-usuario.code}}, apartado «<Título del apa
 
 <!-- Figura: ![Descripción de la captura de la tarea 2 del rol 2](assets/rol2-tarea-02.png) -->
 
-Dónde encontrar más: {{docs.manual-usuario.code}}, apartado «<Título del apartado>» (ancla #<ancla-en-manual>).
+Dónde encontrar más: {{docs.manual-usuario.code}}, <apartado, con la variable ref:manual-usuario#ancla entre llaves dobles>.
 
 #### 3.2.3 <Tarea frecuente 3>
 
@@ -132,7 +132,7 @@ Dónde encontrar más: {{docs.manual-usuario.code}}, apartado «<Título del apa
 
 <!-- Figura: ![Descripción de la captura de la tarea 3 del rol 2](assets/rol2-tarea-03.png) -->
 
-Dónde encontrar más: {{docs.manual-usuario.code}}, apartado «<Título del apartado>» (ancla #<ancla-en-manual>).
+Dónde encontrar más: {{docs.manual-usuario.code}}, <apartado, con la variable ref:manual-usuario#ancla entre llaves dobles>.
 
 #### 3.2.4 <Tarea frecuente 4>
 
@@ -142,7 +142,7 @@ Dónde encontrar más: {{docs.manual-usuario.code}}, apartado «<Título del apa
 
 <!-- Figura: ![Descripción de la captura de la tarea 4 del rol 2](assets/rol2-tarea-04.png) -->
 
-Dónde encontrar más: {{docs.manual-usuario.code}}, apartado «<Título del apartado>» (ancla #<ancla-en-manual>).
+Dónde encontrar más: {{docs.manual-usuario.code}}, <apartado, con la variable ref:manual-usuario#ancla entre llaves dobles>.
 
 #### 3.2.5 <Tarea frecuente 5>
 
@@ -152,7 +152,7 @@ Dónde encontrar más: {{docs.manual-usuario.code}}, apartado «<Título del apa
 
 <!-- Figura: ![Descripción de la captura de la tarea 5 del rol 2](assets/rol2-tarea-05.png) -->
 
-Dónde encontrar más: {{docs.manual-usuario.code}}, apartado «<Título del apartado>» (ancla #<ancla-en-manual>).
+Dónde encontrar más: {{docs.manual-usuario.code}}, <apartado, con la variable ref:manual-usuario#ancla entre llaves dobles>.
 
 ### 3.3 A quién acudir
 

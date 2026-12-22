@@ -1,4 +1,5 @@
 import type { ComponentChildren } from 'preact';
+import { findBracketedMarkers } from '../../../src/markers';
 
 /** Mensaje de error de lectura con su salida. */
 export function ErrorLectura({ error, alReintentar }: { error: string | null; alReintentar: () => void }) {
@@ -24,7 +25,7 @@ export function Encabezado({ titulo, acciones, children }: { titulo: string; acc
   );
 }
 
-const PARTES = /`([^`]+)`|\*\*([^*]+)\*\*|(\[[Pp]or confirmar\]|\bTBD\b|\bTODO\b(?=:))/g; // «TODO los» en mayúsculas es español; la marca lleva dos puntos
+const PARTES = /`([^`]+)`|\*\*([^*]+)\*\*|(\[(?:[Pp]or (?:confirmar|verificar)|[Tt]o be (?:confirmed|verified))\b[^\]\n]*\]|\bTBD\b|\bTODO\b(?=:))/g; // «TODO los» en mayúsculas es español; la marca lleva dos puntos
 
 /** Texto de los archivos del paquete: resalta lo que falta confirmar y muestra `código` y **negrita** como tales. */
 export function conMarcas(texto: string): ComponentChildren[] {
@@ -34,7 +35,7 @@ export function conMarcas(texto: string): ComponentChildren[] {
     salida.push(texto.slice(ultimo, m.index));
     const [todo, codigo, fuerte, falta] = m;
     if (falta) salida.push(<mark>{falta}</mark>);
-    else if (codigo) salida.push(/^\[por confirmar\]$/i.test(codigo) ? <mark>{codigo}</mark> : <code>{codigo}</code>);
+    else if (codigo) salida.push(findBracketedMarkers(codigo)[0]?.raw === codigo ? <mark>{codigo}</mark> : <code>{codigo}</code>);
     else salida.push(<strong>{conMarcas(fuerte)}</strong>);
     ultimo = (m.index ?? 0) + todo.length;
   }

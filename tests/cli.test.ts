@@ -122,7 +122,7 @@ describe('CLI commands', () => {
     expect(tpMulti.every((w) => w.includes('--verbose'))).toBe(true);
     expect(tpMulti.every((w) => /marcadores de plantilla sin completar/.test(w))).toBe(true);
     expect(umGrouped).toHaveLength(1);
-    expect(umGrouped[0]).toContain('4 marcadores sin resolver');
+    expect(umGrouped[0]).toContain('4 marcadores que no dicen qué falta');
     expect(umGrouped[0]).toContain('--verbose');
 
     const verboseIo = createCaptureIo();

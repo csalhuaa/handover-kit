@@ -1,8 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { SOURCE_ATTR, type DocumentLintIssue, type DocumentView, type EvidenceItem, type InboxItem, type ReviewItem } from '../../../src/ui/contract';
+import { type DocumentLintIssue, type DocumentView, type EvidenceItem, type ReviewItem } from '../../../src/ui/contract';
 import { compilar } from '../acciones';
-import { bloqueEnLinea, NOMBRE_BANDERA, reunirBanderas, type Bandera } from '../banderas';
-import { leerOrigen, MAX_CITA, normalizar, origenDe, recortar, type Ancla, type Seleccion } from '../anclas';
+import { findBracketedMarkers, sameQuestion } from '../../../src/markers';
+import { bloqueEnLinea, contextoDe, leerMarca, NOMBRE_BANDERA, respuestaDe, reunirBanderas, type Bandera, type Marca } from '../banderas';
+import { leerOrigen, MAX_CITA, origenDe, recortar, type Ancla, type Seleccion } from '../anclas';
 import { ApiFailure, descarga, getDocument, getEvidence, patchReview, postReview } from '../api';
 import { mostrar, resaltarBorrador, useResaltes, useSeleccion } from '../comentarios';
 import { BotonAccion } from '../consola';
@@ -14,32 +15,39 @@ import { Icono } from '../iconos';
 import { ANGOSTO, useMedia } from '../lista';
 import { Panel } from '../panel';
 import { LectorPdf } from '../pdf';
-import { responder } from '../pendientes';
+import { RAPIDAS, responder } from '../pendientes';
 import { usePreferencia } from '../preferencias';
 import { useRecurso } from '../recurso';
 import { irA, useRuta } from '../router';
 import { Visor } from '../visor';
 import { conMarcas, ErrorLectura } from './comunes';
 
-/** Convierte cada `[por confirmar]` de la hoja en una marca que se puede pulsar para responderla. */
+const NOMBRE_MARCA = { question: 'Pregunta para ti. Responder', verify: 'Sin comprobar. Ver', unclear: 'Falta un dato. Ver' } as const;
+
+/** Convierte cada marca de la hoja (pregunta, paso sin comprobar o hueco sin explicar) en algo que se puede pulsar. */
 function marcarFaltantes(raiz: HTMLElement): void {
   const w = document.createTreeWalker(raiz, NodeFilter.SHOW_TEXT);
   const nodos: Text[] = [];
   for (let n = w.nextNode() as Text | null; n; n = w.nextNode() as Text | null) {
-    if (/\[por confirmar\]/i.test(n.data) && !n.parentElement?.closest('.falta, pre')) nodos.push(n);
+    if (n.data.includes('[') && !n.parentElement?.closest('.falta, pre')) nodos.push(n);
   }
   for (const n of nodos) {
-    const partes = n.data.split(/(\[por confirmar\])/i);
-    n.replaceWith(...partes.filter(Boolean).map((p) => {
-      if (!/^\[por confirmar\]$/i.test(p)) return document.createTextNode(p);
+    const texto = n.data;
+    const marcas = findBracketedMarkers(texto);
+    if (marcas.length === 0) continue;
+    const partes: Node[] = [];
+    let desde = 0;
+    for (const { kind, raw, index } of marcas) {
       const m = document.createElement('mark');
-      m.className = 'falta';
+      m.className = `falta ${kind}`;
       m.tabIndex = 0;
       m.setAttribute('role', 'button');
-      m.setAttribute('aria-label', 'Por confirmar. Responder');
-      m.textContent = p;
-      return m;
-    }));
+      m.setAttribute('aria-label', kind === 'question' ? `${NOMBRE_MARCA[kind]}: ${findBracketedMarkers(raw)[0].text}` : NOMBRE_MARCA[kind]);
+      m.textContent = raw;
+      partes.push(document.createTextNode(texto.slice(desde, index)), m);
+      desde = index + raw.length;
+    }
+    n.replaceWith(...partes, document.createTextNode(texto.slice(desde)));
   }
 }
 
@@ -50,7 +58,7 @@ type Abierto =
   | { tipo: 'nuevo'; en: Punto; sel: Seleccion }
   | { tipo: 'nota'; en: Punto; id: string }
   | { tipo: 'aviso'; en: Punto; aviso: DocumentLintIssue }
-  | { tipo: 'falta'; en: Punto; file: string; line: number; contexto: string };
+  | { tipo: 'falta'; en: Punto; file: string; line: number; contexto: string; marca: Marca; el: HTMLElement };
 
 const claseNota = (n: ReviewItem): string => (n.status !== 'open' ? 'Resuelta' : n.outdated ? 'El texto cambió después de escribirla' : 'La aplicará el agente');
 
@@ -106,7 +114,7 @@ function Lateral({ doc, notas, anclas, banderas, sinUbicar, activa, seccion, pes
         : <ol class="indice-doc">{indice.map((o) => <li key={o.anchor} class={`nivel-${o.level}`}><button type="button" aria-current={seccion === o.anchor ? 'location' : undefined} onClick={() => alIndice(o.anchor)}>{o.text}</button></li>)}</ol>)}
       {pestana === 'notas' && (
         <>
-          {notas.length === 0 && <p class="ayuda">Selecciona un pasaje del texto y pulsa «Comentar», o la tecla C. También puedes pulsar un [por confirmar] para responderlo.</p>}
+          {notas.length === 0 && <p class="ayuda">Selecciona un pasaje del texto y pulsa «Comentar», o la tecla C. También puedes pulsar una pregunta resaltada para responderla.</p>}
           {abiertas.length > 0 && lista(abiertas)}
           {resueltas.length > 0 && <details open={abiertas.length === 0}><summary>Resueltas ({resueltas.length})</summary>{lista(resueltas)}</details>}
         </>
@@ -122,7 +130,7 @@ function Lateral({ doc, notas, anclas, banderas, sinUbicar, activa, seccion, pes
                 <li key={b.id}>
                   <button type="button" aria-current={activa === b.id ? 'true' : undefined} onClick={() => alBandera(b)}>
                     <span class={`muestra b-${b.tipo}`} aria-hidden="true" />
-                    <span>{b.aviso?.severity === 'error' && <span class="sr">Error: </span>}{b.tipo === 'falta' ? conMarcas(b.texto) : b.texto}</span>
+                    <span>{b.aviso?.severity === 'error' && <span class="sr">Error: </span>}{b.aviso ? b.texto : conMarcas(b.texto)}</span>
                   </button>
                 </li>
               ))}
@@ -164,16 +172,17 @@ export function Expediente() {
   const [activa, setActiva] = useState<string | null>(null);
 
   const notas = todas.filter((r) => r.target.document === tipo && r.status !== 'dismissed' && r.target.line !== null);
-  const clave = `${verPdf}|${doc?.type}|${doc?.html ?? ''}|${notas.map((r) => `${r.id}${r.status}${r.target.line}`).join()}`;
+  const clave = `${verPdf}|${doc?.type}|${doc?.html ?? ''}|${todas.filter((r) => r.kind === 'answer' || r.target.document === tipo).map((r) => `${r.id}${r.status}${r.target.line}${r.reply ?? ''}`).join()}`;
 
   useLayoutEffect(() => {
     const el = raiz.current;
     if (!el || !doc) return;
     marcarFaltantes(el);
-    const respondidas = new Set(notas.filter((n) => n.kind === 'answer' && n.status === 'open').map((n) => `${n.target.file}:${n.target.line}`));
     el.querySelectorAll<HTMLElement>('mark.falta').forEach((m) => {
-      const src = m.closest(`[${SOURCE_ATTR}]`)?.getAttribute(SOURCE_ATTR) ?? '';
-      m.classList.toggle('respondida', respondidas.has(src));
+      const r = respuestaDe(m, todas);
+      m.classList.toggle('respondida', !!r);
+      if (r?.reply) m.dataset.respuesta = r.reply;
+      else delete m.dataset.respuesta;
     });
     el.querySelectorAll<HTMLImageElement>('figure img').forEach((i) => {
       i.tabIndex = 0;
@@ -184,7 +193,7 @@ export function Expediente() {
   const anclas = useResaltes(raiz, notas, clave);
 
   useEffect(() => {
-    setSenaladas(raiz.current && doc ? reunirBanderas(raiz.current, doc.lint, notas, anclas) : { banderas: [], sinUbicar: [] });
+    setSenaladas(raiz.current && doc ? reunirBanderas(raiz.current, doc.lint, notas, anclas, todas) : { banderas: [], sinUbicar: [] });
   }, [anclas]);
 
   // Cada banderita a la altura de lo que señala, sin encimarse con la anterior.
@@ -253,7 +262,7 @@ export function Expediente() {
   function abrirFalta(m: HTMLElement): void {
     const o = origenDe(m);
     if (!o) return;
-    setAbierto({ tipo: 'falta', en: punto(m), file: o.file, line: o.line, contexto: normalizar(m.closest(`[${SOURCE_ATTR}]`)?.textContent ?? '') });
+    setAbierto({ tipo: 'falta', en: punto(m), file: o.file, line: o.line, contexto: contextoDe(m), marca: leerMarca(m), el: m });
     setActiva(banderas.find((b) => b.el === m)?.id ?? null);
   }
   const abrirImagen = (img: HTMLImageElement): void => {
@@ -294,11 +303,12 @@ export function Expediente() {
     recargarDatos();
     return null;
   };
-  const pendienteDe = (file: string, line: number): InboxItem | undefined => items.find((i) => i.owner === 'human' && i.file === file && i.line === line);
   const contestar = async (texto: string): Promise<string | null> => {
     if (abierto?.tipo !== 'falta') return null;
-    const p = pendienteDe(abierto.file, abierto.line);
-    const fallo = await responder({ document: tipo, file: abierto.file, line: abierto.line }, p?.title ?? recortar(abierto.contexto, 240), texto, p?.id);
+    const { marca } = abierto;
+    const pregunta = marca.clase === 'question' ? marca.texto : recortar(abierto.contexto, 240);
+    const p = items.find((i) => (marca.clase === 'question' ? i.rule === 'open-question' && sameQuestion(i.title, marca.texto) : i.rule !== 'open-question' && i.file === abierto.file && i.line === abierto.line));
+    const fallo = await responder({ document: tipo, file: abierto.file, line: abierto.line }, pregunta, texto, p?.id);
     if (!fallo) {
       setAbierto(null);
       recargarDatos();
@@ -383,7 +393,7 @@ export function Expediente() {
     />
   );
   const notaAbierta = abierto?.tipo === 'nota' ? notas.find((n) => n.id === abierto.id) : undefined;
-  const faltaPrevia = abierto?.tipo === 'falta' ? notas.find((n) => n.kind === 'answer' && n.status === 'open' && n.target.file === abierto.file && n.target.line === abierto.line) : undefined;
+  const faltaPrevia = abierto?.tipo === 'falta' ? respuestaDe(abierto.el, todas) : undefined;
   const vista = (v: string): void => irA('expediente', { doc: tipo, ver: v }, true);
 
   return (
@@ -462,9 +472,14 @@ export function Expediente() {
               </Globo>
             )}
             {abierto?.tipo === 'falta' && (
-              <Globo key={`${abierto.file}:${abierto.line}`} en={abierto.en} etiqueta="Responder el dato que falta" alCerrar={() => setAbierto(null)}>
+              <Globo key={`${abierto.file}:${abierto.line}:${abierto.marca.texto}`} en={abierto.en} etiqueta="Responder el dato que falta" alCerrar={() => setAbierto(null)}>
+                <div class="nota-globo">
+                  {abierto.marca.clase === 'question' && <p class="globo-pregunta">{abierto.marca.texto}</p>}
+                  {abierto.marca.clase === 'verify' && <><p>Falta comprobar: {abierto.marca.texto}</p><p class="ayuda">Lo resuelve el agente. Si ya lo probaste, cuéntalo aquí.</p></>}
+                  {abierto.marca.clase === 'unclear' && <><p>El agente no explicó qué falta aquí.</p><p class="ayuda">Su encargo ya le pide convertirlo en una pregunta clara. Si sabes el dato, puedes adelantarlo.</p></>}
+                </div>
                 {faltaPrevia && <TarjetaNota n={faltaPrevia} alDescartar={descartar} />}
-                <CampoNota etiqueta={faltaPrevia ? 'Cambiar la respuesta' : 'Escribe el dato que falta'} boton="Responder" enviar={contestar} alCancelar={() => setAbierto(null)} />
+                <CampoNota etiqueta={faltaPrevia ? 'Cambiar la respuesta' : 'Escribe el dato que falta'} boton="Responder" rapidas={abierto.marca.clase === 'question' && !faltaPrevia ? RAPIDAS : []} enviar={contestar} alCancelar={() => setAbierto(null)} />
               </Globo>
             )}
             {abierto?.tipo === 'aviso' && (

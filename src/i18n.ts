@@ -28,6 +28,9 @@ export interface LintStrings {
     imageMissingRecipe: (imgPath: string) => string;
     invalidCaptureRecipe: (error: string) => string;
     unresolvedMarker: (marker: string) => string;
+    openQuestion: (question: string) => string;
+    brokenAnchor: (anchor: string) => string;
+    pendingVerification: (missing: string) => string;
     unresolvedVariable: (varPath: string) => string;
     unresolvedRef: (ref: string, reason: 'doc' | 'anchor' | 'number', docKey: string, anchor: string) => string;
     refText: (number: string, title: string) => string;
@@ -37,6 +40,8 @@ export interface LintStrings {
     templatePlaceholder: (placeholder: string) => string;
     groupedTemplatePlaceholders: (count: number, examples: string[]) => string;
     groupedUnresolvedMarkers: (count: number, examples: string[]) => string;
+    groupedOpenQuestions: (count: number, examples: string[]) => string;
+    groupedPendingVerifications: (count: number, examples: string[]) => string;
     lineExample: (line: number | undefined, token: string) => string;
     brokenReferenceSection: (ref: string) => string;
     brokenReferenceTable: (ref: string, total: number) => string;
@@ -348,6 +353,7 @@ export interface CheckStrings {
   findingFixCommitUnknown: (id: string, commit: string, repoDir: string) => string;
   findingFixNotInDelivery: (id: string, fixCommit: string, deliveredShort: string) => string;
   blockerFindingOpen: (id: string, title: string) => string;
+  findingWithoutAgreement: (ids: string[]) => string;
   docDirMissing: (type: string, relDir: string) => string;
   docNotBuilt: (type: string, outFile: string) => string;
   pdfMissing: (type: string, pdfFile: string) => string;
@@ -388,6 +394,7 @@ export interface CliStrings {
   buildOutWithAllError: string;
   docNotInManifest: (type: string, available: string[]) => string;
   invalidDocType: (type: string, valid: string[]) => string;
+  buildSkipped: (file: string) => string;
   buildSuccess: (
     outPath: string,
     counts: { chapters: number; figures: number; tables: number; callouts: number },
@@ -583,6 +590,7 @@ export interface I18nStrings {
   figureLabel: string;
   tableLabel: string;
   pageLabel: string;
+  pageOf: string;
   versionLabel: string;
   captionStyleName: string;
   fieldUpdateHint: string;
@@ -672,6 +680,7 @@ export interface UiStrings {
     emptyOpen: string;
     resolved: (id: string) => string;
     missingNote: string;
+    stillAsked: (id: string, places: string[]) => string;
     missingId: string;
     outdated: string;
   };
@@ -714,6 +723,7 @@ const STRINGS: Record<Locale, I18nStrings> = {
     figureLabel: 'Figura',
     tableLabel: 'Tabla',
     pageLabel: 'Página',
+    pageOf: 'de',
     versionLabel: 'versión',
     captionStyleName: 'Pie de figura',
     fieldUpdateHint: 'Clic derecho > Actualizar campos para ver el índice.',
@@ -1140,6 +1150,8 @@ const STRINGS: Record<Locale, I18nStrings> = {
         `El hallazgo ${id} referencia un commit inexistente "${commit}" en ${repoDir}. Corrija fix.commit en findings.yaml.`,
       findingFixNotInDelivery: (id, fixCommit, deliveredShort) =>
         `El hallazgo ${id} tiene fix.commit "${fixCommit}" que no es ancestro del commit entregado (${deliveredShort}): la corrección no está en la versión entregada. Fusione el cambio o actualice delivery.source.commit.`,
+      findingWithoutAgreement: (ids) =>
+        `La tabla de manejo acordado del acta no dice qué se hará con ${ids.join(', ')}, que sigue(n) abierto(s) en findings.yaml. Añada su manejo, responsable y plazo.`,
       blockerFindingOpen: (id, title) =>
         `Hallazgo bloqueante abierto: ${id} — "${title}". Corríjalo y actualice su estado y fix.commit en findings.yaml.`,
       docDirMissing: (type, relDir) =>
@@ -1268,7 +1280,12 @@ const STRINGS: Record<Locale, I18nStrings> = {
         invalidCaptureRecipe: (error) =>
           `No se pudieron leer las recetas de captura en captures/: ${error}`,
         unresolvedMarker: (marker) =>
-          `Marcador sin resolver encontrado: "${marker}". Complételo antes de entregar el manual.`,
+          `Marcador que no dice qué falta: "${marker}". Complételo con el dato, una pregunta concreta o lo que falta verificar (handover guide markers).`,
+        brokenAnchor: (anchor) =>
+          `El enlace a "#${anchor}" no lleva a ningún apartado de este documento. Corrija el ancla o, si está en otro documento, use {{ref:<tipo>#${anchor}}}.`,
+        openQuestion: (question) => `Pregunta sin responder: "${question}". Complételo con la respuesta de la persona.`,
+        pendingVerification: (missing) =>
+          `Falta verificar: "${missing}". Complételo comprobándolo, o escríbalo como limitación.`,
         unresolvedRef: (ref, reason, docKey, anchor) =>
           reason === 'doc'
             ? `"{{${ref}}}": el documento "${docKey}" no existe en el paquete.`
@@ -1289,7 +1306,11 @@ const STRINGS: Record<Locale, I18nStrings> = {
         groupedTemplatePlaceholders: (count, examples) =>
           `${count} marcadores de plantilla sin completar (primeros ${examples.length}: ${examples.join(', ')}; use --verbose para ver todos).`,
         groupedUnresolvedMarkers: (count, examples) =>
-          `${count} marcadores sin resolver (primeros ${examples.length}: ${examples.join(', ')}; use --verbose para ver todos).`,
+          `${count} marcadores que no dicen qué falta (primeros ${examples.length}: ${examples.join(', ')}; use --verbose para ver todos). Vea handover guide markers.`,
+        groupedOpenQuestions: (count, examples) =>
+          `${count} preguntas sin responder (primeras ${examples.length}: ${examples.join(', ')}; use --verbose para ver todas).`,
+        groupedPendingVerifications: (count, examples) =>
+          `${count} pasos por verificar (primeros ${examples.length}: ${examples.join(', ')}; use --verbose para ver todos).`,
         lineExample: (line, token) =>
           line !== undefined ? `línea ${line} "${token}"` : `"${token}"`,
         brokenReferenceSection: (ref) =>
@@ -1416,6 +1437,8 @@ const STRINGS: Record<Locale, I18nStrings> = {
         emptyOpen: 'No hay notas abiertas en review.yaml.',
         resolved: (id) => `Nota ${id} marcada como resuelta en review.yaml.`,
         missingNote: 'Debe indicar --note "<qué cambió>" al resolver una nota.',
+        stillAsked: (id, places) =>
+          `${id} no se cerró: la misma pregunta sigue en ${places.join(', ')}. Escriba ahí la respuesta y vuelva a intentarlo.`,
         missingId: 'Debe indicar el identificador de la nota (por ejemplo, R-0001).',
         outdated: 'el texto cambió desde la anotación',
       },
@@ -1496,6 +1519,7 @@ const STRINGS: Record<Locale, I18nStrings> = {
         `El documento "${type}" no está listado en handover.yaml. Disponibles: ${available.join(', ') || '(ninguno)'}.`,
       invalidDocType: (type, valid) =>
         `Tipo de documento desconocido: "${type}". Tipos válidos: ${valid.join(', ')}.`,
+      buildSkipped: (file) => `Sin cambios: ${file} (use --force para compilarlo igual).`,
       buildSuccess: (outPath, { chapters, figures, tables, callouts }) =>
         `Generado ${outPath} (${chapters} capítulos, ${figures} figuras, ${tables} tablas, ${callouts} avisos)`,
       pdfResult: (method, fieldsUpdated) =>
@@ -1659,7 +1683,7 @@ Comandos:
                                                             Crea un documento fuera del catálogo (plan de capacitación, etc.)
   migrate [--dir docs/handover]                             Migra handover.config.yaml y manual-usuario/ a handover.yaml
   lint [<tipo>] [--dir docs/handover] [--refs] [--verbose]  Valida documento(s), variables, imágenes y estructura
-  build [<tipo>] [--all] [--dir docs/handover] [--out <ruta>] [--no-pdf]
+  build [<tipo>] [--all [--force]] [--dir docs/handover] [--out <ruta>] [--no-pdf]
                                                             Compila documento(s) a Word (.docx) y PDF
   diagrams [tipo] [--dir docs/handover] [--force] [--prune]   Genera las imágenes de los diagramas (.mmd/.drawio) desactualizados (de un solo documento si se indica el tipo)
   recapture [<tipo>] [--dir docs/handover] [--only <glob>] [--role <id>] [--headed] [--dump]
@@ -1692,6 +1716,7 @@ Comandos:
     figureLabel: 'Figure',
     tableLabel: 'Table',
     pageLabel: 'Page',
+    pageOf: 'of',
     versionLabel: 'version',
     captionStyleName: 'Figure Caption',
     fieldUpdateHint: 'Right-click > Update Field to view the index.',
@@ -2114,6 +2139,8 @@ Comandos:
         `Finding ${id} references unknown commit "${commit}" in ${repoDir}. Fix fix.commit in findings.yaml.`,
       findingFixNotInDelivery: (id, fixCommit, deliveredShort) =>
         `Finding ${id} has fix.commit "${fixCommit}" which is not an ancestor of delivered commit (${deliveredShort}): the fix is not in the delivered version. Merge the fix or update delivery.source.commit.`,
+      findingWithoutAgreement: (ids) =>
+        `The agreed handling table of the certificate does not say what happens with ${ids.join(', ')}, still open in findings.yaml. Add the handling, owner and date.`,
       blockerFindingOpen: (id, title) =>
         `Open blocker finding: ${id} — "${title}". Resolve it and update its status and fix.commit in findings.yaml.`,
       docDirMissing: (type, relDir) =>
@@ -2242,7 +2269,12 @@ Comandos:
         invalidCaptureRecipe: (error) =>
           `Could not load capture recipes from captures/: ${error}`,
         unresolvedMarker: (marker) =>
-          `Unresolved marker found: "${marker}". Resolve it before delivering the manual.`,
+          `Marker that does not say what is missing: "${marker}". Resolve it with the fact, a concrete question or what is left to verify (handover guide markers).`,
+        brokenAnchor: (anchor) =>
+          `The link to "#${anchor}" leads to no section of this document. Fix the anchor or, if it is in another document, use {{ref:<type>#${anchor}}}.`,
+        openQuestion: (question) => `Unanswered question: "${question}". Resolve it with the person's answer.`,
+        pendingVerification: (missing) =>
+          `Not verified yet: "${missing}". Resolve it by checking it, or state it as a limitation.`,
         unresolvedRef: (ref, reason, docKey, anchor) =>
           reason === 'doc'
             ? `"{{${ref}}}": document "${docKey}" does not exist in the package.`
@@ -2263,7 +2295,11 @@ Comandos:
         groupedTemplatePlaceholders: (count, examples) =>
           `${count} unfilled template placeholders (first ${examples.length}: ${examples.join(', ')}; use --verbose to see all).`,
         groupedUnresolvedMarkers: (count, examples) =>
-          `${count} unresolved markers (first ${examples.length}: ${examples.join(', ')}; use --verbose to see all).`,
+          `${count} markers that do not say what is missing (first ${examples.length}: ${examples.join(', ')}; use --verbose to see all). See handover guide markers.`,
+        groupedOpenQuestions: (count, examples) =>
+          `${count} unanswered questions (first ${examples.length}: ${examples.join(', ')}; use --verbose to see all).`,
+        groupedPendingVerifications: (count, examples) =>
+          `${count} steps left to verify (first ${examples.length}: ${examples.join(', ')}; use --verbose to see all).`,
         lineExample: (line, token) =>
           line !== undefined ? `line ${line} "${token}"` : `"${token}"`,
         brokenReferenceSection: (ref) =>
@@ -2390,6 +2426,8 @@ Comandos:
         emptyOpen: 'No open items in review.yaml.',
         resolved: (id) => `Review item ${id} marked as resolved in review.yaml.`,
         missingNote: 'Please provide --note "<what changed>" when resolving a review item.',
+        stillAsked: (id, places) =>
+          `${id} was not closed: the same question is still in ${places.join(', ')}. Write the answer there and try again.`,
         missingId: 'Please provide the review item id (for example, R-0001).',
         outdated: 'the text changed since this note was written',
       },
@@ -2470,6 +2508,7 @@ Comandos:
         `Document "${type}" is not listed in handover.yaml. Available: ${available.join(', ') || '(none)'}.`,
       invalidDocType: (type, valid) =>
         `Unknown document type: "${type}". Valid types: ${valid.join(', ')}.`,
+      buildSkipped: (file) => `Up to date: ${file} (use --force to build it anyway).`,
       buildSuccess: (outPath, { chapters, figures, tables, callouts }) =>
         `Built ${outPath} (${chapters} chapters, ${figures} figures, ${tables} tables, ${callouts} callouts)`,
       pdfResult: (method, fieldsUpdated) =>
@@ -2633,7 +2672,7 @@ Commands:
                                                             Create a document outside the catalog (training plan, etc.)
   migrate [--dir docs/handover]                             Migrate handover.config.yaml and manual-usuario/ to handover.yaml
   lint [<type>] [--dir docs/handover] [--refs] [--verbose]  Validate document(s), variables, images, and structure
-  build [<type>] [--all] [--dir docs/handover] [--out <path>] [--no-pdf]
+  build [<type>] [--all [--force]] [--dir docs/handover] [--out <path>] [--no-pdf]
                                                             Compile document(s) to Word (.docx) and PDF
   diagrams [type] [--dir docs/handover] [--force] [--prune]   Render the images of outdated diagrams (.mmd/.drawio) (one document only when a type is given)
   recapture [<type>] [--dir docs/handover] [--only <glob>] [--role <id>] [--headed] [--dump]
