@@ -1145,7 +1145,7 @@ export async function checkPackage(options: CheckPackageOptions): Promise<CheckR
               level: 'error',
               area: 'source',
               file: pkg.configFile,
-              message: cStrings.sourceCommitNotFound(source.commit, repoDir),
+              message: /^<.*>$/.test(source.commit) ? cStrings.sourceCommitUnset : cStrings.sourceCommitNotFound(source.commit, repoDir),
             });
           } else {
             deliveredFullSha = await resolveCommitSha(repoDir, source.commit);

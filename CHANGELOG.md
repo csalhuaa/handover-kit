@@ -2,6 +2,13 @@
 
 Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). El proyecto sigue [versionado semántico](https://semver.org/lang/es/).
 
+## [2.12.1] - 2026-12-22
+
+### Corregido
+
+- El paquete nuevo anota la rama real del repositorio, no siempre `main`.
+- Con el commit entregado sin fijar, el aviso dice cuándo y cómo fijarlo en vez de «no existe en el repositorio».
+
 ## [2.12.0] - 2026-12-22
 
 ### Añadido

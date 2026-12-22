@@ -319,6 +319,7 @@ export interface CheckStrings {
   clean: string;
   sourceCommitMissingConfig: string;
   sourceRepoNotGit: (repoDir: string) => string;
+  sourceCommitUnset: string;
   sourceCommitNotFound: (commit: string, repoDir: string) => string;
   sourceHeadDiffers: (headShort: string, deliveredShort: string) => string;
   resultInvalid: (details: string) => string;
@@ -1089,6 +1090,7 @@ const STRINGS: Record<Locale, I18nStrings> = {
         'Falta delivery.source.commit en handover.yaml. Defina delivery.source.repo y delivery.source.commit (entre comillas).',
       sourceRepoNotGit: (repoDir) =>
         `La ruta delivery.source.repo (${repoDir}) no es un repositorio Git válido. Verifique delivery.source.repo en handover.yaml.`,
+      sourceCommitUnset: 'Falta fijar el commit que se entrega: al cerrar, con el código ya confirmado, use "handover set-commit".',
       sourceCommitNotFound: (commit, repoDir) =>
         `El commit entregado "${commit}" no existe en el repositorio (${repoDir}). Verifique delivery.source.commit en handover.yaml.`,
       sourceHeadDiffers: (headShort, deliveredShort) =>
@@ -2089,6 +2091,7 @@ Comandos:
         'Missing delivery.source.commit in handover.yaml. Set delivery.source.repo and delivery.source.commit (quoted).',
       sourceRepoNotGit: (repoDir) =>
         `Path delivery.source.repo (${repoDir}) is not a valid git repository. Check delivery.source.repo in handover.yaml.`,
+      sourceCommitUnset: 'The delivered commit is not set yet: when closing, with the code committed, use "handover set-commit".',
       sourceCommitNotFound: (commit, repoDir) =>
         `Delivered commit "${commit}" does not exist in repository (${repoDir}). Check delivery.source.commit in handover.yaml.`,
       sourceHeadDiffers: (headShort, deliveredShort) =>

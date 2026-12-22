@@ -275,6 +275,12 @@ describe('handover check', () => {
     expect(await runCli(['check', '--json', '--dir', pkgDir], { io: badCommitIo.io })).toBe(1);
     expect(parseJsonIssues(badCommitIo.logs).some((i) => i.code === 'source-commit-not-found')).toBe(true);
 
+    // The untouched template value is not a wrong commit: it says when to set it
+    fs.writeFileSync(path.join(pkgDir, 'handover.yaml'), makeManifest({ commit: '<commit>' }), 'utf8');
+    const unsetIo = createCaptureIo();
+    expect(await runCli(['check', '--json', '--dir', pkgDir], { io: unsetIo.io })).toBe(1);
+    expect(parseJsonIssues(unsetIo.logs).find((i) => i.code === 'source-commit-not-found')!.message).toContain('handover set-commit');
+
     // Deliver commitA while HEAD is commitB -> warning with both short SHAs, exit 0
     fs.writeFileSync(path.join(pkgDir, 'handover.yaml'), makeManifest({ commit: commitA }), 'utf8');
     await buildPackage(pkgDir);

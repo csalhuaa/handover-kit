@@ -10,6 +10,7 @@ export interface RepoFacts {
   version?: string;
   remote?: string;
   commit?: string;
+  branch?: string;
   hints: string[];
 }
 
@@ -225,6 +226,8 @@ export function detectRepoFacts(repoDir: string, git: GitProbe = defaultGitProbe
   if (remote) facts.remote = stripUrlCredentials(remote);
   const commit = git(['rev-parse', 'HEAD'], repoDir);
   if (commit && /^[0-9a-f]{7,64}$/i.test(commit)) facts.commit = commit;
+  const branch = git(['symbolic-ref', '--short', '-q', 'HEAD'], repoDir);
+  if (branch) facts.branch = branch;
   return facts;
 }
 
@@ -264,6 +267,11 @@ export function buildInitManifest(template: string, facts: RepoFacts): string {
     lines.push(`${indent}commit: "<commit>"`);
     return lines.join('\n');
   });
+
+  if (facts.branch) {
+    const branch = /^[\w./-]+$/.test(facts.branch) ? facts.branch : yamlQuote(facts.branch);
+    out = out.replace(/^(\s*)branch: main\s*$/m, (_m, indent: string) => `${indent}branch: ${branch}`);
+  }
 
   const header: string[] = [];
   if (facts.hints.length > 0) {

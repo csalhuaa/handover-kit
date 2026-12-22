@@ -115,6 +115,13 @@ describe('init pre-fill', () => {
     expect(detectRepoFacts(c, () => null)).toMatchObject({ productName: 'Core Svc', version: '3.1.0' });
   });
 
+  it('writes the checked-out branch, quoted when YAML needs it', () => {
+    const at = (branch?: string) => buildInitManifest(DEFAULT_MANIFEST_YAML, { hints: [], ...(branch ? { branch } : {}) });
+    expect(at('master')).toMatch(/^    branch: master$/m);
+    expect(at('fix#1')).toMatch(/^    branch: "fix#1"$/m);
+    expect(at()).toMatch(/^    branch: main$/m);
+  });
+
   it('writes special replacement sequences ($&, $1, $`) literally in buildInitManifest', () => {
     const out = buildInitManifest(DEFAULT_MANIFEST_YAML, {
       productName: 'App $& $1 $` Demo',
