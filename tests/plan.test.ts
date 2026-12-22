@@ -260,7 +260,8 @@ describe('pendientes de la persona y del agente', () => {
     const issues = await check(pkg);
     const hole = issues.filter((i) => i.code === 'manifest-placeholder');
     expect(hole).toHaveLength(1);
-    expect(hole[0].citedIn).toEqual(['acta-entrega', 'manual-despliegue']);
+    // La portada de cada documento también imprime el dato.
+    expect(hole[0].citedIn).toEqual(['acta-entrega', 'manual-despliegue', 'manual-usuario']);
     // Lo escrito en el propio documento sigue siendo del documento.
     expect(issues.filter((i) => i.code === 'template-placeholder').map((i) => i.area)).toEqual(['manual-usuario']);
     expect((await check(pkg, true)).find((i) => i.code === 'manifest-placeholder')!.level).toBe('error');
@@ -269,7 +270,7 @@ describe('pendientes de la persona y del agente', () => {
     const out: string[] = [];
     const push = (m: string): void => void out.push(m);
     await runCli(['check', '--dir', pkg], { io: { log: push, warn: push, error: push } });
-    expect(out.join('\n')).toContain('2 datos de la entrega sin completar, citados en 2 documentos');
+    expect(out.join('\n')).toContain('2 datos de la entrega sin completar, citados en 3 documentos');
   });
 
   it('los hallazgos graves sin decidir son un solo pendiente, con su número, hasta decidirlos', async () => {

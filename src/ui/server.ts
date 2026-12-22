@@ -938,7 +938,7 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServerH
           }
           const result = await getDocumentResponse(pkg, docType, async () =>
             // The cached check already knows it; when it is stale, the `state` event makes the page ask again.
-            (await bundleCache.get()).state.folios.find((f) => f.type === docType)?.build,
+            (await bundleCache.get()).state.folios.find((f) => f.type === docType),
           );
           sendJson(res, result.status, result.body);
           return;

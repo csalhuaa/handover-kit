@@ -386,6 +386,8 @@ kbd { font: 500 12px var(--sans); color: var(--gris); }
 .avisos h2 { margin: 0 10px 4px; font-size: 14px; }
 .avisos button { grid-template-columns: auto 1fr; gap: 10px; }
 .avisos .muestra { margin-top: 6px; }
+.avisos .dato-falta small { display: block; }
+.avisos .dato-falta .enlace { display: block; width: auto; margin: 0 0 8px 30px; padding: 0; font-size: 13.5px; text-align: left; }
 .avisos button[aria-current] { background: var(--azul-tenue); }
 .avisos .suelto { display: grid; gap: 4px; padding: 10px; font-size: 14px; }
 @media (hover: hover) { .indice-doc button:hover, .notas-doc button:hover:not(:disabled), .avisos button:hover { background: var(--hoja-2); } }

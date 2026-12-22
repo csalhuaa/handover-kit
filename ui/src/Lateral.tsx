@@ -88,12 +88,13 @@ export function Lateral({ vista, alBuscar }: { vista: Vista; alBuscar: () => voi
             <h2 id="lat-docs">Documentos</h2>
             {state.folios.map((f) => {
               const s = situacion(f);
+              const tuyas = de(f.type, 'human') + f.dataMissing.length;
               return (
                 <a key={f.type} class="lat-doc" href={`#/expediente?doc=${encodeURIComponent(f.type)}`} aria-current={f.type === docActual ? 'page' : undefined} onClick={(e) => ir(e, 'expediente', { doc: f.type })}>
                   <span class="lat-nombre">{f.title}</span>
                   <span class="lat-banderas" title={s.largo}>
                     {f.content === 'template' && 'Sin escribir'}
-                    {de(f.type, 'human') > 0 && <span><span class="muestra b-falta" aria-hidden="true" />{de(f.type, 'human')}<span class="sr"> por responder</span></span>}
+                    {f.content !== 'template' && tuyas > 0 && <span><span class="muestra b-falta" aria-hidden="true" />{tuyas}<span class="sr"> por responder</span></span>}
                     {de(f.type, 'agent') > 0 && f.content !== 'template' && <span><span class="muestra b-aviso" aria-hidden="true" />{de(f.type, 'agent')}<span class="sr"> por corregir</span></span>}
                   </span>
                 </a>

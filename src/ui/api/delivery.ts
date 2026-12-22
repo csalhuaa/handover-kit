@@ -45,6 +45,12 @@ export interface DeliveryHttpResult {
   body: unknown;
 }
 
+/** The form's name for a field of handover.yaml; a field the form does not cover keeps its path. */
+export const formField = (field: string): string => {
+  const key = field.replace(/^delivery\./, '');
+  return Object.hasOwn(PLACEHOLDERS, key) ? key : field;
+};
+
 const pathOf = (key: DeliveryKey): string[] => ['delivery', ...key.split('.')];
 const isPlaceholder = (value: string): boolean => /<[^<>]*>|\[(?:por |TBD|TODO)/i.test(value);
 

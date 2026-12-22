@@ -1,6 +1,8 @@
-import { SOURCE_ATTR, type DocumentLintIssue, type FolioInfo, type InboxItem, type ReviewItem } from '../../src/ui/contract';
+import { SOURCE_ATTR, type DocumentGapOrigin, type DocumentLintIssue, type FolioInfo, type InboxItem, type ReviewItem } from '../../src/ui/contract';
 import { findBracketedMarkers, sameQuestion, type MarkerKind } from '../../src/markers';
 import { leerOrigen, normalizar, origenDe, type Ancla } from './anclas';
+import { NOMBRE_PARTE } from './decisiones';
+import { textoFalta } from './entrega';
 
 /**
  * Banderitas: cada cosa por resolver asoma por el borde de su página, como las etiquetas adhesivas de «firme aquí».
@@ -103,21 +105,37 @@ export function respuestaDe(el: HTMLElement, notas: ReviewItem[]): ReviewItem | 
   return abiertas.find((n) => n.target.file === o?.file && n.target.line === o?.line && !vecinas.some((v) => sameQuestion(v.text, n.prompt)));
 }
 
+export const textoDeOrigen = (origen: DocumentGapOrigin): string =>
+  origen.kind === 'delivery' ? textoFalta(origen.fields) : `Falta decidir: ${NOMBRE_PARTE[origen.part].toLowerCase()}`;
+
 /** Todo lo señalado en la hoja, en el orden de lectura. */
 export function reunirBanderas(raiz: HTMLElement, avisos: DocumentLintIssue[], notas: ReviewItem[], anclas: Map<string, Ancla>, respuestas: ReviewItem[] = notas): { banderas: Bandera[]; sinUbicar: DocumentLintIssue[] } {
   const banderas: Bandera[] = [];
   const sinUbicar: DocumentLintIssue[] = [];
-  raiz.querySelectorAll<HTMLElement>('mark.falta').forEach((el, i) => {
-    if (!origenDe(el)) return;
-    const { clase, texto } = leerMarca(el);
-    banderas.push({ id: `f${i}`, tipo: clase === 'question' ? 'falta' : 'aviso', el, texto: clase === 'question' ? texto : clase === 'verify' ? `Falta comprobar: ${texto}` : contextoDe(el), hecha: !!respuestaDe(el, respuestas) });
-  });
+  /** Marcas que son un dato o una decisión por completar: no se responden con una nota. */
+  const completadas = new Set<HTMLElement>();
   avisos.forEach((a, i) => {
+    const origen = a.origin;
+    if (origen) {
+      // La portada solo está en el Word y el PDF: se cuenta en la lista, no tiene lugar en la hoja.
+      if (origen.kind === 'delivery' && origen.cover) return;
+      const bloque = a.file && a.line ? bloqueEnLinea(raiz, a.file, a.line) : null;
+      const marca = a.rule === 'open-question' ? [...(bloque?.querySelectorAll<HTMLElement>('mark.falta') ?? [])].find((m) => !completadas.has(m) && a.message.includes(leerMarca(m).texto)) : undefined;
+      if (marca) completadas.add(marca);
+      const el = marca ?? ubicar(raiz, a);
+      if (el) banderas.push({ id: `a${i}`, tipo: 'falta', el, texto: textoDeOrigen(origen), hecha: false, aviso: a });
+      return;
+    }
     // La marca ya tiene su banderita: repetirla como aviso no agrega nada.
     if (esMarca(a) && a.file && a.line && bloqueEnLinea(raiz, a.file, a.line)?.querySelector('mark.falta')) return;
     const el = ubicar(raiz, a);
     if (el) banderas.push({ id: `a${i}`, tipo: 'aviso', el, texto: a.message, hecha: false, aviso: a });
     else sinUbicar.push(a);
+  });
+  raiz.querySelectorAll<HTMLElement>('mark.falta').forEach((el, i) => {
+    if (!origenDe(el) || completadas.has(el)) return;
+    const { clase, texto } = leerMarca(el);
+    banderas.push({ id: `f${i}`, tipo: clase === 'question' ? 'falta' : 'aviso', el, texto: clase === 'question' ? texto : clase === 'verify' ? `Falta comprobar: ${texto}` : contextoDe(el), hecha: !!respuestaDe(el, respuestas) });
   });
   for (const n of notas) {
     const a = anclas.get(n.id);
@@ -139,19 +157,22 @@ export function banderasDeTapa(f: FolioInfo, items: InboxItem[], notas: ReviewIt
   if (!total) return [];
   const crudas: Array<{ tipo: TipoBandera; file: string | null; line: number | null; texto: string }> = [
     ...items.filter((i) => !i.reviewId && i.owner !== 'kit').flatMap((i) => (i.places ?? [i]).filter((p) => p.document === f.type).map((p) => ({ tipo: i.owner === 'human' ? 'falta' as const : 'aviso' as const, file: p.file, line: p.line, texto: i.title }))),
+    ...f.dataMissing.flatMap((d) => d.places.map((p) => ({ tipo: 'falta' as const, file: p.file, line: p.line, texto: textoFalta([d.field]) }))),
     ...notas.filter((n) => n.target.document === f.type && n.status === 'open' && n.kind !== 'answer').map((n) => ({ tipo: 'nota' as const, file: n.target.file, line: n.target.line, texto: n.prompt })),
   ];
   const ranuras = new Map<number, BanderaTapa>();
   for (const c of crudas) {
     const k = f.sources.findIndex((s) => s.file === c.file);
-    if (k < 0 || !c.line) continue;
-    const antes = f.sources.slice(0, k).reduce((n, s) => n + s.lines, 0);
-    const ranura = Math.min(RANURAS - 1, Math.floor(((antes + c.line) / total) * RANURAS));
+    // Sin archivo es la portada: la banderita va arriba.
+    if (c.file && (k < 0 || !c.line)) continue;
+    const antes = f.sources.slice(0, Math.max(k, 0)).reduce((n, s) => n + s.lines, 0);
+    const ranura = c.file ? Math.min(RANURAS - 1, Math.floor(((antes + c.line!) / total) * RANURAS)) : 0;
+    const en = c.file ? `${c.file}:${c.line}` : '';
     const ya = ranuras.get(ranura);
-    if (!ya) ranuras.set(ranura, { tipo: c.tipo, en: `${c.file}:${c.line}`, texto: c.texto, ranura, cuantas: 1 });
+    if (!ya) ranuras.set(ranura, { tipo: c.tipo, en, texto: c.texto, ranura, cuantas: 1 });
     else {
       ya.cuantas++;
-      if (PRIORIDAD[c.tipo] < PRIORIDAD[ya.tipo]) Object.assign(ya, { tipo: c.tipo, en: `${c.file}:${c.line}`, texto: c.texto });
+      if (PRIORIDAD[c.tipo] < PRIORIDAD[ya.tipo]) Object.assign(ya, { tipo: c.tipo, en, texto: c.texto });
     }
   }
   return [...ranuras.values()].map((b) => ({ ...b, ranura: b.ranura / RANURAS }));

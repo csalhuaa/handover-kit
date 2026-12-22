@@ -5,6 +5,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import YAML, { isMap, isNode, isSeq, LineCounter } from 'yaml';
 import type { Locale } from './config.js';
+import { coverGaps, originOfWarning } from './delivery-gaps.js';
 import {
   DATA_DIRNAME,
   DEPENDENCIES_FILENAME,
@@ -118,6 +119,16 @@ export interface CheckIssue {
   /** manifest-placeholder: the unfilled text, and the documents that print it. */
   placeholder?: string;
   citedIn?: string[];
+  /** manifest-placeholder and delivery-undecided: where each document prints it (no file: its cover). */
+  places?: DataPlace[];
+  /** doc-stale: only delivery data changed since the build. */
+  reason?: 'delivery';
+}
+
+export interface DataPlace {
+  document: string;
+  file?: string;
+  line?: number;
 }
 
 function fixHintFor(issue: CheckIssue, locale: Locale): string | undefined {
@@ -544,6 +555,8 @@ export interface BuildInputsManifest {
   inputs: Record<string, string>;
   /** Build of the kit that produced the output; another one may render it differently. */
   kit?: string;
+  /** Hash of the delivery data the build printed. */
+  delivery?: string;
 }
 
 function hashFileSha256(absPath: string): string {
@@ -661,6 +674,7 @@ export function writeBuildInputsManifest(
   const manifest: BuildInputsManifest = {
     inputs: collectDocumentInputs(pkg, doc, source, parsed),
     ...(kit ? { kit } : {}),
+    ...(pkg.manifest ? { delivery: deliveryHash(pkg) } : {}),
   };
   const inputsPath = getBuildInputsManifestPath(outPath);
   fs.mkdirSync(path.dirname(inputsPath), { recursive: true });
@@ -708,7 +722,8 @@ function readBuildInputsManifest(outPath: string): BuildInputsManifest | null {
       const entries = Object.entries(raw.inputs as Record<string, unknown>);
       if (entries.every(([, v]) => typeof v === 'string')) {
         const kit = 'kit' in raw && typeof raw.kit === 'string' ? raw.kit : undefined;
-        return { inputs: raw.inputs as Record<string, string>, ...(kit ? { kit } : {}) };
+        const delivery = 'delivery' in raw && typeof raw.delivery === 'string' ? raw.delivery : undefined;
+        return { inputs: raw.inputs as Record<string, string>, ...(kit ? { kit } : {}), ...(delivery ? { delivery } : {}) };
       }
     }
     return null;
@@ -829,6 +844,19 @@ function detectStaleOutput(
   return newest && newest.mtimeMs > outMtime ? newest.relPath : null;
 }
 
+const deliveryHash = (pkg: LoadedPackage): string => createHash('sha256').update(JSON.stringify(pkg.manifest?.delivery ?? null)).digest('hex');
+
+/** Whether the delivery data changed and nothing but handover.yaml did: only then is the reason known. */
+function onlyDeliveryChanged(pkg: LoadedPackage, doc: ResolvedDocument, outPath: string, source: DocumentSource | null, parsed?: ParsedManual): boolean {
+  const saved = readBuildInputsManifest(outPath);
+  if (!saved?.delivery || saved.delivery === deliveryHash(pkg)) return false;
+  const current = collectDocumentInputs(pkg, doc, source, parsed);
+  const unused = unusedSharedInputs(source);
+  return [...new Set([...Object.keys(saved.inputs), ...Object.keys(current)])].every(
+    (file) => unused.has(file) || file === pkg.configFile || saved.inputs[file] === current[file],
+  );
+}
+
 function stripHtmlCommentsLine(line: string, state: { inComment: boolean }): string {
   let out = '';
   let idx = 0;
@@ -866,17 +894,7 @@ function formatFieldPath(yamlPath: Array<string | number>): string {
   return out;
 }
 
-/** Whether the placeholder is typed in that line of the document, as opposed to coming from handover.yaml. */
-function writtenInDocument(pkgDir: string, at: { file?: string; line?: number }, placeholder: string): boolean {
-  if (!at.file || at.line === undefined) return false;
-  try {
-    return (fs.readFileSync(path.join(pkgDir, at.file), 'utf8').split(/\r?\n/)[at.line - 1] ?? '').includes(placeholder);
-  } catch {
-    return false;
-  }
-}
-
-function collectManifestPlaceholders(
+export function collectManifestPlaceholders(
   pkg: LoadedPackage,
   level: CheckIssueLevel,
 ): CheckIssue[] {
@@ -1664,6 +1682,16 @@ export async function checkPackage(options: CheckPackageOptions): Promise<CheckR
   const undecidedData = new Set(undecidedDeliveryData(manifestDelivery));
   const generatedQuestions = new Set(Object.values(deliveryQuestions).map((q) => strings.lint.messages.openQuestion(q)));
 
+  const holes = issues.flatMap((i) => (i.code === 'manifest-placeholder' ? [{ field: i.field!, placeholder: i.placeholder! }] : []));
+  const noteHole = (field: string, place: DataPlace, elevate: boolean) => {
+    for (const hole of issues.filter((i) => i.code === 'manifest-placeholder' && i.field === field)) {
+      if (elevate) hole.level = 'error';
+      if (!hole.citedIn?.includes(place.document)) hole.citedIn = [...(hole.citedIn ?? []), place.document];
+      hole.places = [...(hole.places ?? []), place];
+    }
+  };
+  const undecidedPlaces = new Map<string, DataPlace[]>();
+
   // Rules 5, 6, 7 (documents), 9, 10
   for (const doc of pkg.documents) {
     if (!fs.existsSync(doc.dir) || !fs.statSync(doc.dir).isDirectory()) {
@@ -1723,6 +1751,7 @@ export async function checkPackage(options: CheckPackageOptions): Promise<CheckR
       const staleInput = detectStaleOutput(pkg, doc, outPath, source, prepared?.parsed);
       if (staleInput) {
         issues.push({
+          ...(onlyDeliveryChanged(pkg, doc, outPath, source, prepared?.parsed) ? { reason: 'delivery' as const } : {}),
           code: 'doc-stale',
           level: buildStatusLevel,
           area: doc.type,
@@ -1841,19 +1870,21 @@ export async function checkPackage(options: CheckPackageOptions): Promise<CheckR
     }
 
     const elevatePlaceholders = final || doc.status === 'final';
+    for (const field of coverGaps(pkg, parsed.cover, holes)) noteHole(field, { document: doc.type }, elevatePlaceholders);
     for (const warn of lintResult.warnings) {
       // The question a missing delivery datum renders as is reported once, below, with where to answer it.
-      if (warn.code === MARKER_CODES.question && generatedQuestions.has(warn.message)) continue;
-      // A hole that comes from handover.yaml is one datum to fill there, not a defect of each document that prints it.
-      if (warn.code === 'template-placeholder') {
-        const holes = issues.filter((i) => i.code === 'manifest-placeholder' && i.placeholder && warn.message.includes(`"${i.placeholder}"`));
-        if (holes.length > 0 && !holes.some((i) => writtenInDocument(pkg.dir, warn, i.placeholder!))) {
-          for (const hole of holes) {
-            if (elevatePlaceholders) hole.level = 'error';
-            if (!hole.citedIn?.includes(doc.type)) hole.citedIn = [...(hole.citedIn ?? []), doc.type];
-          }
-          continue;
+      const origin = originOfWarning(pkg, warn, holes);
+      const place = { document: doc.type, file: warn.file, line: warn.line };
+      if (warn.code === MARKER_CODES.question && generatedQuestions.has(warn.message)) {
+        for (const field of origin?.kind === 'delivery' ? origin.fields : []) {
+          undecidedPlaces.set(field, [...(undecidedPlaces.get(field) ?? []), place]);
         }
+        continue;
+      }
+      // A hole that comes from handover.yaml is one datum to fill there, not a defect of each document that prints it.
+      if (warn.code === 'template-placeholder' && origin?.kind === 'delivery') {
+        for (const field of origin.fields) noteHole(field, place, elevatePlaceholders);
+        continue;
       }
       const isPlaceholder =
         isMarkerCode(warn.code) || warn.code === 'template-placeholder';
@@ -2034,6 +2065,7 @@ export async function checkPackage(options: CheckPackageOptions): Promise<CheckR
         file: pkg.configFile,
         message: cStrings.deliveryUndecided(strings.plan.deliveryNames[key], key),
         field: `delivery.${key}`,
+        places: undecidedPlaces.get(`delivery.${key}`) ?? docs.map((d) => ({ document: d.type })),
       });
     }
   }

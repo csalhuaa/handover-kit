@@ -1,7 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { loadApiData, loadApiNotes } from '../../api.js';
-import { checkPackage } from '../../check.js';
+import { checkPackage, collectManifestPlaceholders } from '../../check.js';
+import { coverGaps, originOfWarning, type GapOrigin } from '../../delivery-gaps.js';
+import { formField } from './delivery.js';
 import { loadDependenciesData, loadDependenciesNotes } from '../../dependencies.js';
 import { readImageDimensions } from './evidence.js';
 import { loadDocumentSource, prepareDocument, type DocumentSource } from '../../document.js';
@@ -351,7 +353,7 @@ export async function getDocumentResponse(
   pkg: LoadedPackage,
   docType: string,
   /** Freshness of the built file when the caller already has it; otherwise the whole package is checked. */
-  knownBuild?: () => Promise<Freshness | undefined>,
+  knownBuild?: () => Promise<{ build: Freshness; staleByData?: boolean } | undefined>,
 ): Promise<DocumentHttpResult> {
   const locale = pkg.config.locale;
   const ui = getStrings(locale).ui;
@@ -422,7 +424,19 @@ export async function getDocumentResponse(
     docType: doc.type,
   });
 
+  const holes = collectManifestPlaceholders(pkg, 'warning').map((i) => ({ field: i.field!, placeholder: i.placeholder! }));
+  const forPerson = (origin: GapOrigin | null) =>
+    origin ? { origin: origin.kind === 'delivery' ? { ...origin, fields: origin.fields.map(formField) } : origin } : {};
+
   const lint: DocumentLintIssue[] = [
+    ...coverGaps(pkg, prepared.parsed.cover, holes).map((field) => ({
+      line: null,
+      file: null,
+      rule: 'template-placeholder',
+      severity: 'warning' as const,
+      message: field,
+      origin: { kind: 'delivery' as const, fields: [formField(field)], cover: true },
+    })),
     ...prepared.varIssues.map((i) => ({
       line: i.line ?? null,
       file: i.file ?? null,
@@ -450,13 +464,15 @@ export async function getDocumentResponse(
       rule: i.code,
       severity: 'warning' as const,
       message: i.message,
+      ...forPerson(originOfWarning(pkg, i, holes)),
     })),
   ];
 
   let build: Freshness = 'missing';
+  let staleByData = false;
   const known = fs.existsSync(outPath) ? await knownBuild?.() : undefined;
   if (known) {
-    build = known;
+    ({ build, staleByData = false } = known);
   } else if (fs.existsSync(outPath)) {
     const normalCheck = await checkPackage({
       pkg,
@@ -468,9 +484,9 @@ export async function getDocumentResponse(
         ...(dependencyNotes ? { dependencyNotes } : {}),
       },
     });
-    build = normalCheck.issues.some((i) => i.area === doc.type && i.code === 'doc-stale')
-      ? 'stale'
-      : 'fresh';
+    const stale = normalCheck.issues.find((i) => i.area === doc.type && i.code === 'doc-stale');
+    build = stale ? 'stale' : 'fresh';
+    staleByData = stale?.reason === 'delivery';
   }
 
   const { html, outline } = renderBlocksToHtml(prepared.parsed.blocks, pkg, doc, source);
@@ -484,6 +500,7 @@ export async function getDocumentResponse(
     html,
     lint,
     build,
+    ...(staleByData ? { staleByData } : {}),
     pdfUrl,
     docxUrl,
   };

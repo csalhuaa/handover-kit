@@ -1,13 +1,14 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
-import { type DocumentLintIssue, type DocumentView, type EvidenceItem, type ReviewItem } from '../../../src/ui/contract';
+import { type DocumentGapOrigin, type DocumentLintIssue, type DocumentView, type EvidenceItem, type ReviewItem } from '../../../src/ui/contract';
 import { compilar } from '../acciones';
 import { findBracketedMarkers, sameQuestion } from '../../../src/markers';
-import { bloqueEnLinea, contextoDe, leerMarca, NOMBRE_BANDERA, respuestaDe, reunirBanderas, type Bandera, type Marca } from '../banderas';
+import { bloqueEnLinea, contextoDe, leerMarca, NOMBRE_BANDERA, respuestaDe, reunirBanderas, textoDeOrigen, type Bandera, type Marca } from '../banderas';
 import { leerOrigen, MAX_CITA, origenDe, recortar, type Ancla, type Seleccion } from '../anclas';
 import { ApiFailure, descarga, getDocument, getEvidence, patchReview, postReview } from '../api';
 import { mostrar, resaltarBorrador, useResaltes, useSeleccion } from '../comentarios';
 import { BotonAccion } from '../consola';
 import { useDatos } from '../datos';
+import { irAlDato, nombreDato } from '../entrega';
 import { DejarFuera } from '../inclusion';
 import { ESTADO_DOC } from '../folios';
 import { fechaBuild, hace, rutaCorta } from '../format';
@@ -78,11 +79,36 @@ function TarjetaNota({ n, alDescartar }: { n: ReviewItem; alDescartar: (n: Revie
 
 type Pestana = 'indice' | 'notas' | 'avisos';
 
+/** Donde se completa lo que falta: el formulario de datos o las decisiones. */
+function Completar({ origen }: { origen: DocumentGapOrigin }) {
+  if (origen.kind === 'plan') return <button class="enlace" type="button" onClick={() => irA('decisiones', { parte: origen.part })}>Ir a Decisiones</button>;
+  return <>{origen.fields.map((c) => <button key={c} class="enlace" type="button" onClick={() => irAlDato(c)}>Completar {nombreDato(c)}</button>)}</>;
+}
+
+/** Una entrada por dato, con en cuántos lugares aparece. */
+function datosDe(lint: DocumentLintIssue[]): Array<{ clave: string; origen: DocumentGapOrigin; portada: boolean; lugares: number; aviso: number }> {
+  const datos = new Map<string, ReturnType<typeof datosDe>[number]>();
+  lint.forEach((a, aviso) => {
+    const origen = a.origin;
+    if (!origen) return;
+    const clave = origen.kind === 'delivery' ? origen.fields.join() : origen.part;
+    const d = datos.get(clave) ?? { clave, origen, portada: false, lugares: 0, aviso };
+    if (origen.kind === 'delivery' && origen.cover) d.portada = true;
+    else if (!d.lugares++) d.aviso = aviso;
+    datos.set(clave, d);
+  });
+  return [...datos.values()];
+}
+
+const donde = (portada: boolean, lugares: number): string =>
+  [portada ? 'En la portada' : '', lugares ? `${portada ? 'en' : 'En'} ${lugares === 1 ? '1 lugar' : `${lugares} lugares`} del texto` : ''].filter(Boolean).join(' y ');
+
 function Lateral({ doc, notas, anclas, banderas, sinUbicar, activa, seccion, pestana, setPestana, alIndice, alNota, alBandera, alCerrar }: {
   doc: DocumentView; notas: ReviewItem[]; anclas: Map<string, Ancla>; banderas: Bandera[]; sinUbicar: DocumentLintIssue[]; activa: string | null; seccion: string | null; pestana: Pestana; setPestana: (p: Pestana) => void;
   alIndice: (a: string) => void; alNota: (n: ReviewItem) => void; alBandera: (b: Bandera) => void; alCerrar: () => void;
 }) {
-  const avisos = banderas.filter((b) => b.tipo !== 'nota' && !b.hecha);
+  const avisos = banderas.filter((b) => b.tipo !== 'nota' && !b.hecha && !b.aviso?.origin);
+  const datos = datosDe(doc.lint);
   const grupos = [['falta', 'Te toca responder'], ['aviso', 'Lo corrige el agente']] as const;
   const abiertas = notas.filter((n) => n.status === 'open');
   const deWord = indicesDeWord(doc.html);
@@ -101,7 +127,7 @@ function Lateral({ doc, notas, anclas, banderas, sinUbicar, activa, seccion, pes
       ))}
     </ul>
   );
-  const tabs: Array<[Pestana, string, number | null]> = [['indice', 'Índice', null], ['notas', 'Notas', abiertas.length], ['avisos', 'Avisos', avisos.length + sinUbicar.length]];
+  const tabs: Array<[Pestana, string, number | null]> = [['indice', 'Índice', null], ['notas', 'Notas', abiertas.length], ['avisos', 'Avisos', datos.length + avisos.length + sinUbicar.length]];
   return (
     <div class="panel-doc">
       <header>
@@ -120,7 +146,26 @@ function Lateral({ doc, notas, anclas, banderas, sinUbicar, activa, seccion, pes
           {resueltas.length > 0 && <details open={abiertas.length === 0}><summary>Resueltas ({resueltas.length})</summary>{lista(resueltas)}</details>}
         </>
       )}
-      {pestana === 'avisos' && avisos.length + sinUbicar.length === 0 && <p class="ayuda">No queda nada por responder ni por corregir en este documento.</p>}
+      {pestana === 'avisos' && datos.length + avisos.length + sinUbicar.length === 0 && <p class="ayuda">No queda nada por responder ni por corregir en este documento.</p>}
+      {pestana === 'avisos' && datos.length > 0 && (
+        <section class="avisos" aria-label="Datos que faltan">
+          <h2>Faltan datos</h2>
+          <ul>
+            {datos.map((d) => {
+              const b = banderas.find((x) => x.id === `a${d.aviso}`);
+              return (
+                <li key={d.clave} class="dato-falta">
+                  <button type="button" onClick={() => (b ? alBandera(b) : d.origen.kind === 'delivery' ? irAlDato(d.origen.fields[0]) : irA('decisiones', { parte: d.origen.part }))}>
+                    <span class="muestra b-falta" aria-hidden="true" />
+                    <span>{textoDeOrigen(d.origen)}<small>{donde(d.portada, d.lugares)}</small></span>
+                  </button>
+                  <Completar origen={d.origen} />
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
       {pestana === 'avisos' && grupos.map(([tipo, titulo]) => {
         const suyos = avisos.filter((b) => b.tipo === tipo);
         return suyos.length > 0 && (
@@ -263,6 +308,11 @@ export function Expediente() {
   function abrirFalta(m: HTMLElement): void {
     const o = origenDe(m);
     if (!o) return;
+    const dato = banderas.find((b) => b.el === m && b.aviso?.origin);
+    if (dato?.aviso) {
+      setActiva(dato.id);
+      return setAbierto({ tipo: 'aviso', en: punto(m), aviso: dato.aviso });
+    }
     setAbierto({ tipo: 'falta', en: punto(m), file: o.file, line: o.line, contexto: contextoDe(m), marca: leerMarca(m), el: m });
     setActiva(banderas.find((b) => b.el === m)?.id ?? null);
   }
@@ -421,7 +471,7 @@ export function Expediente() {
         </header>
         <ErrorLectura error={error} alReintentar={recargar} />
         {!doc && !error && <p class="explica">{cargando || !state ? 'Abriendo el documento…' : 'El paquete todavía no tiene documentos. Agrega el primero desde Entrega.'}</p>}
-        {doc && doc.build === 'stale' && <p class="franja">{verPdf ? 'Este PDF es anterior al texto actual.' : 'El Word y el PDF son anteriores a este texto.'} Compila para actualizarlos{folio?.lastBuildAt ? ` (última vez: ${fechaBuild(folio.lastBuildAt).toLowerCase()})` : ''}.</p>}
+        {doc && doc.build === 'stale' && <p class="franja">{doc.staleByData ? 'Cambió un dato de la entrega después de compilar.' : verPdf ? 'Este PDF es anterior al texto actual.' : 'El Word y el PDF son anteriores a este texto.'} Compila para actualizarlos{folio?.lastBuildAt ? ` (última vez: ${fechaBuild(folio.lastBuildAt).toLowerCase()})` : ''}.</p>}
         {angosto && conPanel && !verPdf && <div class="panel-angosto">{lateral}</div>}
 
         {doc && verPdf && (doc.pdfUrl
@@ -485,11 +535,19 @@ export function Expediente() {
               </Globo>
             )}
             {abierto?.tipo === 'aviso' && (
-              <Globo key={abierto.aviso.message + abierto.aviso.line} en={abierto.en} etiqueta="Aviso de la revisión" alCerrar={() => setAbierto(null)}>
-                <div class="nota-globo">
-                  <p>{abierto.aviso.message}</p>
-                  <p class="ayuda">Va en el encargo del agente.{abierto.aviso.file && <> Está en <code>{rutaCorta(abierto.aviso.file)}{abierto.aviso.line ? `:${abierto.aviso.line}` : ''}</code>.</>}</p>
-                </div>
+              <Globo key={abierto.aviso.message + abierto.aviso.line} en={abierto.en} etiqueta={abierto.aviso.origin ? 'Dato que falta' : 'Aviso de la revisión'} alCerrar={() => setAbierto(null)}>
+                {abierto.aviso.origin ? (
+                  <div class="nota-globo">
+                    <p>{textoDeOrigen(abierto.aviso.origin)}</p>
+                    <p class="ayuda">Solo tú lo sabes; el agente no lo completa.</p>
+                    <Completar origen={abierto.aviso.origin} />
+                  </div>
+                ) : (
+                  <div class="nota-globo">
+                    <p>{abierto.aviso.message}</p>
+                    <p class="ayuda">Va en el encargo del agente.{abierto.aviso.file && <> Está en <code>{rutaCorta(abierto.aviso.file)}{abierto.aviso.line ? `:${abierto.aviso.line}` : ''}</code>.</>}</p>
+                  </div>
+                )}
               </Globo>
             )}
             {notaAbierta && abierto && (

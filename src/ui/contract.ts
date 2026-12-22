@@ -41,6 +41,10 @@ export interface FolioInfo {
   /** docx/pdf versus their inputs. */
   build: Freshness;
   pending: number;
+  /** Delivery data this document prints and nobody filled in, and where (no file: the cover). */
+  dataMissing: Array<{ field: string; places: Array<{ file: string | null; line: number | null }> }>;
+  /** Stale only because delivery data changed. */
+  staleByData?: boolean;
   lintWarnings: number;
   lintErrors: number;
   /** 'template' while the text is still that of the kit template (nobody wrote it yet). */
@@ -512,7 +516,15 @@ export interface DocumentLintIssue {
   rule: string;
   severity: 'error' | 'warning';
   message: string;
+  /** A hole that is not the document's text: a delivery datum or a decision the person still owes. */
+  origin?: DocumentGapOrigin;
 }
+
+/**
+ * Delivery fields are DeliveryKey values; a datum the form does not cover keeps its path in handover.yaml.
+ * `cover`: printed on the cover of the Word file, which the text view does not show.
+ */
+export type DocumentGapOrigin = { kind: 'delivery'; fields: string[]; cover?: boolean } | { kind: 'plan'; part: PlanPart };
 
 export interface DocumentView {
   type: string;
@@ -525,6 +537,8 @@ export interface DocumentView {
   html: string;
   lint: DocumentLintIssue[];
   build: Freshness;
+  /** Stale only because delivery data changed. */
+  staleByData?: boolean;
   /** GET /api/asset?path= of the PDF and the Word file, when built. */
   pdfUrl: string | null;
   docxUrl: string | null;

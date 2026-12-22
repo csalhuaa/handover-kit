@@ -12,6 +12,7 @@ import { loadAllResults } from '../../results.js';
 import { looksLikeTemplate } from '../../scaffold.js';
 import type { FolioInfo, Freshness, InboxResponse, SealState, StateResponse } from '../contract.js';
 import { builtDocumentFiles } from './asset.js';
+import { formField } from './delivery.js';
 
 const documentContent = (doc: ResolvedDocument): FolioInfo['content'] =>
   looksLikeTemplate(doc.dir, doc.custom ? 'personalizado' : doc.type) ? 'template' : 'written';
@@ -131,6 +132,12 @@ export async function buildStateResponse(options: {
     }
   }
 
+  const gaps = normalCheck.issues.filter((i) => i.code === 'manifest-placeholder' || i.code === 'delivery-undecided');
+  const dataMissing = (type: string): FolioInfo['dataMissing'] => gaps.flatMap((i) => {
+    const places = (i.places ?? []).filter((p) => p.document === type).map((p) => ({ file: p.file ?? null, line: p.line ?? null }));
+    return places.length ? [{ field: formField(i.field!), places }] : [];
+  });
+
   const folios: FolioInfo[] = pkg.documents.map((doc, idx) => {
     const { docxPath: outPath, docxUrl, pdfUrl } = builtDocumentFiles(doc, pkg.mode);
     const docIssues = issuesByArea.get(doc.type) ?? [];
@@ -163,6 +170,8 @@ export async function buildStateResponse(options: {
       lastBuildAt,
       build,
       pending: pendingByDoc.get(doc.type) ?? 0,
+      dataMissing: dataMissing(doc.type),
+      ...(docIssues.some((i) => i.code === 'doc-stale' && i.reason === 'delivery') ? { staleByData: true } : {}),
       lintWarnings,
       lintErrors,
       content: documentContent(doc),

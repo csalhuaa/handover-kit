@@ -11,6 +11,7 @@ import { NOMBRE_PARTE, porDecidir } from '../decisiones';
 import { PLAN_PARTS, type PlanPart } from '../../../src/plan';
 import { Encargo, trabajoAgente } from '../encargo';
 import { ESTADO_DOC, situacion } from '../folios';
+import { enlaceAlDato } from '../entrega';
 import { corto, fechaBuild, hace, plural } from '../format';
 import { CampoNota } from '../globo';
 import { FichaHallazgo } from '../hallazgo';
@@ -176,7 +177,7 @@ function Documento({ f, ahora, banderas }: { f: FolioInfo; ahora: Date; banderas
       <div class="ficha-texto">
         <h3><a href={`#/expediente?doc=${f.type}`} onClick={abrir()}>{f.title}</a></h3>
         <p class="ficha-meta">{f.code ? `${f.code}, ` : ''}{ESTADO_DOC[f.status]}</p>
-        <p class={`ficha-estado t-${s.marca}`}><span class={`punto p-${s.marca}`} aria-hidden="true" />{s.largo}</p>
+        <p class={`ficha-estado t-${s.marca}`}><span class={`punto p-${s.marca}`} aria-hidden="true" />{s.falta ? <span>{s.largo.split(s.falta.texto)[0]}<a href={enlaceAlDato(s.falta.campo)}>{s.falta.texto}</a>{s.largo.split(s.falta.texto)[1]}</span> : s.largo}</p>
         {f.build !== 'missing' && <p class="ficha-meta">Compilado: {fechaBuild(f.lastBuildAt, ahora).toLowerCase()}</p>}
       </div>
       <div class="ficha-acciones">
@@ -314,7 +315,7 @@ export function Mesa() {
           : <p>El agente no tiene nada pendiente.</p>,
       },
       {
-        id: 'compilar', nombre: 'Compilar', hecho: total > 0 && alDia === total, dato: `${alDia} de ${total} al día`,
+        id: 'compilar', nombre: 'Compilar', hecho: total > 0 && alDia === total, dato: `${alDia} de ${total} actualizados`,
         cuerpo: alDia < total ? <><p>Compilar genera el Word y el PDF de cada documento con el texto y los datos de ahora. Al terminar se descargan desde su ficha.</p><p><BotonAccion accion={compilar(null)} clase="boton" icono="compilar" /></p></>
           : <><p>El Word y el PDF de cada documento corresponden al texto actual.</p><p><BotonAccion accion={compilar(null)} icono="compilar" texto="Compilar de nuevo" /></p></>,
       },

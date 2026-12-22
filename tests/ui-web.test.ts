@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { chromium, type Browser, type BrowserContext, type Locator, type Page } from 'playwright';
 import { build, preview, type PreviewServer } from 'vite';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import type { NewReviewRequest, StateResponse } from '../src/ui/contract';
+import type { DocumentView, NewReviewRequest, StateResponse } from '../src/ui/contract';
 
 // La interfaz web (ui/) compilada y servida con los datos de ui/fixtures, vista en un Chromium real.
 
@@ -108,7 +108,7 @@ describe('interfaz web: entrega', () => {
       'Escribir, hecho6 de 6 documentos',
       'Responder, es lo que sigue1 pregunta, 9 pendientes más',
       'Corregir, pendiente12 para el agente',
-      'Compilar, pendiente5 de 6 al día',
+      'Compilar, pendiente5 de 6 actualizados',
       'Probar, pendiente4 de 8 casos',
       'Firmar, pendiente3 por cerrar',
     ]);
@@ -980,6 +980,43 @@ describe('interfaz web: decisiones, datos y documentos', () => {
     await page.getByRole('alert').filter({ hasText: 'lo que escribiste sigue aquí' }).waitFor();
     expect(enviados).toEqual([{ values: { 'client.organization': 'Municipalidad Demo' } }]);
     expect(await campo.inputValue()).toBe('Municipalidad Demo');
+  });
+
+  it('un dato que falta es una banderita amarilla que abre el formulario en ese campo', async () => {
+    const page = await abrir('#/mesa', {
+      antes: async (p) => {
+        await p.route('**/api/state', async (route) => {
+          const res = await route.fetch();
+          const s = (await res.json()) as StateResponse;
+          const f = s.folios[0];
+          Object.assign(f, { pending: 0, lintWarnings: 0, lintErrors: 0, dataMissing: [{ field: 'client.organization', places: [{ file: null, line: null }] }] });
+          await route.fulfill({ response: res, json: s });
+        });
+        await p.route('**/api/documents/manual-usuario', async (route) => {
+          const res = await route.fetch();
+          const d = (await res.json()) as DocumentView;
+          const origin = { kind: 'delivery' as const, fields: ['client.organization'] };
+          d.lint = [
+            { line: null, file: null, rule: 'template-placeholder', severity: 'warning', message: 'portada', origin: { ...origin, cover: true } },
+            { line: 10, file: 'documents/manual-usuario/manual.md', rule: 'template-placeholder', severity: 'warning', message: 'Marcador "AppExplorer".', origin },
+          ];
+          await route.fulfill({ response: res, json: d });
+        });
+        await p.route('**/api/delivery', (route) => route.fulfill({ json: { etag: 'a', fields: ['client.organization', 'client.taxId', 'client.address', 'client.representative.name', 'client.representative.role', 'approver.name', 'approver.role', 'provider.name', 'dates.delivery', 'dates.signature', 'product.name', 'product.version', 'codePrefix'].map((key) => ({ key, value: null, missing: true })) } }));
+      },
+    });
+    const ficha = page.getByRole('region', { name: 'Documentos' }).getByRole('listitem').filter({ has: page.getByRole('heading', { name: 'Manual de usuario' }) });
+    await ficha.getByText('Compilado, falta 1 dato de la entrega').waitFor();
+    expect(await ficha.getByRole('link', { name: 'falta 1 dato de la entrega' }).getAttribute('href')).toBe('#/ficha?campo=client.organization');
+
+    await ficha.getByRole('link', { name: 'Abrir Manual de usuario' }).or(ficha.getByRole('heading', { name: 'Manual de usuario' }).getByRole('link')).first().click();
+    await page.getByRole('button', { name: /^Por responder: Falta un dato de la entrega: nombre de la organización/ }).waitFor();
+    await page.getByRole('button', { name: /^Avisos/ }).click();
+    const datos = page.getByRole('region', { name: 'Datos que faltan' });
+    expect(await texto(datos)).toContain('Falta un dato de la entrega: nombre de la organizaciónEn la portada y en 1 lugar del texto');
+    await datos.getByRole('button', { name: 'Completar nombre de la organización' }).click();
+    await h1(page, 'Datos de la entrega').waitFor();
+    await expect.poll(() => page.evaluate(() => document.activeElement?.id)).toBe('dat-client-organization');
   });
 
   it('deja un documento escrito fuera de la entrega con confirmación y lo vuelve a incluir, también a 375 px', async () => {

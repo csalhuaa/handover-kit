@@ -7,7 +7,7 @@ export function marcaDe(e: EvidenceItem): { clave: MarcaEvidencia; texto: string
   if (e.state === 'stale') return { clave: 'stale', texto: 'Desactualizada' };
   if (e.orphan) return { clave: 'orphan', texto: 'Sin usar' };
   if (e.missingRecipe) return { clave: 'recipe', texto: 'Sin receta' };
-  return { clave: 'fresh', texto: 'Vigente' };
+  return { clave: 'fresh', texto: 'Al día' };
 }
 
 export const requiereAtencion = (e: EvidenceItem): boolean => marcaDe(e).clave !== 'fresh';

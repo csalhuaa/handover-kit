@@ -2,6 +2,18 @@
 
 Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). El proyecto sigue [versionado semántico](https://semver.org/lang/es/).
 
+## [2.14.1] - 2026-12-22
+
+### Corregido
+
+- Un documento que imprime un dato de la entrega sin completar (también en su portada) ya no aparece como «Vigente»: la ficha dice «Compilado, faltan N datos de la entrega» con un enlace al formulario, y la barra lateral y las banderitas de la portada lo cuentan. En «Por resolver» el dato sigue contando una sola vez y nunca va al encargo del agente.
+- Dentro del documento esos huecos ya no salen en rojo como «Marcador de plantilla sin completar»: son banderitas amarillas «Falta un dato de la entrega: …», una entrada por dato con sus lugares, que abren el formulario en ese campo. Las preguntas que imprimen los bloques del kit llevan a la ficha o a «Decisiones». El texto de plantilla escrito en el propio documento sigue en rojo.
+- `check` atribuye `<AAAA-MM-DD>` y `<Cargo>` al campo que cita cada línea, y cuenta los datos de la portada entre los documentos que los citan.
+
+### Cambiado
+
+- «Vigente» ahora es «Al día» en las fichas de documento y en las capturas y diagramas. Tras cambiar solo datos de la entrega, el documento compilado dice «Desactualizado: cambió un dato de la entrega» (desde los compilados con esta versión).
+
 ## [2.14.0] - 2026-12-22
 
 ### Añadido

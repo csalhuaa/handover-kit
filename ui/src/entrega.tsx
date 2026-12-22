@@ -1,8 +1,9 @@
-import { useState } from 'preact/hooks';
+import { useEffect, useState } from 'preact/hooks';
 import type { DeliveryField, DeliveryKey, DeliveryResponse } from '../../src/ui/contract';
 import { ApiFailure, getDelivery, patchDelivery } from './api';
 import { useDatos } from './datos';
 import { plural } from './format';
+import { irA, useRuta } from './router';
 import { useRecurso } from './recurso';
 
 interface Campo {
@@ -49,6 +50,25 @@ const GRUPOS: Array<{ nombre: string; campos: Campo[] }> = [
   },
 ];
 
+const campoDe = (clave: string): Campo | undefined => GRUPOS.flatMap((g) => g.campos).find((c) => c.key === clave);
+const enFrase = (t: string): string => t.charAt(0).toLowerCase() + t.slice(1);
+
+/** El nombre de un dato dentro de una frase; uno que el formulario no tiene se nombra por su ruta en handover.yaml. */
+export const nombreDato = (campo: string): string => {
+  const c = campoDe(campo);
+  return c ? enFrase(c.nombre) : `${campo} (en handover.yaml)`;
+};
+
+/** Con varios campos no se sabe cuál es: se nombran todos. */
+export const textoFalta = (campos: string[]): string => `Falta un dato de la entrega: ${campos.map(nombreDato).join(' o ')}`;
+
+/** Abre el formulario en ese campo. */
+export const irAlDato = (campo: string): void => irA('ficha', campoDe(campo) ? { campo } : {});
+
+export const enlaceAlDato = (campo: string): string => `#/ficha${campoDe(campo) ? `?campo=${campo}` : ''}`;
+
+const idDe = (clave: string): string => `dat-${clave.replace(/\./g, '-')}`;
+
 /** Los datos que solo la persona conoce, en un formulario. Se guarda por partes; lo escrito se conserva si algo falla. */
 export function FormEntrega() {
   const { recargar } = useDatos();
@@ -62,6 +82,12 @@ export function FormEntrega() {
   const [aviso, setAviso] = useState<{ ok: boolean; texto: string } | null>(null);
 
   const datos = guardado && guardado.etag === recurso.datos?.etag ? guardado : recurso.datos;
+  /** Llegada desde un aviso: el cursor queda en el dato que falta. */
+  const pedido = useRuta().params.get('campo');
+  const listo = !!datos;
+  useEffect(() => {
+    if (listo && pedido) document.getElementById(idDe(pedido))?.focus();
+  }, [listo, pedido]);
   if (!datos) return <p class={recurso.error ? 'mal' : 'ayuda'}>{recurso.error ?? 'Leyendo handover.yaml…'}</p>;
   const campo = (key: DeliveryKey): DeliveryField => datos.fields.find((f) => f.key === key)!;
   const pendientes = Object.entries(cambios).filter(([key, c]) => c.valor.trim() !== (campo(key as DeliveryKey).value ?? ''));
@@ -103,7 +129,7 @@ export function FormEntrega() {
             const f = campo(c.key);
             const escrito = cambios[c.key];
             const valor = escrito?.valor ?? f.value ?? '';
-            const id = `dat-${c.key.replace(/\./g, '-')}`;
+            const id = idDe(c.key);
             const movido = escrito && (f.value ?? '') !== escrito.antes;
             const marcado = sinAplicar.includes(c.key);
             const noAplica = !!f.notApplicable && !escrito;
