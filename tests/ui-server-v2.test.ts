@@ -416,13 +416,16 @@ describe('handover ui v2 endpoints', () => {
     });
     expect((JSON.parse(depCap.body) as DataPage<DependencyRow>).pageSize).toBe(500);
 
-    // dependencies attention=1: alpha (direct prod no purpose) + gamma (NOASSERTION)
+    // dependencies attention=1: alpha (direct prod no purpose); gamma (NOASSERTION) is listed in its vendor group
     const depAtt = await rawRequest(srv.port, {
       path: '/api/data/dependencies?attention=1',
       headers: { Cookie: cookie },
     });
-    const depAttRows = (JSON.parse(depAtt.body) as DataPage<DependencyRow>).rows;
-    expect(depAttRows.map((r) => r.name)).toEqual(['alpha', 'gamma']);
+    const depAttBody = JSON.parse(depAtt.body) as DataPage<DependencyRow>;
+    expect(depAttBody.rows.map((r) => r.name)).toEqual(['alpha']);
+    expect(depAttBody.licenseGroups).toEqual([
+      { vendor: 'gamma', pattern: 'gamma', patterns: ['gamma'], count: 1, direct: 0, packages: ['gamma@1.2.3'] },
+    ]);
 
     // dependencies q filter
     const depQ = await rawRequest(srv.port, {

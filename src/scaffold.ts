@@ -89,6 +89,75 @@ export function resolveTemplateDir(type: string): string {
   return path.resolve(here, '..', 'templates', type);
 }
 
+export const DEPLOYMENT_VARIANTS = ['servidor', 'movil'] as const;
+export type DeploymentVariant = (typeof DEPLOYMENT_VARIANTS)[number];
+
+/** Template folders of a document type, one per variant (only the deployment manual has two). */
+export function templateDirsFor(type: string): Array<{ variant?: DeploymentVariant; dir: string }> {
+  if (type !== 'manual-despliegue') return [{ dir: resolveTemplateDir(type) }];
+  return [
+    { variant: 'servidor', dir: resolveTemplateDir(type) },
+    { variant: 'movil', dir: resolveTemplateDir(`${type}-movil`) },
+  ];
+}
+
+/** The top-level markdown files of a folder, by name, with LF line endings. */
+export function readMarkdownSet(dir: string): Map<string, string> {
+  const files = new Map<string, string>();
+  try {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (!entry.isFile() || !entry.name.toLowerCase().endsWith('.md')) continue;
+      files.set(entry.name, fs.readFileSync(path.join(dir, entry.name), 'utf8').replace(/\r\n?/g, '\n'));
+    }
+  } catch {
+    // A missing folder has no markdown.
+  }
+  return files;
+}
+
+/** True when every markdown file of the document is, word for word, one of a template of its type: nothing to lose. */
+export function isUntouchedTemplate(docDir: string, type: string): boolean {
+  const own = readMarkdownSet(docDir);
+  if (own.size === 0) return false;
+  return templateDirsFor(type).some(({ dir }) => {
+    const template = readMarkdownSet(dir);
+    return [...own].every(([name, text]) => template.get(name) === text);
+  });
+}
+
+const TEMPLATE_SHARE = 0.85;
+
+/**
+ * True while almost every line is still one of the kit template (or there are no files yet). Not an exact
+ * comparison: a document created with an older version of the kit, or with a word changed, is not written either.
+ * Only for telling the reader; anything that deletes files asks isUntouchedTemplate.
+ */
+export function looksLikeTemplate(docDir: string, type: string): boolean {
+  const own = readMarkdownSet(docDir);
+  if (own.size === 0) return true;
+  const linesOf = (files: Map<string, string>) =>
+    [...files.values()].flatMap((text) => text.split('\n')).map((line) => line.trim()).filter((line) => line !== '');
+  const lines = linesOf(own);
+  return templateDirsFor(type).some(({ dir }) => {
+    const known = new Set(linesOf(readMarkdownSet(dir)));
+    const shared = lines.filter((line) => known.has(line)).length;
+    return shared >= known.size * TEMPLATE_SHARE && shared >= lines.length * TEMPLATE_SHARE;
+  });
+}
+
+/** Variant the files of an existing deployment manual come from, by their names; undefined when they say nothing. */
+function variantOfFiles(docDir: string): DeploymentVariant | undefined {
+  const own = [...readMarkdownSet(docDir).keys()];
+  let best: { variant?: DeploymentVariant; count: number } = { count: 0 };
+  for (const { variant, dir } of templateDirsFor('manual-despliegue')) {
+    const names = readMarkdownSet(dir);
+    // The cover is the same in both variants.
+    const count = own.filter((name) => name !== '00-portada.md' && names.has(name)).length;
+    if (count > best.count) best = { variant, count };
+  }
+  return best.variant;
+}
+
 function resolveTemplateManualPath(override?: string): string {
   if (override) {
     return path.resolve(override);
@@ -204,6 +273,11 @@ export function scaffoldPackage(options: {
   return { created, skipped };
 }
 
+/** False when switching the deployment manual to `variant` would throw away text someone wrote. */
+export function canUseVariant(docDir: string, variant: DeploymentVariant): boolean {
+  return readMarkdownSet(docDir).size === 0 || variantOfFiles(docDir) === variant || isUntouchedTemplate(docDir, 'manual-despliegue');
+}
+
 /** documents/<key>/ with its assets/ folder, filled from the kit template of `type` (a minimal skeleton without one). */
 export function scaffoldDocument(options: {
   configDir: string;
@@ -211,13 +285,26 @@ export function scaffoldDocument(options: {
   key: string;
   locale: Locale;
   io: ScaffoldLog;
+  /** Deployment manual only: which variant to create in an empty folder. */
+  variant?: DeploymentVariant;
+  /** The variant was asked for by name: an unwritten manual of the other one is replaced, a written one is refused. */
+  explicitVariant?: boolean;
 }): ScaffoldCounts {
-  const { configDir, type, key, locale, io } = options;
+  const { configDir, type, key, locale, io, variant, explicitVariant } = options;
   const cli = getStrings(locale).cli;
   const docDir = path.join(configDir, 'documents', key);
   fs.mkdirSync(path.join(docDir, 'assets'), { recursive: true });
 
-  const templateDir = resolveTemplateDir(type);
+  let templateDir = resolveTemplateDir(type);
+  if (type === 'manual-despliegue') {
+    // A manual that already has files stays in its variant unless another one is asked for by name.
+    const existing = variantOfFiles(docDir);
+    const target = explicitVariant && variant ? variant : existing ?? variant ?? 'servidor';
+    if (explicitVariant && existing !== target && isUntouchedTemplate(docDir, type)) {
+      for (const name of readMarkdownSet(docDir).keys()) fs.rmSync(path.join(docDir, name));
+    }
+    templateDir = templateDirsFor(type).find((t) => t.variant === target)!.dir;
+  }
   if (fs.existsSync(templateDir) && fs.statSync(templateDir).isDirectory()) {
     return copyDirNoOverwrite(templateDir, docDir, cli, io);
   }

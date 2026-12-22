@@ -49,7 +49,7 @@ Five documents in one context pass 300k tokens. Split:
 
 Changing this order makes documents contradict each other.
 
-1. **User manual first** (skill `manual-usuario`): the others cite it, and touring the application by role finds the product's defects. Record each one in `findings.yaml`. If it cannot be written yet (app not running), say so and follow the fallback in skill `pruebas-aceptacion`.
+1. **User manual first** (skill `manual-usuario`): the others cite it, and touring the application by role finds the product's defects. Record each one in `findings.yaml` (`handover guide findings`). If it cannot be written yet (app not running), say so and follow the fallback in skill `pruebas-aceptacion`.
 2. **Report the findings**, ordered by severity. Fixes happen in the product repository; when merged, set `status: fixed` with `fix.commit`. If the user decides not to fix one, mark it `accepted`, reason in `note`.
 3. **Freeze the delivered commit:** once the fixes are in, write that commit in `delivery.source.commit` (`handover set-commit [<ref>]`), check it out, and update the user manual if fixes changed any screen. Install the project's dependencies, then run `handover sync`. Non-Node stacks need an SBOM: `handover guide sbom`.
 4. **Test results from that exact commit:** `handover sync`, the project's pre-test build, then the suites **through `handover test <nombre> --report <archivo> -- <comando...>`** (refuses a dirty tree, ties the result to HEAD). Never write test counts by hand: use `{{results.<nombre>.*}}` and `[[PRUEBAS]]`. Imports, `--cwd`, provenance: `handover guide tests`.
@@ -69,7 +69,7 @@ Outputs land in `documents/<tipo>/dist/`. Rebuild after the last change to `find
 3. Give the user a summary per document (pages, status), open findings and the questions left for them, written out.
 4. When the client provides the missing data, set the documents to `status: final`; `handover check --final` must pass with no errors before anything is sent to be signed.
 5. Keep previous versions. A correction raises `documents[].version` and adds a version-history line.
-6. Diagrams (prefer `flowchart LR` and at most 6 to 8 nodes): `handover guide diagrams`.
+6. Diagrams (prefer `flowchart LR`; 5-6 nodes, never more than 8): `handover guide diagrams`.
 
 ## Never
 

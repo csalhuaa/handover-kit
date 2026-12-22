@@ -426,6 +426,8 @@ function extractTableCellMarginLrCm(tblPrXml: string): number {
   return (leftW + rightW) / TWIPS_PER_CM;
 }
 
+const FULL_COMMIT_RE = /^\(?[0-9a-f]{40}[.,;:)]*$/i;
+
 function findLongUnbreakableTokens(
   cellText: string,
   cellWidthCm: number,
@@ -440,6 +442,9 @@ function findLongUnbreakableTokens(
   const overflowing: string[] = [];
   for (const token of tokens) {
     if (token.length < MIN_UNBREAKABLE_TOKEN_LEN) continue;
+    // A full commit hash (the kit's own {{source.commit}}) wraps by characters inside the cell. No break is
+    // inserted on purpose: a hidden character would corrupt it when copied into git.
+    if (FULL_COMMIT_RE.test(token)) continue;
     const estWidthCm = token.length * charCm;
     if (estWidthCm > usableCm + CELL_OVERFLOW_TOLERANCE_CM) {
       overflowing.push(token);

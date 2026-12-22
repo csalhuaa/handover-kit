@@ -11,7 +11,10 @@ Before writing a marker, take the first case that applies:
 1. **You can check it** (code, configuration, lockfile, git history, running application, public documentation of a dependency): check it and write the fact. Never ask who requires a package, whether something is used, or what a file contains.
 2. **It repeats something pending elsewhere:** no marker. Write the sentence so it stands without it, or cite the section.
 3. **It is a defect, a risk or a product decision** (a placeholder token in the code, a misleading label, an API key that could be removed): record it in `findings.yaml` and cite its id. The decision is taken there.
-4. **It is a step or behaviour nobody ran:** `[por verificar: <what is missing to verify it>]`, for example `[por verificar: requiere un servidor con dominio público para emitir el certificado]`. When the environment will not be available, replace it with a plain limitation in the text ("No se probó en un servidor público").
+4. **It is a command, step or behaviour nobody ran.** One rule in every document:
+   - someone can still check it before delivery: `[por verificar: <what is missing to verify it>]`, for example `[por verificar: requiere un servidor con dominio público para emitir el certificado]`;
+   - nobody will be able to check it for this delivery: a plain limitation in the text ("No se probó en un servidor público");
+   - never reword a check away as if it had been done.
 5. **Only a person knows it** (contract terms, names, schedules, dates, addresses, who operates the system): `[por confirmar: ¿<question>?]`.
 
 ## Writing the question

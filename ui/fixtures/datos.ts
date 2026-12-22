@@ -1,4 +1,5 @@
 import type { DataPage, DependencyRow, EndpointRow, NotesKind, TableRow } from '../../src/ui/contract';
+import { groupUnresolvedLicenses, matchesPackagePattern } from '../../src/vendors';
 
 const dep = (name: string, version: string, license: string | null, purpose: string | null, extra: Partial<DependencyRow> = {}): DependencyRow => ({
   key: `${name}@${version}`,
@@ -34,6 +35,9 @@ export const dependencies: DependencyRow[] = [
   dep('vite', '5.4.10', 'MIT', 'Compilador de la interfaz.', { scope: 'dev' }),
   dep('vitest', '2.1.4', 'MIT', 'Pruebas automáticas.', { scope: 'dev' }),
   dep('playwright', '1.48.2', 'Apache-2.0', 'Pruebas de la interfaz.', { scope: 'dev' }),
+  dep('com.acme.maps:android', '11.0.0', null, 'Mapa de la app Android.', { ecosystem: 'maven' }),
+  dep('com.acme.maps:base', '11.0.0', null, null, { ecosystem: 'maven', direct: false }),
+  dep('com.acme.common:logger', '0.12.0', null, null, { ecosystem: 'maven', direct: false }),
   ...Array.from({ length: 18 }, (_, i) => dep(`transitiva-${String(i + 1).padStart(2, '0')}`, `1.${i}.0`, i % 6 === 5 ? 'BSD-2-Clause' : 'MIT', null, { direct: false })),
 ];
 
@@ -68,9 +72,11 @@ export const api: EndpointRow[] = [
 export interface NotasEstado {
   etag: string;
   textos: Record<NotesKind, Record<string, string | null>>;
+  /** `licenses` de notes/dependencies.yaml: clave o patrón y licencia. */
+  licencias: Record<string, string>;
 }
 
-export const notasIniciales = (): NotasEstado => ({ etag: 'n0', textos: { dependencies: {}, schema: {}, api: {} } });
+export const notasIniciales = (): NotasEstado => ({ etag: 'n0', textos: { dependencies: {}, schema: {}, api: {} }, licencias: {} });
 
 const PAGE_SIZE = 100;
 
@@ -80,10 +86,16 @@ export function pagina(kind: NotesKind, q: string, atencion: boolean, page: numb
   const ponerTexto = <T extends { key: string }>(fila: T, campo: string): T => (fila.key in t ? { ...fila, [campo]: t[fila.key] } : fila);
   const termino = q.trim().toLowerCase();
   let rows: Array<DependencyRow | TableRow | EndpointRow>;
+  let licenseGroups;
   if (kind === 'dependencies') {
-    let r = dependencies.map((d) => ponerTexto(d, 'purpose'));
+    let r = dependencies.map((d) => {
+      const clave = [d.key, d.name, ...Object.keys(notas.licencias).filter((k) => k.includes('*'))].find((k) => k in notas.licencias && (!k.includes('*') || (d.noassertion && matchesPackagePattern(k, d.name))));
+      return ponerTexto(clave ? { ...d, license: notas.licencias[clave], noassertion: false } : d, 'purpose');
+    });
+    licenseGroups = groupUnresolvedLicenses(r.map((d) => ({ ...d, dev: d.scope === 'dev', license: d.noassertion ? 'NOASSERTION' : d.license })))
+      .filter((g) => !termino || g.vendor.includes(termino) || g.packages.some((p) => p.includes(termino)));
     if (termino) r = r.filter((d) => d.name.toLowerCase().includes(termino));
-    if (atencion) r = r.filter((d) => d.noassertion || (d.scope === 'prod' && d.direct && !d.purpose));
+    if (atencion) r = r.filter((d) => d.scope === 'prod' && d.direct && !d.purpose);
     rows = r;
   } else if (kind === 'schema') {
     let r = schema.map((d) => {
@@ -100,5 +112,5 @@ export function pagina(kind: NotesKind, q: string, atencion: boolean, page: numb
     rows = r;
   }
   const start = (page - 1) * PAGE_SIZE;
-  return { total: rows.length, page, pageSize: PAGE_SIZE, rows: rows.slice(start, start + PAGE_SIZE), notesEtag: notas.etag };
+  return { total: rows.length, page, pageSize: PAGE_SIZE, rows: rows.slice(start, start + PAGE_SIZE), notesEtag: notas.etag, ...(licenseGroups ? { licenseGroups } : {}) };
 }

@@ -6,6 +6,7 @@ import { getFactsStrings } from './facts-i18n.js';
 import { countUncertain, extractFacts, loadFactsData, uncertainLines, type FactsData } from './facts.js';
 import { sameCodeTree } from './git.js';
 import { getStrings } from './i18n.js';
+import { defaultPackageDir } from './package-dir.js';
 import { loadPackage, type LoadedPackage } from './manifest.js';
 
 function detectLocaleFromDirSafe(dir: string): 'es' | 'en' {
@@ -64,7 +65,7 @@ export function reportFacts(io: CliIo, pkg: LoadedPackage, res: FactsRunResult):
 }
 
 function parseArgs(args: string[]): { dir: string; refresh: boolean; help: boolean; error?: string } {
-  let dir = 'docs/handover';
+  let dir = defaultPackageDir();
   let refresh = false;
   let help = false;
   for (let i = 0; i < args.length; i++) {

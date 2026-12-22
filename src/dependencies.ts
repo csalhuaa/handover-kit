@@ -8,6 +8,7 @@ import { GitRepoError, readGitInfo } from './git.js';
 import { getStrings } from './i18n.js';
 import { DEFAULT_ATTENTION_LICENSES } from './manifest.js';
 import { parseSbomFile, SbomError, type ParsedSbom } from './sbom.js';
+import { matchesPackagePattern } from './vendors.js';
 
 export const DATA_DIRNAME = 'data';
 export const DEPENDENCIES_FILENAME = 'dependencies.json';
@@ -73,7 +74,10 @@ export type DependenciesData = z.infer<typeof dependenciesDataSchema>;
 export const dependenciesNotesSchema = z.object({
   purposes: z.record(z.string(), z.string()).default({}),
   exceptions: z.record(z.string(), z.string()).default({}),
-  /** Manual license override per package (key `name@version` or `name`), for licenses the SBOM/lockfile could not read. */
+  /**
+   * Manual license override for licenses the SBOM/lockfile could not read. Key `name@version`, `name`,
+   * or a pattern with `*` (`com.acme.*`, `@acme/*`) for every package of a vendor.
+   */
   licenses: z
     .record(
       z.string(),
@@ -96,15 +100,26 @@ export function lookupPackagePurpose(
   return purposes[`${name}@${version}`]?.trim() || purposes[name]?.trim() || undefined;
 }
 
-/** Applies the manual license overrides of notes/dependencies.yaml (`name@version` wins over `name`); licenseSource becomes 'manual'. */
+/**
+ * Applies the manual license overrides of notes/dependencies.yaml; licenseSource becomes 'manual' and
+ * `licenseReference` keeps where it was checked. Precedence: `name@version`, `name`, then the longest
+ * matching pattern, which only fills packages whose license could not be read (NOASSERTION).
+ */
 export function applyLicenseOverrides<T extends DependencyEntry>(
   packages: readonly T[],
   licenses: DependenciesNotes['licenses'] | undefined,
-): T[] {
+): Array<T & { licenseReference?: string }> {
   if (!licenses || Object.keys(licenses).length === 0) return [...packages];
+  const patterns = Object.keys(licenses)
+    .filter((key) => key.includes('*'))
+    .sort((a, b) => b.length - a.length || a.localeCompare(b));
   return packages.map((p) => {
-    const o = licenses[`${p.name}@${p.version}`] ?? licenses[p.name];
-    return o ? { ...p, license: o.license, licenseSource: 'manual' as const } : p;
+    let o = licenses[`${p.name}@${p.version}`] ?? licenses[p.name];
+    if (!o && p.license === 'NOASSERTION') {
+      const key = patterns.find((pattern) => matchesPackagePattern(pattern, p.name));
+      if (key) o = licenses[key];
+    }
+    return o ? { ...p, license: o.license, licenseSource: 'manual' as const, licenseReference: o.source } : p;
   });
 }
 
@@ -1572,6 +1587,43 @@ function formatSpdxTimestamp(iso: string): string {
   return d.toISOString().replace(/\.\d{3}Z$/, 'Z');
 }
 
+/**
+ * The license as an SPDX document can carry it. Free text and `LicenseRef-*` ids are not on the SPDX list,
+ * so each one is declared in `extracted` (hasExtractedLicensingInfos).
+ */
+function spdxLicense(
+  pkg: DependencyEntry & { licenseReference?: string },
+  extracted: Map<string, Record<string, unknown>>,
+): string {
+  const license = normalizeLicense(pkg.license);
+  if (license === 'NOASSERTION' || license === 'NONE') return license;
+  const declare = (id: string, name: string): void => {
+    if (extracted.has(id)) return;
+    const ref = pkg.licenseReference;
+    extracted.set(id, {
+      licenseId: id,
+      name,
+      extractedText: ref ? `License text not included. Checked at: ${ref}` : 'License text not included; see the package.',
+      ...(ref && /^https?:\/\/\S+$/.test(ref) ? { seeAlsos: [ref] } : {}),
+    });
+  };
+  const tokens = extractLicenseIdentifiers(license);
+  const hasOperator = /\s(?:AND|OR|WITH)\s/.test(license);
+  if (!hasOperator && (license === 'UNLICENSED' || !/^[A-Za-z0-9._+-]+$/.test(license) || license.startsWith('LicenseRef-'))) {
+    const id = `LicenseRef-${sanitizeSpdxId(license.replace(/^LicenseRef-/, ''))}`;
+    declare(id, license);
+    return id;
+  }
+  let expression = license;
+  for (const token of tokens) {
+    if (!token.startsWith('LicenseRef-')) continue;
+    const id = `LicenseRef-${sanitizeSpdxId(token.slice('LicenseRef-'.length))}`;
+    declare(id, token);
+    expression = expression.replace(token, () => id);
+  }
+  return expression;
+}
+
 export function generateSpdxDocument(
   data: DependenciesData,
   options: { name: string } = { name: 'software' },
@@ -1583,6 +1635,7 @@ export function generateSpdxDocument(
 
   const packages: Array<Record<string, unknown>> = [];
   const relationships: Array<Record<string, unknown>> = [];
+  const extracted = new Map<string, Record<string, unknown>>();
 
   for (const pkg of data.packages) {
     let spdxId = `SPDXRef-Package-${sanitizeSpdxId(`${pkg.name}-${pkg.version}`)}`;
@@ -1600,7 +1653,7 @@ export function generateSpdxDocument(
       downloadLocation: 'NOASSERTION',
       filesAnalyzed: false,
       licenseConcluded: 'NOASSERTION',
-      licenseDeclared: pkg.license || 'NOASSERTION',
+      licenseDeclared: spdxLicense(pkg, extracted),
       externalRefs: [
         {
           referenceCategory: 'PACKAGE-MANAGER',
@@ -1631,6 +1684,7 @@ export function generateSpdxDocument(
     },
     packages,
     relationships,
+    ...(extracted.size > 0 ? { hasExtractedLicensingInfos: [...extracted.values()] } : {}),
   };
 }
 
@@ -1649,7 +1703,13 @@ export function generateCycloneDxDocument(
       scope: pkg.dev ? 'optional' : 'required',
     };
     if (pkg.license && pkg.license !== 'NOASSERTION') {
-      component.licenses = [{ expression: pkg.license }];
+      const license = normalizeLicense(pkg.license);
+      const ref = (pkg as { licenseReference?: string }).licenseReference;
+      // A single id outside the SPDX list goes by name; expressions and SPDX ids stay as expressions.
+      component.licenses =
+        /\s(?:AND|OR|WITH)\s/.test(license) || KNOWN_SPDX_IDS.has(license) && license !== 'UNLICENSED'
+          ? [{ expression: license }]
+          : [{ license: { name: license, ...(ref && /^https?:\/\/\S+$/.test(ref) ? { url: ref } : {}) } }];
     }
     return component;
   });
@@ -1866,11 +1926,13 @@ export function extractDependencies(
   fs.writeFileSync(outPath, `${JSON.stringify(data, null, 2)}\n`, 'utf8');
 
   const productName = options.productName || path.basename(resolvedRepo);
+  // The SBOM files are delivered, so they carry the licenses recorded by hand; dependencies.json stays as extracted.
+  const delivered = withManualLicenses(resolvedPkgDir, data, locale);
   let spdxOutPath: string | undefined;
   if (options.spdxPath) {
     spdxOutPath = path.resolve(options.spdxPath);
     fs.mkdirSync(path.dirname(spdxOutPath), { recursive: true });
-    const spdx = generateSpdxDocument(data, { name: productName });
+    const spdx = generateSpdxDocument(delivered, { name: productName });
     fs.writeFileSync(spdxOutPath, `${JSON.stringify(spdx, null, 2)}\n`, 'utf8');
   }
 
@@ -1878,7 +1940,7 @@ export function extractDependencies(
   if (options.cyclonedxPath) {
     cyclonedxOutPath = path.resolve(options.cyclonedxPath);
     fs.mkdirSync(path.dirname(cyclonedxOutPath), { recursive: true });
-    const cdx = generateCycloneDxDocument(data, {
+    const cdx = generateCycloneDxDocument(delivered, {
       name: productName,
       version: options.productVersion,
     });
@@ -1887,6 +1949,50 @@ export function extractDependencies(
 
   const summary = summarizeDependencies(data, nodeModulesMissing);
   return { outPath, data, summary, spdxOutPath, cyclonedxOutPath, sbomWithoutGraph };
+}
+
+/** The data with the licenses of notes/dependencies.yaml applied; unreadable notes are reported by `check`. */
+function withManualLicenses(packageDir: string, data: DependenciesData, locale: Locale): DependenciesData {
+  try {
+    return { ...data, packages: applyLicenseOverrides(data.packages, loadDependenciesNotes(packageDir, locale).licenses) };
+  } catch {
+    return data;
+  }
+}
+
+/**
+ * Rewrites the SBOM files already in data/ when the licenses recorded by hand changed after the extraction.
+ * Returns the files rewritten.
+ */
+export function refreshSbomExports(
+  packageDir: string,
+  product: { name: string; version: string },
+  locale: Locale = 'es',
+): string[] {
+  const data = loadDependenciesData(packageDir, locale);
+  if (!data) return [];
+  const delivered = withManualLicenses(packageDir, data, locale);
+  const comparable = (doc: unknown): string => JSON.stringify({ ...(doc as object), serialNumber: undefined });
+  const written: string[] = [];
+  const targets: Array<[string, () => Record<string, unknown>]> = [
+    ['sbom.spdx.json', () => generateSpdxDocument(delivered, { name: product.name })],
+    ['sbom.cdx.json', () => generateCycloneDxDocument(delivered, product)],
+  ];
+  for (const [file, generate] of targets) {
+    const target = path.join(path.resolve(packageDir), DATA_DIRNAME, file);
+    if (!fs.existsSync(target)) continue;
+    const next = generate();
+    let current: unknown = null;
+    try {
+      current = JSON.parse(fs.readFileSync(target, 'utf8'));
+    } catch {
+      // unreadable: rewrite it
+    }
+    if (current && comparable(current) === comparable(next)) continue;
+    fs.writeFileSync(target, `${JSON.stringify(next, null, 2)}\n`, 'utf8');
+    written.push(target);
+  }
+  return written;
 }
 
 export function loadDependenciesData(

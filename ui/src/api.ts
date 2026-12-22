@@ -13,6 +13,7 @@ import type {
   FindingView,
   FindingsResponse,
   InboxResponse,
+  LicenseUpdate,
   NewObservation,
   NewReviewRequest,
   NotesKind,
@@ -25,6 +26,7 @@ import type {
   SetupResponse,
   StateResponse,
   TableRow,
+  ToolsResponse,
   TraceabilityResponse,
 } from '../../src/ui/contract';
 
@@ -148,6 +150,11 @@ export function getData(kind: NotesKind, f: FiltroDatos): Promise<DataPage<Depen
 
 export const patchNotes = (kind: NotesKind, etag: string | null, cambio: NotesUpdate) =>
   patchConEtag<unknown>(`/api/notes/${kind}`, etag, cambio);
+
+export const patchLicense = (etag: string | null, cambio: LicenseUpdate) =>
+  patchConEtag<LicenseUpdate>('/api/notes/dependencies', etag, cambio);
+
+export const getTools = (refresh = false): Promise<ToolsResponse> => request(`/api/tools${refresh ? '?refresh=1' : ''}`);
 
 export const getAcceptance = (): Promise<AcceptanceResponse> => request('/api/acceptance');
 export const getTraceability = (): Promise<TraceabilityResponse> => request('/api/acceptance/traceability');

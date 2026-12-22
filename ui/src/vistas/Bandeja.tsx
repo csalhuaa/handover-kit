@@ -7,6 +7,7 @@ import { Encargo } from '../encargo';
 import { useLista } from '../lista';
 import { Panel } from '../panel';
 import { DetallePendiente } from '../pendientes';
+import { tituloPendiente } from '../format';
 import { irA, useRuta } from '../router';
 import { conMarcas, Encabezado, ErrorLectura } from './comunes';
 
@@ -88,7 +89,7 @@ export function Bandeja() {
                 {g.lista.map((it) => (
                   <Fragment key={it.id}>
                     <li class={`fila ${it.reviewId ? 'contestada' : ''}`} {...sel.fila(it.id)}>
-                      <span class="titulo">{conMarcas(it.title)}</span>
+                      <span class="titulo">{conMarcas(tituloPendiente(it))}</span>
                       <span class="cuantos">{it.reviewId ? 'Respondida' : it.occurrences > 1 ? `${it.occurrences} menciones` : it.line ? `línea ${it.line}` : ''}</span>
                     </li>
                     {sel.angosto && actual?.id === it.id && <li role="none" class="detalle-en-fila">{detalle}</li>}

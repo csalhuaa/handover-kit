@@ -487,6 +487,19 @@ export async function listRecipeShots(manualDir: string, locale: Locale = 'en'):
   return names;
 }
 
+/** Shots of the recipes of a document by platform; an unreadable recipe counts as one web shot. */
+export async function countRecipeShots(manualDir: string, locale: Locale = 'en'): Promise<{ web: number; android: number }> {
+  const total = { web: 0, android: 0 };
+  try {
+    for (const { recipe } of await loadRecipes(manualDir, locale)) {
+      total[recipe.platform === 'android' ? 'android' : 'web'] += recipe.shots.length;
+    }
+  } catch {
+    total.web = Math.max(total.web, 1);
+  }
+  return total;
+}
+
 export async function runRecapture(options: RecaptureOptions): Promise<RecaptureResult> {
   const { manualDir, app, only, role: roleFilter, headless = true, locale = 'en' } = options;
   const loadedRecipes = await loadRecipes(manualDir, locale);

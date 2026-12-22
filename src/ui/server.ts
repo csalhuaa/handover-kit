@@ -20,6 +20,9 @@ import { getResultsResponse } from './api/results.js';
 import { getReviewResponse, patchReviewResponse, postReviewResponse } from './api/review.js';
 import { getSetupResponse, postSetupResponse } from './api/setup.js';
 import { computeCheckBundle, createBundleCache } from './api/state-cache.js';
+import { cached, detectKit, type DetectKitOptions } from './api/kit.js';
+import { createToolsService } from './api/tools.js';
+import type { DoctorProbes } from '../doctor.js';
 
 const COOKIE_NAME = 'handover_ui';
 const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
@@ -59,6 +62,10 @@ export interface UiServerOptions {
   cliEntry?: string;
   /** Start computing the checks behind the seal right away (the CLI does; tests compute on the first request). */
   warmChecks?: boolean;
+  /** Probes of the tools screen (default: those of `handover doctor`). */
+  doctorProbes?: DoctorProbes;
+  /** How `handover` is looked up for the agent brief (default: this process and its PATH). */
+  kit?: DetectKitOptions;
 }
 
 export interface UiServerHandle {
@@ -344,6 +351,10 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServerH
     }
   }
 
+  const kit = cached(() => detectKit({ repoDir, ...options.kit }));
+  const tools = createToolsService({ packageDir, repoDir, kit, probes: options.doctorProbes });
+  if (options.warmChecks) void kit.get();
+
   const token = randomBytes(24).toString('base64url');
   let boundPort = requestedPort;
 
@@ -414,7 +425,7 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServerH
         }
 
         if (pathname === '/api/setup' && method === 'GET') {
-          sendJson(res, 200, getSetupResponse(packageDir, repoDir));
+          sendJson(res, 200, getSetupResponse(packageDir, repoDir, await kit.get()));
           return;
         }
 
@@ -429,7 +440,7 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServerH
             }
             throw err;
           }
-          const result = postSetupResponse({ packageDir, repoDir, locale: defaultLocale, payload });
+          const result = postSetupResponse({ packageDir, repoDir, locale: defaultLocale, payload, kit: await kit.get() });
           if (result.status === 201) {
             bundleCache.invalidate();
             eventsHub.rewatchPackage();
@@ -448,6 +459,15 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServerH
         // Without a package there is nothing else to serve.
         if (!hasPackageManifest(packageDir)) {
           sendError(res, 409, uiStrings.setupRequired);
+          return;
+        }
+
+        if (method === 'GET' && pathname === '/api/tools') {
+          try {
+            sendJson(res, 200, await tools.get(searchParams.get('refresh') === '1'));
+          } catch (err) {
+            sendError(res, 400, err instanceof Error ? err.message : String(err));
+          }
           return;
         }
 

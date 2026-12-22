@@ -2,6 +2,34 @@
 
 Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). El proyecto sigue [versionado semántico](https://semver.org/lang/es/).
 
+## [2.12.0] - 2026-12-22
+
+### Añadido
+
+- **Licencias por proveedor.** En `notes/dependencies.yaml`, `licenses` admite patrones (`com.acme.*`, `@acme/*`). Un patrón solo completa las licencias que no se pudieron leer; una clave exacta manda sobre él.
+- «Datos y licencias» agrupa esas dependencias en un pendiente por proveedor, donde se registra la licencia y dónde se comprobó.
+- **Pantalla Herramientas:** estado de Word o LibreOffice, Chromium, draw.io, adb, Docker, git y Node, si esta entrega los necesita y cómo instalar lo que falta.
+- El encargo para el agente funciona sin instalar el kit: indica el comando `node …/dist/cli.js` y dónde leer las skills.
+- **Manual de despliegue para apps móviles sin servidor:** cuentas y titulares, clave de firma, configuración, compilación, publicación, instalación, prueba de humo, reversión, datos en servicios externos y seguridad. Se elige solo y se puede forzar con `handover new manual-despliegue --variant servidor|movil`, que solo cambia un manual sin escribir.
+- `handover guide findings`: formato de `findings.yaml`.
+- `handover check` avisa si un documento usa `[[HALLAZGOS]]` y no existe `findings.yaml`.
+
+### Cambiado
+
+- El aviso `deps-noassertion` resume por proveedor y dice qué hacer.
+- El encargo empieza por `handover doctor`, tiene un paso propio para las licencias y explica que es uno solo.
+- «Necesitan atención» ya no lista las licencias sin leer de dependencias de desarrollo, igual que `handover check`.
+- `handover check` resume en una línea cada documento sin escribir y dice cuántos quedan; `--json` y `--final` no cambian.
+- Los avisos agrupados nombran todos sus archivos y, si solo quedaría uno oculto, se muestran todos. `build` dice de qué documento es cada lista.
+- Guías y skills: una sola regla para lo que nadie ejecutó, para el tamaño de los diagramas (5 o 6 nodos, nunca más de 8) y para buscar licencias (primero el POM, sin credenciales). El encargo distingue las comprobaciones de las preguntas.
+
+### Corregido
+
+- Los SBOM en SPDX y CycloneDX no incluían las licencias registradas a mano.
+- La plantilla ya no afirma que la restauración de respaldos está probada.
+- `handover context` ejecutado dentro de la carpeta del paquete ya no busca `docs/handover/docs/handover`.
+- `check --layout` ya no marca el commit completo que inserta el propio kit.
+
 ## [2.11.0] - 2026-12-22
 
 ### Añadido

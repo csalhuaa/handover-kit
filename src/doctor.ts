@@ -19,6 +19,13 @@ export interface DoctorCheck {
   id: 'node' | 'pdf' | 'chromium' | 'adb' | 'docker' | 'drawio' | 'git' | 'package';
   status: DoctorStatus;
   message: string;
+  /** Structured details for the tools screen; the printed report only uses `message`. */
+  version?: string;
+  location?: string;
+  /** pdf: which program converts. */
+  engine?: 'word' | 'libreoffice';
+  /** git: the repository answered, even if it has uncommitted changes. */
+  found?: boolean;
 }
 
 export interface DoctorProbes {
@@ -30,7 +37,7 @@ export interface DoctorProbes {
   findAdb?: () => Promise<AdbProbeResult | null>;
   /** Devuelve la versión del servidor Docker o null si no responde. */
   dockerVersion: () => Promise<string | null>;
-  gitInfo: (dir: string) => GitInfo | null;
+  gitInfo: (dir: string) => GitInfo | null | Promise<GitInfo | null>;
   /** Ruta del ejecutable de draw.io desktop o null (opcional). */
   findDrawio?: () => string | null;
   /** Como findSoffice/findDrawio pero con el origen de la ruta (tienen prioridad cuando existen). */
@@ -112,12 +119,12 @@ export async function runDoctorChecks(
   const major = Number.parseInt(nodeV.split('.')[0] ?? '0', 10);
   checks.push(
     major >= 22
-      ? { id: 'node', status: 'ok', message: d.nodeOk(nodeV) }
+      ? { id: 'node', status: 'ok', message: d.nodeOk(nodeV), version: nodeV }
       : { id: 'node', status: 'missing', message: d.nodeFail(nodeV) },
   );
 
   if (await probes.detectWord()) {
-    checks.push({ id: 'pdf', status: 'ok', message: d.pdfWord });
+    checks.push({ id: 'pdf', status: 'ok', message: d.pdfWord, engine: 'word' });
   } else {
     const loc: ToolLocation = probes.locateSoffice
       ? await probes.locateSoffice()
@@ -125,7 +132,7 @@ export async function runDoctorChecks(
     const bad = invalid('soffice', loc);
     checks.push(
       loc.bin
-        ? { id: 'pdf', status: 'ok', message: d.pdfLibre(loc.bin, origin(loc)) }
+        ? { id: 'pdf', status: 'ok', message: d.pdfLibre(loc.bin, origin(loc)), engine: 'libreoffice', location: loc.bin }
         : {
             id: 'pdf',
             status: 'warning',
@@ -143,14 +150,14 @@ export async function runDoctorChecks(
   const adb = (await probes.findAdb?.()) ?? null;
   checks.push(
     adb
-      ? { id: 'adb', status: 'ok', message: d.adbOk(adb.path, adb.source, adb.devices) }
+      ? { id: 'adb', status: 'ok', message: d.adbOk(adb.path, adb.source, adb.devices), location: adb.path }
       : { id: 'adb', status: 'warning', message: d.adbMissing },
   );
 
   const docker = await probes.dockerVersion();
   checks.push(
     docker
-      ? { id: 'docker', status: 'ok', message: d.dockerOk(docker) }
+      ? { id: 'docker', status: 'ok', message: d.dockerOk(docker), version: docker }
       : { id: 'docker', status: 'warning', message: d.dockerMissing },
   );
 
@@ -161,7 +168,7 @@ export async function runDoctorChecks(
   const drawioBad = invalid('drawio', drawioLoc);
   checks.push(
     drawioLoc.bin
-      ? { id: 'drawio', status: 'ok', message: dg.doctorOk(drawioLoc.bin, origin(drawioLoc)) }
+      ? { id: 'drawio', status: 'ok', message: dg.doctorOk(drawioLoc.bin, origin(drawioLoc)), location: drawioLoc.bin }
       : {
           id: 'drawio',
           status: 'warning',
@@ -170,10 +177,10 @@ export async function runDoctorChecks(
   );
 
   const repoDir = fs.existsSync(packageDir) ? path.resolve(packageDir, '..', '..') : process.cwd();
-  const git = probes.gitInfo(fs.existsSync(repoDir) ? repoDir : process.cwd());
+  const git = await probes.gitInfo(fs.existsSync(repoDir) ? repoDir : process.cwd());
   checks.push(
     git
-      ? { id: 'git', status: git.dirty ? 'warning' : 'ok', message: d.gitOk(git.commit.slice(0, 12), git.dirty) }
+      ? { id: 'git', status: git.dirty ? 'warning' : 'ok', message: d.gitOk(git.commit.slice(0, 12), git.dirty), found: true }
       : { id: 'git', status: 'warning', message: d.gitNone },
   );
 

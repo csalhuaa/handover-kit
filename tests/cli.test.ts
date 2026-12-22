@@ -123,7 +123,9 @@ describe('CLI commands', () => {
     expect(tpMulti.every((w) => /marcadores de plantilla sin completar/.test(w))).toBe(true);
     expect(umGrouped).toHaveLength(1);
     expect(umGrouped[0]).toContain('4 marcadores que no dicen qué falta');
-    expect(umGrouped[0]).toContain('--verbose');
+    // All four fit in the line, so there is nothing left for --verbose to show.
+    expect(umGrouped[0].match(/línea /g)).toHaveLength(4);
+    expect(umGrouped[0]).not.toContain('--verbose');
 
     const verboseIo = createCaptureIo();
     expect(

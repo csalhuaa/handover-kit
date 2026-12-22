@@ -265,8 +265,8 @@ describe('sync and check equivalences', () => {
     const result = await checkPackage({ pkg: loadPackage(pkgDir), final: false });
     const issues = result.issues.filter((i) => i.code === 'deps-noassertion');
     expect(issues).toHaveLength(1);
-    expect(issues[0].message).toContain('mystery-0@1.0.0');
-    expect(issues[0].message).toContain('8');
+    expect(issues[0].message).toContain('8 dependencies from 8 vendors');
+    expect(issues[0].message).toContain('"mystery-0"');
     expect(issues[0].message).not.toContain('mystery-7');
   });
 });

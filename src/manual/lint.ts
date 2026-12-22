@@ -1061,12 +1061,15 @@ export function groupNoisyWarnings<
     emitted.add(key);
 
     const isMarker = isMarkerCode(issue.code);
+    const base = isMarker ? 5 : 3;
+    const files = [...new Set(list.map((l) => l.file!))];
     const first3 = list
-      .slice(0, isMarker ? 5 : 3)
+      // Hiding a single one saves nothing: show them all.
+      .slice(0, list.length === base + 1 ? list.length : base)
       .map((item) => {
         const example = lintMessages.lineExample(item.line, extractQuotedToken(item.message));
         // A document group spans several files: say which one each marker is in.
-        return isMarker && new Set(list.map((l) => l.file)).size > 1 ? `${item.file}: ${example}` : example;
+        return files.length > 1 ? `${item.file}: ${example}` : example;
       });
     const body =
       issue.code === 'template-placeholder'
@@ -1079,6 +1082,8 @@ export function groupNoisyWarnings<
     const prefixMatch = /^(\[[^\]]+\]\s+)/.exec(issue.message);
     const grouped = { ...issue, message: prefixMatch ? `${prefixMatch[1]}${body}` : body };
     delete grouped.line;
+    // A group over several files is not listed under the first one alone.
+    if (files.length > 1) grouped.file = [files[0], ...files.slice(1).map((f) => f.slice(f.lastIndexOf('/') + 1))].join(', ');
     out.push(grouped);
   }
 

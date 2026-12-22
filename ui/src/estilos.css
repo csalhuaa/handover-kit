@@ -466,7 +466,39 @@ dialog { border: 0; color: var(--tinta); }
 .c-nombre .version, .c-corta, .c-texto em { color: var(--gris); }
 .c-texto em { font-style: normal; }
 .atencion .c-texto em { color: var(--ambar); }
+.c-texto em.callado, .atencion .c-texto em.callado { color: var(--gris); }
 .paginador { display: flex; align-items: center; gap: 14px; margin-top: 14px; }
+.proveedores { margin: 6px 0 20px; }
+.proveedores h3 { font-size: 15px; }
+.proveedores > .ayuda { max-width: 72ch; margin: 4px 0 8px; }
+.proveedores > ul { border-top: 1px solid var(--linea); }
+.proveedores > ul > li { padding: 14px 12px 16px; border-bottom: 1px solid var(--linea); }
+.proveedores h4 { font: 600 14px/1.4 var(--mono); overflow-wrap: anywhere; }
+.proveedores p { font-size: 14px; }
+.proveedores details { margin: 6px 0 2px; font-size: 14px; }
+.proveedores summary { color: var(--azul); font-weight: 550; }
+.proveedores details ul { margin-top: 6px; max-height: 220px; overflow: auto; }
+.form-licencia { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 12px; }
+.form-licencia > div { display: grid; gap: 4px; flex: 1 1 220px; min-width: 0; max-width: 420px; }
+.editor.form-licencia .boton { margin: 0; }
+.form-licencia > p { flex-basis: 100%; }
+
+/* Herramientas */
+.herramientas { border-top: 1px solid var(--linea); }
+.herramienta { display: grid; gap: 4px; padding: 14px 12px 16px; border-bottom: 1px solid var(--linea); font-size: 14px; }
+.herramienta > * { min-width: 0; }
+.herramienta p { max-width: 72ch; overflow-wrap: anywhere; }
+.herramienta-cabeza { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 16px; }
+.herramienta-cabeza h3 { font-size: 15px; }
+.herramienta-estado { font-weight: 600; }
+.herramienta-estado.ok { color: var(--verde); }
+.herramienta-estado.mal { color: var(--rojo); }
+.herramienta-estado.opcional { color: var(--ambar); }
+.herramienta-estado.sin, .herramienta-motivo, .herramienta-ruta { color: var(--gris); }
+.herramienta-estado.sin { font-weight: 500; }
+.orden { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-top: 6px; }
+.orden .ayuda { flex-basis: 100%; }
+.orden pre { flex: 1 1 240px; min-width: 0; padding: 8px 12px; border-radius: 6px; background: var(--hoja-2); }
 
 /* Aceptación */
 .fila > .segmentado, .segmentado { flex: none; display: inline-flex; border: 1px solid var(--borde); border-radius: 6px; overflow: hidden; }

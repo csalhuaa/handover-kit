@@ -13,6 +13,7 @@ import {
   DEPENDENCIES_REL_PATH,
   dependenciesDataSchema,
   dependenciesNotesSchema,
+  type DependencyEntry,
   isAttentionLicense,
   isSkippedOptional,
   lookupPackagePurpose,
@@ -22,6 +23,7 @@ import {
   type DependenciesData,
   type DependenciesNotes,
 } from './dependencies.js';
+import { groupUnresolvedLicenses } from './vendors.js';
 import {
   columnDescription,
   displayTableName,
@@ -1259,7 +1261,7 @@ export async function checkPackage(options: CheckPackageOptions): Promise<CheckR
       const attentionList = pkg.manifest.dependencies?.attention ?? DEFAULT_ATTENTION_LICENSES;
       // Data imported from an SBOM (no lockfile): the generator could not read the license, installing node_modules does not help.
       const fromSbom = (d.source.sbom?.length ?? 0) > 0 && d.source.lockfiles.length === 0;
-      const noAssertionByWorkspace = new Map<string, string[]>();
+      const noAssertionByWorkspace = new Map<string, DependencyEntry[]>();
       for (const dep of applyLicenseOverrides(d.packages, depsState.notes.licenses)) {
         if (dep.dev || isSkippedOptional(dep)) continue;
         if (dep.direct && !lookupPackagePurpose(depsState.notes.purposes, dep.name, dep.version)) {
@@ -1286,17 +1288,17 @@ export async function checkPackage(options: CheckPackageOptions): Promise<CheckR
         if (dep.license === 'NOASSERTION') {
           const ws = dep.workspaces[0] ?? '.';
           const list = noAssertionByWorkspace.get(ws) ?? [];
-          list.push(`${dep.name}@${dep.version}`);
+          list.push(dep);
           noAssertionByWorkspace.set(ws, list);
         }
       }
-      for (const [ws, names] of noAssertionByWorkspace) {
+      for (const [ws, unread] of noAssertionByWorkspace) {
         issues.push({
           code: 'deps-noassertion',
           level: 'warning',
           area: 'dependencies',
           file: DEPENDENCIES_REL_PATH,
-          message: cStrings.depsNoAssertion(ws, names.length, names.slice(0, 5), fromSbom),
+          message: cStrings.depsNoAssertion(ws, unread.length, groupUnresolvedLicenses(unread), fromSbom),
         });
       }
     }
@@ -1786,6 +1788,18 @@ export async function checkPackage(options: CheckPackageOptions): Promise<CheckR
         file: warn.file,
         ...(warn.line !== undefined ? { line: warn.line } : {}),
         message: `[${doc.type}] ${warn.message}`,
+      });
+    }
+
+    // A findings block without the file says "no findings" on its own.
+    const written = source.markdown.replace(/<!--[\s\S]*?-->/g, '').replace(/^(`{3,}|~{3,})[\s\S]*?^\1\s*$/gm, '');
+    if (/^\s*\[\[HALLAZGOS\b/m.test(written) && !fs.existsSync(path.join(pkg.dir, FINDINGS_FILENAME))) {
+      issues.push({
+        code: 'findings-missing',
+        level: 'warning',
+        area: doc.type,
+        file: doc.relDir,
+        message: cStrings.findingsMissing,
       });
     }
 

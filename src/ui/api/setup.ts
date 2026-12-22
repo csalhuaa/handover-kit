@@ -8,7 +8,7 @@ import YAML, { isSeq, type YAMLMap } from 'yaml';
 import { z } from 'zod';
 import type { Locale } from '../../config.js';
 import { getStrings } from '../../i18n.js';
-import { buildInitManifest, defaultGitProbe, detectRepoFacts, type RepoFacts } from '../../init-detect.js';
+import { buildInitManifest, defaultGitProbe, detectDeploymentVariant, detectRepoFacts, type RepoFacts } from '../../init-detect.js';
 import {
   createManifestSchema,
   DEFAULT_MANIFEST_YAML,
@@ -20,7 +20,7 @@ import {
   type DocumentType,
 } from '../../manifest.js';
 import { scaffoldDocument, scaffoldPackage } from '../../scaffold.js';
-import type { ApiError, SetupResponse } from '../contract.js';
+import type { ApiError, KitInfo, SetupResponse } from '../contract.js';
 
 const RECOMMENDED = new Set<DocumentType>([
   'manual-usuario',
@@ -100,7 +100,7 @@ function existingTypes(packageDir: string): Set<string> {
   }
 }
 
-export function getSetupResponse(packageDir: string, repoDir: string): SetupResponse {
+export function getSetupResponse(packageDir: string, repoDir: string, kit: KitInfo): SetupResponse {
   const hasPackage = hasPackageManifest(packageDir);
   const facts = detectRepoFacts(repoDir);
   const name = facts.productName ?? path.basename(repoDir);
@@ -117,6 +117,7 @@ export function getSetupResponse(packageDir: string, repoDir: string): SetupResp
       recommended: RECOMMENDED.has(type),
       exists: existing.has(type),
     })),
+    kit,
   };
 }
 
@@ -171,8 +172,9 @@ export function postSetupResponse(options: {
   repoDir: string;
   locale: Locale;
   payload: unknown;
+  kit: KitInfo;
 }): SetupHttpResult {
-  const { packageDir, repoDir, locale, payload } = options;
+  const { packageDir, repoDir, locale, payload, kit } = options;
   const ui = getStrings(locale).ui;
   if (hasPackageManifest(packageDir)) return { status: 409, body: { error: ui.setupExists } };
 
@@ -189,9 +191,12 @@ export function postSetupResponse(options: {
   const manifest = buildManifest(parsed.data, types, packageDir, repoDir);
   const io = { log: () => {}, warn: () => {} };
   for (const type of types) {
-    if (type !== 'manual-usuario') scaffoldDocument({ configDir: packageDir, type, key: type, locale: 'es', io });
+    if (type !== 'manual-usuario') {
+      const variant = type === 'manual-despliegue' ? detectDeploymentVariant(repoDir) : undefined;
+      scaffoldDocument({ configDir: packageDir, type, key: type, locale: 'es', io, variant });
+    }
   }
   // Last, because it writes the manifest: a failure before this leaves no package and can be retried.
   scaffoldPackage({ configDir: packageDir, manifest, userManual: types.includes('manual-usuario'), locale: 'es', io });
-  return { status: 201, body: getSetupResponse(packageDir, repoDir) };
+  return { status: 201, body: getSetupResponse(packageDir, repoDir, kit) };
 }

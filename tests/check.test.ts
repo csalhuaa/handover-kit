@@ -268,6 +268,7 @@ describe('handover check', () => {
     fs.mkdirSync(pkgDocDir, { recursive: true });
     fs.writeFileSync(path.join(pkgDir, 'handover.yaml'), makeManifest({ commit: '0000000' }), 'utf8');
     fs.writeFileSync(path.join(pkgDocDir, 'manual.md'), CLEAN_DOC_MD, 'utf8');
+    fs.writeFileSync(path.join(pkgDir, 'findings.yaml'), '[]\n', 'utf8');
     await buildPackage(pkgDir);
 
     const badCommitIo = createCaptureIo();
@@ -757,7 +758,7 @@ describe('handover check', () => {
     );
     await buildPackage(pkgDir);
 
-    // Default human check output: 1 grouped warning per code for the file, showing count and first 3 examples with lines
+    // Default human check output: 1 grouped warning per code for the file, showing count and examples with lines
     const groupedIo = createCaptureIo();
     expect(await runCli(['check', '--dir', pkgDir], { io: groupedIo.io })).toBe(0);
     const tpLines = groupedIo.warns.filter((w) => w.includes('[template-placeholder]'));
@@ -767,7 +768,8 @@ describe('handover check', () => {
     expect(tpLines[0]).toContain('línea 5 "<uno>"');
     expect(tpLines[0]).toContain('línea 5 "<dos>"');
     expect(tpLines[0]).toContain('línea 6 "<tres>"');
-    expect(tpLines[0]).not.toContain('<cuatro>');
+    // Four placeholders: hiding a single one would save nothing, so all are listed.
+    expect(tpLines[0]).toContain('línea 7 "<cuatro>"');
     expect(umLines).toHaveLength(1);
     expect(umLines[0]).toContain('4 marcadores que no dicen qué falta');
     expect(umLines[0]).toContain('línea 8 "[por confirmar]"');

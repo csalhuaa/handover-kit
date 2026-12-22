@@ -787,7 +787,7 @@ describe('interfaz web: datos y licencias', () => {
     const filas = lista(page, 'Dependencias').getByRole('option');
     expect(await filas.count()).toBe(4);
     await page.getByRole('button', { name: 'Todas', exact: true }).click();
-    await expect.poll(() => filas.count()).toBe(38);
+    await expect.poll(() => filas.count()).toBe(41);
     await page.getByLabel('Buscar por nombre').fill('fastify');
     await expect.poll(() => filas.count()).toBe(1);
   });
@@ -819,6 +819,51 @@ describe('interfaz web: datos y licencias', () => {
     expect(await campo.inputValue()).toBe('Mi texto a medias');
     await detalle(page).getByRole('button', { name: 'Cargar la versión actual y descartar mis cambios' }).click();
     await expect.poll(() => campo.inputValue()).toBe('');
+  });
+});
+
+describe('interfaz web: licencias por proveedor y herramientas', () => {
+  it('pide una licencia por proveedor, la guarda para todos y el proveedor deja de estar pendiente', async () => {
+    const page = await abrir('#/datos');
+    const filas = page.getByRole('listbox', { name: 'Dependencias' }).getByRole('option');
+    const proveedor = page.getByRole('listitem').filter({ has: page.getByRole('heading', { level: 4, name: 'com.acme' }) });
+    await proveedor.getByText('3 paquetes; el producto usa 1 directamente y los demás vienen con ellos.').waitFor();
+    // Cuatro filas más dos proveedores; sus paquetes no se repiten en la lista.
+    await page.getByRole('heading', { level: 2, name: 'Dependencias6' }).waitFor();
+    expect(await filas.filter({ hasText: 'com.acme' }).count()).toBe(0);
+    await proveedor.getByText('Ver los paquetes').click();
+    await proveedor.getByText('com.acme.maps:base@11.0.0').waitFor();
+
+    const guardar = proveedor.getByRole('button', { name: 'Guardar para los 3' });
+    expect(await guardar.isDisabled()).toBe(true);
+    await proveedor.getByLabel('Licencia', { exact: true }).fill('LicenseRef-Acme-Terms');
+    await proveedor.getByLabel('Dónde lo comprobaste (dirección web)').fill('https://acme.example/terms');
+    const pedido = page.waitForRequest((r) => r.method() === 'PATCH');
+    await guardar.click();
+    const req = await pedido;
+    expect(req.headers()['if-match']).toBe('"n0"');
+    expect(req.postDataJSON()).toEqual({ key: 'com.acme.*', license: 'LicenseRef-Acme-Terms', source: 'https://acme.example/terms' });
+    await page.getByRole('status').filter({ hasText: 'licencia de com.acme' }).waitFor();
+    await expect.poll(() => proveedor.count()).toBe(0);
+
+    await page.getByRole('button', { name: 'Todas', exact: true }).click();
+    await filas.filter({ hasText: 'com.acme.maps:base' }).filter({ hasText: 'LicenseRef-Acme-Terms' }).filter({ hasText: 'Viene con otra dependencia' }).waitFor();
+    expect(await page.getByText('Sin licencia').count()).toBe(0);
+  });
+
+  it('la pantalla Herramientas ordena por lo que falta, da la orden para instalar y avisa en la barra', async () => {
+    const page = await abrir('#/herramientas');
+    await page.getByText('Falta una herramienta que esta entrega necesita.').waitFor();
+    expect(await page.locator('.herramienta h3').allTextContents()).toEqual(['Chromium (Playwright)', 'Microsoft Word', 'Git', 'Node.js', 'draw.io', 'adb (Android)']);
+    const chromium = page.getByRole('listitem').filter({ has: page.getByRole('heading', { name: 'Chromium (Playwright)' }) });
+    await chromium.getByText('npx playwright install chromium').waitFor();
+    await chromium.getByRole('button', { name: 'Copiar' }).waitFor();
+    expect(await chromium.locator('.herramienta-estado').textContent()).toBe('Falta');
+    const enlace = page.getByRole('navigation', { name: 'Secciones' }).getByRole('link', { name: /^Herramientas/ });
+    expect(await texto(enlace)).toBe('Herramientas1');
+    const pedido = page.waitForRequest((r) => r.url().endsWith('/api/tools?refresh=1'));
+    await page.getByRole('button', { name: 'Volver a comprobar' }).click();
+    await pedido;
   });
 });
 
@@ -947,11 +992,12 @@ const PANTALLAS: Array<[string, string, (page: Page) => Locator]> = [
   ['entrega', '#/mesa', (p) => p.locator('canvas.tapa-pdf.lista').first()],
   ['resolver', '#/bandeja', (p) => p.locator('[role="option"]').first()],
   ['hallazgos', '#/hallazgos', (p) => p.locator('[role="option"]').first()],
-  ['datos', '#/datos', (p) => p.locator('[role="option"]').first()],
+  ['datos', '#/datos', (p) => p.locator('.form-licencia').first()],
   ['imagenes', '#/evidencia', (p) => p.locator('.miniatura img').first()],
   ['aceptacion', '#/acta', (p) => p.getByRole('region', { name: /^Trazabilidad/ })],
   ['lector', '#/expediente?doc=manual-usuario', (p) => p.locator('.documento h2').first()],
   ['pdf', '#/expediente?doc=manual-usuario&ver=pdf', (p) => p.locator('.pagina-pdf canvas').first()],
+  ['herramientas', '#/herramientas', (p) => p.locator('.herramienta').first()],
 ];
 
 /** Contenedores que se desplazan de lado cuando su contenido no cabe (la página en sí no se mueve: cada hoja tiene su scroll). */

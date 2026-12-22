@@ -27,9 +27,26 @@ Check, at least, and keep the evidence (command and key output line) for the ver
 - `bash -n <script>` on every shell script.
 - `git ls-files --eol` to find scripts with CRLF line endings.
 
-Deployment risks are often found just by reading the compose files and scripts (migrations that are not automated, a service without a healthcheck): record them as findings in `findings.yaml`. Everything you did not execute stays `[por verificar: <what is missing>]`. When you confirm a defect by running it, record it with `verified: { date, method }` (date and the command or procedure that reproduced it).
+Deployment risks are often found just by reading the compose files and scripts (migrations that are not automated, a service without a healthcheck): record them as findings in `findings.yaml` (`handover guide findings`). What you did not execute is marked as `handover guide markers` says. When you confirm a defect by running it, record it with `verified: { date, method }` (date and the command or procedure that reproduced it).
 
-**Cannot be verified locally**, write `[por verificar: <what is missing>]` (one marker per section is enough when everything in it depends on the same server; `handover guide markers`): DNS, public TLS certificates, the PaaS user interface, external storage such as S3 or R2, host cron jobs, firewalls, email delivery. When the user gives you access to the real environment, verify these there and remove the marker.
+**Cannot be verified locally** (write what `handover guide markers` says for what nobody ran; one marker per section is enough when everything in it depends on the same server): DNS, public TLS certificates, the PaaS user interface, external storage such as S3 or R2, host cron jobs, firewalls, email delivery. When the user gives you access to the real environment, verify these there and remove the marker.
+
+## Mobile app without a server
+
+`handover new manual-despliegue` creates the mobile variant when the product has an Android app and no server in the repository; `--variant servidor|movil` overrides it. If a manual nobody wrote uses the wrong variant, run the command again with the override before writing (it refuses when the manual has text of its own).
+
+It has no compose blocks. Verify, on a clean copy of the delivered commit, and keep the command and key output:
+
+| What | How to prove it |
+|---|---|
+| The release builds | The documented command, from a clean checkout with only the documented configuration values. |
+| The APK is the delivered one | `aapt dump badging <apk>` (package name, `versionCode`, `versionName`, minimum and target SDK). |
+| It is signed with the release key | `apksigner verify --print-certs <apk>`: not the debug certificate, and the fingerprint registered in the external services. |
+| It is not a debug build | No `application-debuggable` in the badging output. |
+| Clean install and update | `adb install <apk>` on an empty device, then `adb install -r` over the previous version with data in it. |
+| Smoke test | Run it on the installed release APK against the real services. |
+
+Never write the values of keys or passwords. Store publication, key custody and account owners usually only the person knows: ask them.
 
 ## Blocks and facts
 

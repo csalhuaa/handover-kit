@@ -331,7 +331,12 @@ export interface CheckStrings {
   depsNotesInvalid: (details: string) => string;
   depsMissingPurpose: (pkgName: string, version: string) => string;
   depsAttentionLicense: (pkgName: string, version: string, license: string) => string;
-  depsNoAssertion: (workspace: string, count: number, names: string[], fromSbom?: boolean) => string;
+  depsNoAssertion: (
+    workspace: string,
+    count: number,
+    vendors: Array<{ vendor: string; pattern: string; count: number }>,
+    fromSbom?: boolean,
+  ) => string;
   schemaUndescribed: (table: string, count: number, columns: string[]) => string;
   schemaNoteUnknownTable: (table: string) => string;
   schemaNoteAmbiguousTable: (table: string) => string;
@@ -361,6 +366,9 @@ export interface CheckStrings {
   manifestPlaceholder: (fieldPath: string, placeholder: string) => string;
   unknownFindingRef: (id: string) => string;
   reviewOpen: (count: number) => string;
+  findingsMissing: string;
+  unwritten: (count: number) => string;
+  unwrittenDocs: (count: number) => string;
   reviewInvalid: (details: string) => string;
   acceptanceInvalid: (details: string) => string;
   acceptanceUnknownCase: (id: string, where: string) => string;
@@ -483,6 +491,9 @@ export interface CliStrings {
   newManifestExists: (type: string, manifestPath: string) => string;
   newNoTemplateNotice: (type: string) => string;
   newDone: (type: string, created: number, skipped: number) => string;
+    newVariantOnlyDeployment: string;
+    newVariantInvalid: (variant: string, valid: string[]) => string;
+    newVariantWritten: (docDir: string) => string;
   migrateNoLegacyConfig: (legacyPath: string) => string;
   migrateTargetExists: (targetPath: string) => string;
   migrateMoved: (from: string, to: string) => string;
@@ -648,7 +659,6 @@ export interface UiStrings {
   markerTitle: (marker: string) => string;
   docLine: (docTitle: string, line: number) => string;
   lineOnly: (line: number) => string;
-  depsNoAssertionTitle: (count: number) => string;
   groupedOccurrences: (count: number) => string;
   reviewConflict: string;
   reviewNotFound: (id: string) => string;
@@ -1109,12 +1119,18 @@ const STRINGS: Record<Locale, I18nStrings> = {
         `La dependencia directa de producción "${pkgName}" (${version}) no tiene propósito en docs/handover/notes/dependencies.yaml.`,
       depsAttentionLicense: (pkgName, version, license) =>
         `La dependencia "${pkgName}" (${version}) tiene licencia de atención "${license}" sin justificación en docs/handover/notes/dependencies.yaml.`,
-      depsNoAssertion: (workspace, count, names, fromSbom) =>
-        `${count} dependencia(s) de producción de "${workspace}" tienen licencia indeterminada (NOASSERTION): ${names.join(', ')}${count > names.length ? '…' : ''}. ${
+      depsNoAssertion: (workspace, count, vendors, fromSbom) => {
+        const who =
+          vendors.length === 1 ? vendors[0].vendor : vendors.length === 2 ? `${vendors[0].vendor} y ${vendors[1].vendor}` : `${vendors.length} proveedores`;
+        const subject = `${count} ${count === 1 ? 'dependencia' : 'dependencias'} de ${who}: no se pudo leer su licencia`;
+        const where = workspace === '.' ? '' : ` en "${workspace}"`;
+        const keys = vendors.slice(0, 3).map((v) => `"${v.pattern}"`).join(', ');
+        return `${subject}${where}. ${
           fromSbom
-            ? 'El generador del SBOM no pudo leer la licencia (por ejemplo, el POM no se pudo descargar): confírmela en la fuente del paquete y regístrela en notes/dependencies.yaml (licenses: "nombre@versión": { license, source }).'
-            : 'Instale las dependencias (pnpm install / npm ci / yarn install) y vuelva a ejecutar handover sync, o registre la licencia en notes/dependencies.yaml (licenses: "nombre@versión": { license, source }).'
-        }`,
+            ? 'El generador del SBOM no la pudo leer. '
+            : 'Instale las dependencias (pnpm install / npm ci / yarn install) y vuelva a ejecutar handover sync; si sigue igual: '
+        }Búsquela en la fuente oficial y regístrela una sola vez en notes/dependencies.yaml, bajo licenses, con la clave ${keys} y su fuente: { license, source }.`;
+      },
       schemaUndescribed: (table, count, columns) =>
         `La tabla "${table}" tiene ${count} columna(s) sin descripción: ${columns.slice(0, 5).join(', ')}${columns.length > 5 ? '…' : ''}. Descríbalas en docs/handover/notes/schema.yaml o márquelas en undocumented.`,
       apiMissing:
@@ -1166,6 +1182,10 @@ const STRINGS: Record<Locale, I18nStrings> = {
         `Marcador sin completar en ${fieldPath}: "${placeholder}". Reemplácelo con el valor real en handover.yaml.`,
       unknownFindingRef: (id) =>
         `Referencia a hallazgo inexistente "${id}". Agréguelo a findings.yaml o corrija el identificador en el texto.`,
+      findingsMissing:
+        'El documento usa [[HALLAZGOS]] y no existe findings.yaml, así que dirá que no hay hallazgos. Créelo (handover guide findings); si de verdad no hay ninguno, que contenga [].',
+      unwritten: (count) => `sin escribir: ${count} huecos de la plantilla.`,
+      unwrittenDocs: (count) => (count === 1 ? '1 documento sin escribir.' : `${count} documentos sin escribir.`),
       reviewOpen: (count) =>
         count === 1
           ? '1 respuesta abierta en review.yaml sin aplicar.'
@@ -1266,7 +1286,7 @@ const STRINGS: Record<Locale, I18nStrings> = {
         missingImage: (imgPath) =>
           `Imagen referenciada no existe: "${imgPath}". Verifique la ruta o ejecute "handover recapture".`,
         diagramTooDense: (file, kind, count, max) =>
-          `El diagrama ${file} tiene ${count} ${kind === 'er' ? 'entidades' : 'nodos'} (máximo recomendado ${max}): en A4 vertical queda ilegible. Divídalo en varios diagramas de unos 5 nodos.`,
+          `El diagrama ${file} tiene ${count} ${kind === 'er' ? 'entidades' : 'nodos'} (máximo recomendado ${max}): no se lee en A4 vertical. Divídalo en varios diagramas (apunte a 5 o 6 nodos, nunca más de ${max}).`,
         missingLogo: (logoPath, configFile = 'handover.config.yaml') =>
           `El logo configurado no existe: "${logoPath}". Verifique brand.logo en ${configFile}.`,
         tableMissingCaption: () =>
@@ -1304,13 +1324,13 @@ const STRINGS: Record<Locale, I18nStrings> = {
         templatePlaceholder: (placeholder) =>
           `Marcador de plantilla sin completar: "${placeholder}". Reemplácelo con el valor real antes de entregar el manual.`,
         groupedTemplatePlaceholders: (count, examples) =>
-          `${count} marcadores de plantilla sin completar (primeros ${examples.length}: ${examples.join(', ')}; use --verbose para ver todos).`,
+          `${count} marcadores de plantilla sin completar (${examples.length < count ? `primeros ${examples.length}: ` : ''}${examples.join(', ')}${examples.length < count ? '; use --verbose para ver todos' : ''}).`,
         groupedUnresolvedMarkers: (count, examples) =>
-          `${count} marcadores que no dicen qué falta (primeros ${examples.length}: ${examples.join(', ')}; use --verbose para ver todos). Vea handover guide markers.`,
+          `${count} marcadores que no dicen qué falta (${examples.length < count ? `primeros ${examples.length}: ` : ''}${examples.join(', ')}${examples.length < count ? '; use --verbose para ver todos' : ''}). Vea handover guide markers.`,
         groupedOpenQuestions: (count, examples) =>
-          `${count} preguntas sin responder (primeras ${examples.length}: ${examples.join(', ')}; use --verbose para ver todas).`,
+          `${count} preguntas sin responder (${examples.length < count ? `primeras ${examples.length}: ` : ''}${examples.join(', ')}${examples.length < count ? '; use --verbose para ver todas' : ''}).`,
         groupedPendingVerifications: (count, examples) =>
-          `${count} pasos por verificar (primeros ${examples.length}: ${examples.join(', ')}; use --verbose para ver todos).`,
+          `${count} pasos por verificar (${examples.length < count ? `primeros ${examples.length}: ` : ''}${examples.join(', ')}${examples.length < count ? '; use --verbose para ver todos' : ''}).`,
         lineExample: (line, token) =>
           line !== undefined ? `línea ${line} "${token}"` : `"${token}"`,
         brokenReferenceSection: (ref) =>
@@ -1400,10 +1420,6 @@ const STRINGS: Record<Locale, I18nStrings> = {
       markerTitle: (marker) => `Marcador sin resolver: ${marker}`,
       docLine: (docTitle, line) => `${docTitle}, línea ${line}`,
       lineOnly: (line) => `línea ${line}`,
-      depsNoAssertionTitle: (count) =>
-        count === 1
-          ? 'Revisa 1 dependencia sin licencia declarada'
-          : `Revisa ${count} dependencias sin licencia declarada`,
       groupedOccurrences: (count) => `${count} en este folio`,
       reviewConflict: 'review.yaml cambió desde que lo leíste. Recarga y vuelve a intentarlo.',
       reviewNotFound: (id) => `No existe la nota de revisión "${id}" en review.yaml.`,
@@ -1601,6 +1617,10 @@ const STRINGS: Record<Locale, I18nStrings> = {
       newCustomProblems: (problems) =>
         `No se puede crear el documento personalizado:\n${problems.map((p) => `  - ${p}`).join('\n')}\nUso: handover new personalizado --id <id> --title "<título>" --code <SIGLA>`,
       newCustomIdExists: (id) => `Ya existe un documento con el id "${id}" en el manifiesto.`,
+      newVariantOnlyDeployment: '--variant solo se usa con manual-despliegue.',
+      newVariantInvalid: (variant, valid) => `Variante desconocida: "${variant}". Válidas: ${valid.join(', ')}.`,
+      newVariantWritten: (docDir) =>
+        `No se cambió nada: ${docDir} ya tiene texto propio (o viene de otra versión de la plantilla) y cambiar de variante lo borraría. Si no hay nada que conservar, borre sus archivos .md y vuelva a ejecutar el comando.`,
       newRequiresManifest:
         'El comando "new" requiere handover.yaml. Ejecute "handover migrate" primero.',
       newManifestAdded: (type, manifestPath) =>
@@ -1679,6 +1699,7 @@ const STRINGS: Record<Locale, I18nStrings> = {
 Comandos:
   init [--dir docs/handover]                                Crea handover.yaml y plantilla inicial
   new <tipo> [--dir docs/handover]                          Crea documents/<tipo>/ y lo agrega al manifiesto
+  new manual-despliegue [--variant servidor|movil]           Elige la variante (movil: app sin servidor propio)
   new personalizado --id <id> --title <título> --code <SIGLA> [--chapter-page-break true|false]
                                                             Crea un documento fuera del catálogo (plan de capacitación, etc.)
   migrate [--dir docs/handover]                             Migra handover.config.yaml y manual-usuario/ a handover.yaml
@@ -2098,12 +2119,18 @@ Comandos:
         `Direct production dependency "${pkgName}" (${version}) is missing a purpose in docs/handover/notes/dependencies.yaml.`,
       depsAttentionLicense: (pkgName, version, license) =>
         `Dependency "${pkgName}" (${version}) uses attention license "${license}" without justification in docs/handover/notes/dependencies.yaml.`,
-      depsNoAssertion: (workspace, count, names, fromSbom) =>
-        `${count} production ${count === 1 ? 'dependency' : 'dependencies'} of "${workspace}" ${count === 1 ? 'has' : 'have'} an undetermined license (NOASSERTION): ${names.join(', ')}${count > names.length ? '…' : ''}. ${
+      depsNoAssertion: (workspace, count, vendors, fromSbom) => {
+        const who =
+          vendors.length === 1 ? vendors[0].vendor : vendors.length === 2 ? `${vendors[0].vendor} and ${vendors[1].vendor}` : `${vendors.length} vendors`;
+        const subject = `${count} ${count === 1 ? 'dependency' : 'dependencies'} from ${who}: the license could not be read`;
+        const where = workspace === '.' ? '' : ` in "${workspace}"`;
+        const keys = vendors.slice(0, 3).map((v) => `"${v.pattern}"`).join(', ');
+        return `${subject}${where}. ${
           fromSbom
-            ? 'The SBOM generator could not read the license (e.g. the POM could not be downloaded): confirm it from the package source and record it in notes/dependencies.yaml (licenses: "name@version": { license, source }).'
-            : 'Install the dependencies (pnpm install / npm ci / yarn install) and re-run handover sync, or record the license in notes/dependencies.yaml (licenses: "name@version": { license, source }).'
-        }`,
+            ? 'The SBOM generator could not read it. '
+            : 'Install the dependencies (pnpm install / npm ci / yarn install) and re-run handover sync; if it stays: '
+        }Find it at the official source and record it once in notes/dependencies.yaml, under licenses, with the key ${keys} and its source: { license, source }.`;
+      },
       schemaUndescribed: (table, count, columns) =>
         `Table "${table}" has ${count} column(s) without a description: ${columns.slice(0, 5).join(', ')}${columns.length > 5 ? '…' : ''}. Describe them in docs/handover/notes/schema.yaml or list them in undocumented.`,
       apiMissing:
@@ -2155,6 +2182,10 @@ Comandos:
         `Unfilled placeholder in ${fieldPath}: "${placeholder}". Replace it with the real value in handover.yaml.`,
       unknownFindingRef: (id) =>
         `Unknown finding reference "${id}". Add it to findings.yaml or fix the ID in the text.`,
+      findingsMissing:
+        'The document uses [[HALLAZGOS]] and there is no findings.yaml, so it will say there are no findings. Create it (handover guide findings); if there really are none, make it contain [].',
+      unwritten: (count) => `unwritten: ${count} template placeholders.`,
+      unwrittenDocs: (count) => (count === 1 ? '1 unwritten document.' : `${count} unwritten documents.`),
       reviewOpen: (count) =>
         count === 1
           ? '1 open response in review.yaml not yet applied.'
@@ -2255,7 +2286,7 @@ Comandos:
         missingImage: (imgPath) =>
           `Referenced image does not exist: "${imgPath}". Check the path or run "handover recapture".`,
         diagramTooDense: (file, kind, count, max) =>
-          `Diagram ${file} has ${count} ${kind === 'er' ? 'entities' : 'nodes'} (recommended maximum ${max}): it is unreadable on portrait A4. Split it into several diagrams of about 5 nodes.`,
+          `Diagram ${file} has ${count} ${kind === 'er' ? 'entities' : 'nodes'} (recommended maximum ${max}): it is unreadable on portrait A4. Split it into several diagrams (aim for 5 to 6 nodes, never more than ${max}).`,
         missingLogo: (logoPath, configFile = 'handover.config.yaml') =>
           `Configured logo does not exist: "${logoPath}". Check brand.logo in ${configFile}.`,
         tableMissingCaption: () =>
@@ -2389,10 +2420,6 @@ Comandos:
       markerTitle: (marker) => `Unresolved marker: ${marker}`,
       docLine: (docTitle, line) => `${docTitle}, line ${line}`,
       lineOnly: (line) => `line ${line}`,
-      depsNoAssertionTitle: (count) =>
-        count === 1
-          ? 'Review 1 dependency with no declared license'
-          : `Review ${count} dependencies with no declared license`,
       groupedOccurrences: (count) => `${count} in this folio`,
       reviewConflict: 'review.yaml changed since you read it. Reload and try again.',
       reviewNotFound: (id) => `Review item "${id}" was not found in review.yaml.`,
@@ -2590,6 +2617,10 @@ Comandos:
       newCustomProblems: (problems) =>
         `Cannot create the custom document:\n${problems.map((p) => `  - ${p}`).join('\n')}\nUsage: handover new personalizado --id <id> --title "<title>" --code <CODE>`,
       newCustomIdExists: (id) => `A document with id "${id}" already exists in the manifest.`,
+      newVariantOnlyDeployment: '--variant only applies to manual-despliegue.',
+      newVariantInvalid: (variant, valid) => `Unknown variant: "${variant}". Valid: ${valid.join(', ')}.`,
+      newVariantWritten: (docDir) =>
+        `Nothing changed: ${docDir} already has text of its own (or comes from another template version) and switching variants would delete it. If nothing has to be kept, delete its .md files and run the command again.`,
       newRequiresManifest:
         'The "new" command requires handover.yaml. Run "handover migrate" first.',
       newManifestAdded: (type, manifestPath) =>
@@ -2668,6 +2699,7 @@ Comandos:
 Commands:
   init [--dir docs/handover]                                Create handover.yaml and starter template
   new <type> [--dir docs/handover]                          Create documents/<type>/ and add it to the manifest
+  new manual-despliegue [--variant servidor|movil]           Pick the variant (movil: app with no server of its own)
   new personalizado --id <id> --title <title> --code <CODE> [--chapter-page-break true|false]
                                                             Create a document outside the catalog (training plan, etc.)
   migrate [--dir docs/handover]                             Migrate handover.config.yaml and manual-usuario/ to handover.yaml

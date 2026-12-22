@@ -77,6 +77,8 @@ Copia la carpeta `skills/` dentro del directorio de skills de tu agente. Cada sk
    handover new acta-entrega
    ```
 
+   En una app móvil sin servidor propio, el manual de despliegue sale en su variante móvil (cuentas, clave de firma, compilación, publicación, instalación y reversión). Se elige a mano con `--variant servidor|movil`; solo cambia un manual que nadie ha escrito todavía.
+
 3. **Sincroniza los datos verificables** desde el commit entregado. `sync` vuelve a extraer solo lo que falta o cambió (dependencias, esquema, API y los [hechos del repositorio](#hechos-del-repositorio-y-contexto-para-agentes)), sugiere la configuración de lo que detecta sin configurar (con el fragmento exacto de `handover.yaml`), omite el esquema con aviso solo si has elegido `schema.engine: docker` y Docker no está disponible, y avisa de los resultados de pruebas de otro commit:
 
    ```bash
@@ -231,7 +233,9 @@ El extractor **lista lo que está escrito literalmente y nunca infiere significa
 
 - **Empezar desde cero:** si el repositorio no tiene paquete, la primera pantalla lo crea. Propone nombre, versión y siglas a partir del repositorio, y eliges los documentos.
 - **Entrega:** qué está hecho y qué sigue (escribir, responder, corregir, compilar, probar, firmar), con las mismas reglas que `handover check`, y cada documento con su portada y su descarga en Word y PDF.
-- **Encargo para el agente:** los documentos los escribe tu agente. La interfaz arma el texto con lo que falta escribir, tus respuestas y tus comentarios; lo copias y lo pegas en el agente.
+- **Encargo para el agente:** los documentos los escribe tu agente. La interfaz arma el texto con lo que falta escribir, tus respuestas y tus comentarios; lo copias y lo pegas en el agente. Es uno solo, el mismo en todas las pantallas, y funciona aunque el kit no esté instalado: indica cómo ejecutarlo y dónde leer las skills.
+- **Datos y licencias:** dependencias, tablas y endpoints que faltan describir. Las licencias que no se pudieron leer se deciden una vez por proveedor (`licenses: "com.acme.*"` en `notes/dependencies.yaml`).
+- **Herramientas:** Word o LibreOffice, Chromium, draw.io, adb, Docker y git, con su estado, si esta entrega las necesita y cómo instalarlas. No instala nada.
 - **Por resolver:** los datos que solo tú conoces. Tu respuesta queda en `docs/handover/review.yaml` y pasa a la siguiente pregunta.
 - **Documento:** en **Texto** seleccionas un pasaje y lo comentas (tecla C), o pulsas una pregunta resaltada para responderla. Las banderitas del borde señalan lo que falta (amarillas, tuyas; rojas, del agente) y se recorren con la tecla N. En **PDF** ves el archivo que recibirá el cliente.
 - **Capturas y diagramas:** visor con zoom, pantalla completa, dónde aparece cada imagen, la fuente del diagrama y un campo para pedir un cambio.
@@ -454,7 +458,7 @@ Otras opciones del formato Markdown: un procedimiento de solo lectura se marca c
 
 ### Guías para agentes (`handover guide`)
 
-Las skills solo llevan lo que toda ejecución necesita (reglas, orden, comandos de la ruta principal, listas de «nunca»). El detalle de los casos poco frecuentes (stacks que no son Node y generadores de SBOM, motores de esquema, sintaxis de recetas de capturas, diagramas, protocolo de `review.yaml`, qué revisa `check --layout`…) vive en `guide/<tema>.md`, dentro del paquete, y el agente lo lee solo cuando le toca:
+Las skills solo llevan lo que toda ejecución necesita (reglas, orden, comandos de la ruta principal, listas de «nunca»). El detalle de los casos poco frecuentes (stacks que no son Node y generadores de SBOM, motores de esquema, sintaxis de recetas de capturas, diagramas, formato de `findings.yaml`, protocolo de `review.yaml`, qué revisa `check --layout`…) vive en `guide/<tema>.md`, dentro del paquete, y el agente lo lee solo cuando le toca:
 
 ```bash
 handover guide            # lista los temas con una línea de descripción

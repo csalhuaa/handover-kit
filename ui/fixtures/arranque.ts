@@ -20,6 +20,7 @@ export const arranque = (hasPackage: boolean): SetupResponse => ({
   repo: { name: 'appexplorer', isGit: true, branch: 'main', commit: '55dc362b70e0c4a1d9e83f7a6b2c14d05e9f8a31', dirty: false },
   suggested: { name: 'AppExplorer', version: '2.0', prefix: 'APP' },
   documents: CATALOGO.map(([type, title, code, recommended]) => ({ type, title, code, recommended, exists: hasPackage && state.folios.some((f) => f.type === type) })),
+  kit: { version: '2.12.0', command: 'handover', onPath: true, skillsDir: 'C:/kit/skills' },
 });
 
 /** Un PDF mínimo y válido de tres páginas A4. */

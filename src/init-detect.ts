@@ -279,3 +279,46 @@ export function buildInitManifest(template: string, facts: RepoFacts): string {
   );
   return out;
 }
+
+const SERVER_PACKAGES = ['express', 'fastify', 'koa', 'hono', '@nestjs/core', '@hapi/hapi', 'next', 'nuxt', '@sveltejs/kit', '@remix-run/node'];
+const SKIPPED_DIRS = new Set(['node_modules', 'build', 'dist', 'target', 'out', 'vendor', 'docs', 'test', 'tests', 'examples']);
+
+/** File paths relative to the repository, down to three folders (`android/app/build.gradle`). */
+function repoFiles(dir: string, prefix = '', depth = 0): string[] {
+  let entries: fs.Dirent[];
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  return entries.flatMap((e) => {
+    if (e.isFile()) return [`${prefix}${e.name}`];
+    if (!e.isDirectory() || depth >= 2 || e.name.startsWith('.') || SKIPPED_DIRS.has(e.name)) return [];
+    return repoFiles(path.join(dir, e.name), `${prefix}${e.name}/`, depth + 1);
+  });
+}
+
+/**
+ * Which deployment manual fits: 'movil' for a mobile app (app.android, or an Android application module) with no
+ * server of its own in the repository (compose file, Dockerfile or web framework).
+ */
+export function detectDeploymentVariant(repoDir: string, androidConfigured = false): 'servidor' | 'movil' {
+  const files = repoFiles(repoDir);
+  const read = (rel: string): string => readText(path.join(repoDir, rel)) ?? '';
+  const android =
+    androidConfigured ||
+    files.some((f) => /(^|\/)build\.gradle(\.kts)?$/.test(f) && /com\.android\.application|android\.application\b/.test(read(f).replace(/^.*\bapply\s+false\b.*$/gm, '')));
+  if (!android) return 'servidor';
+  const server = files.some((f) => {
+    const name = f.slice(f.lastIndexOf('/') + 1);
+    if (/^((docker-)?compose(\.[\w-]+)?\.ya?ml|Dockerfile|manage\.py)$/.test(name)) return true;
+    if (name !== 'package.json') return false;
+    try {
+      const deps = (JSON.parse(read(f)) as { dependencies?: Record<string, string> }).dependencies ?? {};
+      return SERVER_PACKAGES.some((p) => p in deps);
+    } catch {
+      return false;
+    }
+  });
+  return server ? 'servidor' : 'movil';
+}

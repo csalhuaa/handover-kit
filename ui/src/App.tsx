@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'preact/hooks';
 import type { SetupResponse } from '../../src/ui/contract';
-import { getSetup } from './api';
+import { getSetup, getTools } from './api';
 import { Buscador } from './buscador';
 import { Consola } from './consola';
 import { DatosCtx, useCargaDatos } from './datos';
@@ -14,15 +14,17 @@ import { Datos } from './vistas/Datos';
 import { Evidencia } from './vistas/Evidencia';
 import { Expediente } from './vistas/Expediente';
 import { Hallazgos } from './vistas/Hallazgos';
+import { Herramientas, HerramientasCtx } from './vistas/Herramientas';
 import { Inicio } from './vistas/Inicio';
 import { Mesa } from './vistas/Mesa';
 
-const VISTAS = { mesa: Mesa, bandeja: Bandeja, hallazgos: Hallazgos, datos: Datos, evidencia: Evidencia, acta: Acta, expediente: Expediente };
+const VISTAS = { mesa: Mesa, bandeja: Bandeja, hallazgos: Hallazgos, datos: Datos, evidencia: Evidencia, acta: Acta, expediente: Expediente, herramientas: Herramientas };
 
 function Taller({ setup }: { setup: SetupResponse }) {
   const datos = useCargaDatos(setup);
   const { vista, params } = useRuta();
   const [buscando, setBuscando] = useState(false);
+  const herramientas = useRecurso(() => getTools(), ['state', 'data']);
   const folio = datos.state?.folios.find((f) => f.type === (params.get('doc') ?? datos.state?.folios[0]?.type));
   const nombre = vista === 'expediente' ? (folio?.title ?? 'Documento') : (SECCIONES.find((s) => s.vista === vista)?.nombre ?? 'Entrega');
   const producto = datos.state ? `, ${datos.state.product.name} v${datos.state.product.version}` : '';
@@ -44,6 +46,7 @@ function Taller({ setup }: { setup: SetupResponse }) {
 
   return (
     <DatosCtx.Provider value={datos}>
+      <HerramientasCtx.Provider value={herramientas}>
       <button class="saltar" type="button" onClick={() => document.getElementById('contenido')?.focus()}>Saltar al contenido</button>
       <div class="app">
         <Lateral vista={vista} alBuscar={() => setBuscando(true)} />
@@ -51,6 +54,7 @@ function Taller({ setup }: { setup: SetupResponse }) {
       </div>
       <Consola />
       {buscando && <Buscador alCerrar={() => setBuscando(false)} />}
+      </HerramientasCtx.Provider>
     </DatosCtx.Provider>
   );
 }

@@ -119,7 +119,11 @@ Tabla: Política de respaldos y retención
 
 **Si algo falla:** Revise el estado del temporizador y el registro de errores del servicio programado; confirme que el usuario ejecutor tiene permisos sobre Docker y el directorio destino.
 
-### 8.4 Restaurar un respaldo (procedimiento probado)
+### 8.4 Restaurar un respaldo
+
+<!-- guía: Diga en el texto cuándo y sobre qué entorno se probó esta restauración. Si no se probó, márquela como verificación pendiente o dígalo como limitación; no la describa como probada. -->
+
+Prueba de esta restauración: <Fecha, entorno y resultado de la prueba, o la razón por la que no se probó>.
 
 > **Atención:** La restauración reemplaza los datos actuales por los del respaldo seleccionado. Cualquier registro creado después de esa copia se perderá. Tome una copia del estado actual antes de restaurar si el sistema todavía responde.
 

@@ -9,40 +9,12 @@ import { readGitInfo, sameCodeTree } from '../../git.js';
 import type { LoadedPackage, ResolvedDocument } from '../../manifest.js';
 import { listRecipeShots } from '../../recapture/run.js';
 import { loadAllResults } from '../../results.js';
-import { resolveTemplateDir } from '../../scaffold.js';
+import { looksLikeTemplate } from '../../scaffold.js';
 import type { FolioInfo, Freshness, InboxResponse, SealState, StateResponse } from '../contract.js';
 import { builtDocumentFiles } from './asset.js';
 
-function readMarkdownSet(dir: string): Map<string, string> {
-  const files = new Map<string, string>();
-  try {
-    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-      if (!entry.isFile() || !entry.name.toLowerCase().endsWith('.md')) continue;
-      files.set(entry.name, fs.readFileSync(path.join(dir, entry.name), 'utf8').replace(/\r\n?/g, '\n'));
-    }
-  } catch {
-    // A missing folder has no markdown.
-  }
-  return files;
-}
-
-const TEMPLATE_SHARE = 0.85;
-
-/**
- * 'template' while almost every line is still one of the kit template (or there are no files yet). Not an exact
- * comparison: a document created with an older version of the kit, or with a word changed, is not written either.
- */
-function documentContent(doc: ResolvedDocument): FolioInfo['content'] {
-  const own = readMarkdownSet(doc.dir);
-  if (own.size === 0) return 'template';
-  const template = readMarkdownSet(resolveTemplateDir(doc.custom ? 'personalizado' : doc.type));
-  const linesOf = (files: Map<string, string>) =>
-    [...files.values()].flatMap((text) => text.split('\n')).map((line) => line.trim()).filter((line) => line !== '');
-  const known = new Set(linesOf(template));
-  const lines = linesOf(own);
-  const shared = lines.filter((line) => known.has(line)).length;
-  return shared >= known.size * TEMPLATE_SHARE && shared >= lines.length * TEMPLATE_SHARE ? 'template' : 'written';
-}
+const documentContent = (doc: ResolvedDocument): FolioInfo['content'] =>
+  looksLikeTemplate(doc.dir, doc.custom ? 'personalizado' : doc.type) ? 'template' : 'written';
 
 /** Length of each markdown file, in reading order. */
 function documentSources(doc: ResolvedDocument): FolioInfo['sources'] {

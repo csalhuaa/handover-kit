@@ -1,7 +1,7 @@
 import { Fragment } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
-import type { DataPage, DependencyRow, EndpointRow, NotesKind, TableRow } from '../../../src/ui/contract';
-import { ApiFailure, getData, patchNotes } from '../api';
+import type { DataPage, DependencyRow, EndpointRow, LicenseGroup, NotesKind, TableRow } from '../../../src/ui/contract';
+import { ApiFailure, getData, patchLicense, patchNotes } from '../api';
 import { plural } from '../format';
 import { useLista } from '../lista';
 import { Panel } from '../panel';
@@ -27,6 +27,9 @@ const TIPOS: Tipo[] = [
   { kind: 'api', prefijo: 'a', titulo: 'API', campo: 'summary', etiquetaCampo: 'Resumen', ayudaCampo: 'Qué hace este endpoint, en una frase.', archivo: 'notes/api.yaml' },
 ];
 
+/** El título dentro de una frase; las siglas no pasan a minúsculas. */
+const enFrase = (t: Tipo): string => (t.kind === 'api' ? t.titulo : t.titulo.toLowerCase());
+
 const textoDe = (kind: NotesKind, f: Fila): string | null => (kind === 'dependencies' ? (f as DependencyRow).purpose : kind === 'schema' ? (f as TableRow).description : (f as EndpointRow).summary);
 
 type Atencion = 'sin-licencia' | 'sin-texto' | null;
@@ -35,7 +38,8 @@ type Atencion = 'sin-licencia' | 'sin-texto' | null;
 export function atencionDe(kind: NotesKind, f: Fila): Atencion {
   if (kind === 'dependencies') {
     const d = f as DependencyRow;
-    if (d.noassertion) return 'sin-licencia';
+    // Las de desarrollo no se entregan: `handover check` tampoco las reclama.
+    if (d.noassertion && d.scope === 'prod') return 'sin-licencia';
     return d.scope === 'prod' && d.direct && !d.purpose ? 'sin-texto' : null;
   }
   return textoDe(kind, f) ? null : 'sin-texto';
@@ -47,9 +51,11 @@ function Celdas({ kind, f }: { kind: NotesKind; f: Fila }) {
     return (
       <>
         <span class="c-nombre"><code class="nom" title={d.name}>{d.name}</code><code class="version">{d.version}</code></span>
-        <span class={`c-lic ${d.noassertion ? 'mal' : ''}`}>{d.noassertion ? 'Sin licencia' : d.license ?? 'Sin dato'}</span>
+        <span class={`c-lic ${d.noassertion && d.scope === 'prod' ? 'aviso-ocre' : ''}`}>{d.noassertion ? 'Licencia por identificar' : d.license ?? 'Sin dato'}</span>
         <span class="c-corta">{d.scope === 'prod' ? 'Producción' : 'Desarrollo'}</span>
-        <span class="c-texto">{d.purpose ?? <em>Sin propósito</em>}</span>
+        <span class="c-texto">
+          {d.purpose ?? (d.direct && d.scope === 'prod' ? <em>Sin propósito</em> : <em class="callado">{d.direct ? 'No hace falta' : 'Viene con otra dependencia'}</em>)}
+        </span>
       </>
     );
   }
@@ -80,6 +86,89 @@ const CABECERA: Record<NotesKind, [string, string, string, string]> = {
   schema: ['Tabla', 'Grupo', 'Columnas', 'Descripción'],
   api: ['Endpoint', 'Etiqueta', '', 'Resumen'],
 };
+
+interface FormLicenciaProps {
+  /** Claves de `licenses` que se escriben (dos cuando un proveedor Maven usa dos formas de nombre). */
+  claves: string[];
+  id: string;
+  boton: string;
+  etag: string | null;
+  alGuardar: () => void;
+  alRecargar: () => void;
+}
+
+/** Registra una licencia comprobada y dónde se comprobó. */
+function FormLicencia({ claves, id, boton, etag, alGuardar, alRecargar }: FormLicenciaProps) {
+  const [licencia, setLicencia] = useState('');
+  const [fuente, setFuente] = useState('');
+  const [guardando, setGuardando] = useState(false);
+  const [aviso, setAviso] = useState<string | null>(null);
+
+  const guardar = async (ev: Event): Promise<void> => {
+    ev.preventDefault();
+    setGuardando(true);
+    setAviso(null);
+    try {
+      let actual = etag;
+      for (const key of claves) {
+        actual = (await patchLicense(actual, { key, license: licencia.trim(), source: fuente.trim() })).etag;
+      }
+      alGuardar();
+    } catch (e) {
+      if (e instanceof ApiFailure && e.status === 409) {
+        setAviso('notes/dependencies.yaml cambió mientras escribías. No se guardó: vuelve a pulsar el botón.');
+        alRecargar();
+      } else setAviso(e instanceof ApiFailure ? e.message : 'No se guardó la licencia. Vuelve a intentarlo.');
+    } finally {
+      setGuardando(false);
+    }
+  };
+
+  return (
+    <form class="editor form-licencia" onSubmit={guardar}>
+      <div>
+        <label for={`${id}-licencia`}>Licencia</label>
+        <input id={`${id}-licencia`} value={licencia} autocomplete="off" onInput={(e) => { setLicencia(e.currentTarget.value); setAviso(null); }} />
+      </div>
+      <div>
+        <label for={`${id}-fuente`}>Dónde lo comprobaste (dirección web)</label>
+        <input id={`${id}-fuente`} inputMode="url" value={fuente} autocomplete="off" onInput={(e) => { setFuente(e.currentTarget.value); setAviso(null); }} />
+      </div>
+      <button class="boton" type="submit" disabled={guardando || !licencia.trim() || !fuente.trim()}>{guardando ? 'Guardando' : boton}</button>
+      {aviso && <p class="ayuda aviso-error" role="alert">{aviso}</p>}
+    </form>
+  );
+}
+
+/** Una decisión por proveedor para las licencias que la herramienta no pudo leer. */
+function Proveedores({ grupos, etag, alGuardar, alRecargar }: { grupos: LicenseGroup[]; etag: string | null; alGuardar: (g: LicenseGroup) => void; alRecargar: () => void }) {
+  return (
+    <div class="proveedores">
+      <h3>Licencias por identificar</h3>
+      <p class="ayuda">No significa que el producto esté mal ni que estos paquetes no tengan licencia: la herramienta no pudo leerla. El agente la busca en la página oficial de cada proveedor como parte del encargo; si ya la conoces, regístrala aquí.</p>
+      <ul>
+        {grupos.map((g) => (
+          <li key={g.vendor}>
+            <h4>{g.vendor}</h4>
+            <p>{resumenProveedor(g)}</p>
+            <details>
+              <summary>Ver {g.count === 1 ? 'el paquete' : 'los paquetes'}</summary>
+              <ul>{g.packages.map((p) => <li key={p}><code>{p}</code></li>)}</ul>
+            </details>
+            <FormLicencia claves={g.patterns} id={`lic-${g.vendor}`} boton={g.count === 1 ? 'Guardar' : `Guardar para los ${g.count}`} etag={etag} alGuardar={() => alGuardar(g)} alRecargar={alRecargar} />
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function resumenProveedor(g: LicenseGroup): string {
+  if (g.count === 1) return g.direct ? '1 paquete, que el producto usa directamente.' : '1 paquete, que viene con otra dependencia.';
+  if (g.direct === 0) return `${g.count} paquetes; todos vienen con otras dependencias.`;
+  if (g.direct === g.count) return `${g.count} paquetes; el producto los usa todos directamente.`;
+  return `${g.count} paquetes; el producto usa ${g.direct} directamente y los demás vienen con ellos.`;
+}
 
 interface EditorProps {
   tipo: Tipo;
@@ -149,7 +238,7 @@ function Editor({ tipo, fila, etag, alGuardar, alRecargar }: EditorProps) {
   );
 }
 
-function NotaFila({ tipo, fila, etag, alGuardar, alRecargar }: EditorProps) {
+function NotaFila({ tipo, fila, etag, alGuardar, alRecargar, alGuardarLicencia }: EditorProps & { alGuardarLicencia: (nombre: string) => void }) {
   const at = atencionDe(tipo.kind, fila);
   return (
     <div class="detalle">
@@ -162,11 +251,12 @@ function NotaFila({ tipo, fila, etag, alGuardar, alRecargar }: EditorProps) {
             <p class="texto-margen">
               <code>{d.name}</code> <code>{d.version}</code>, {d.scope === 'prod' ? 'de producción' : 'de desarrollo'}, {d.direct ? 'directa' : 'transitiva'}{d.ecosystem ? `, ${d.ecosystem}` : ''}.
             </p>
-            <p class={`texto-margen ${d.noassertion ? 'mal' : ''}`}>Licencia: {d.noassertion ? 'no se pudo leer (NOASSERTION)' : d.license ?? 'sin dato'}.</p>
+            <p class="texto-margen">Licencia: {d.noassertion ? 'por identificar, la herramienta no pudo leerla' : d.license ?? 'sin dato'}.</p>
             {d.noassertion && (
-              <p class="ayuda">
-                Regístrala a mano en <code>notes/dependencies.yaml</code>, bajo <code>licenses</code>, con la clave <code>{d.name}@{d.version}</code> y el identificador SPDX como valor, por ejemplo <code>MIT</code>.
-              </p>
+              <>
+                <p class="ayuda">Si la comprobaste en la fuente oficial, regístrala para esta versión. Se guarda en <code>notes/dependencies.yaml</code>, bajo <code>licenses</code>.</p>
+                <FormLicencia key={`${d.name}@${d.version}`} claves={[`${d.name}@${d.version}`]} id="lic-fila" boton="Guardar la licencia" etag={etag} alGuardar={() => alGuardarLicencia(d.name)} alRecargar={alRecargar} />
+              </>
             )}
           </>
         );
@@ -233,8 +323,19 @@ export function Datos() {
         recursos[t.kind].recargar();
       }}
       alRecargar={recursos[t.kind].recargar}
+      alGuardarLicencia={licenciaGuardada}
     />
   );
+  const licenciaGuardada = (de: string): void => {
+    setGuardado(`Guardado: licencia de ${de}. Quedó en notes/dependencies.yaml.`);
+    deps.recargar();
+  };
+  // Cada proveedor cuenta como un pendiente, no sus paquetes uno por uno.
+  const grupos = todas ? [] : (deps.datos?.licenseGroups ?? []);
+  const total = (kind: NotesKind): number | undefined => {
+    const n = recursos[kind].datos?.total;
+    return n === undefined ? undefined : n + (kind === 'dependencies' ? grupos.length : 0);
+  };
   const tipo = (t: Tipo): string => t.etiquetaCampo.toLowerCase();
 
   const filtrar = (ver: string): void => {
@@ -254,13 +355,13 @@ export function Datos() {
         <div class="hoja-int ancha">
           <ErrorLectura error={error} alReintentar={reintentar} />
           <Encabezado titulo="Datos y licencias">
-            <p class="explica" aria-live="polite">{cargando ? 'Leyendo la entrega…' : todas ? 'Se muestran todas las filas.' : 'Se muestran las filas que necesitan atención: sin licencia, sin propósito, sin describir.'}</p>
+            <p class="explica" aria-live="polite">{cargando ? 'Leyendo la entrega…' : todas ? 'Se muestran todas las filas.' : 'Se muestra lo que necesita atención: licencias por identificar, propósitos y descripciones que faltan.'}</p>
           </Encabezado>
 
           <nav class="indice-hoja" aria-label="Secciones de esta hoja">
             {TIPOS.map((t) => (
               <button key={t.kind} type="button" class="enlace" onClick={() => irASeccion(`dt-${t.kind}`)}>
-                {t.titulo} <span class="cuenta">{recursos[t.kind].datos?.total ?? '…'}</span>
+                {t.titulo} <span class="cuenta">{total(t.kind) ?? '…'}</span>
               </button>
             ))}
           </nav>
@@ -286,18 +387,22 @@ export function Datos() {
             const r = recursos[t.kind];
             const lista = filas(t);
             const cab = CABECERA[t.kind];
+            const proveedores = t.kind === 'dependencies' ? grupos : [];
             return (
               <section class="grupo" key={t.kind} aria-labelledby={`dt-${t.kind}`}>
-                <h2 id={`dt-${t.kind}`} tabIndex={-1}>{t.titulo}<span class="cuenta">{r.datos?.total ?? ''}</span></h2>
+                <h2 id={`dt-${t.kind}`} tabIndex={-1}>{t.titulo}<span class="cuenta">{total(t.kind) ?? ''}</span></h2>
+                {proveedores.length > 0 && <Proveedores grupos={proveedores} etag={r.datos?.notesEtag ?? null} alGuardar={(g) => licenciaGuardada(g.vendor)} alRecargar={r.recargar} />}
                 {r.datos && lista.length === 0 ? (
+                  proveedores.length > 0 ? null : (
                   <div class="vacio sin-relleno">
                     <p>
-                      {q ? `Ninguna fila de ${t.titulo.toLowerCase()} coincide con «${q}». Cambia el texto o quítalo.`
-                        : todas ? `No hay filas de ${t.titulo.toLowerCase()}. Se llenan al extraer los datos del repositorio con handover extract.`
-                        : `Nada de ${t.titulo.toLowerCase()} necesita atención. Elige «Todas» para ver el resto.`}
+                      {q ? `Ninguna fila de ${enFrase(t)} coincide con «${q}». Cambia el texto o quítalo.`
+                        : todas ? `No hay filas de ${enFrase(t)}. Se llenan al extraer los datos del repositorio con handover extract.`
+                        : `Nada de ${enFrase(t)} necesita atención. Elige «Todas» para ver el resto.`}
                     </p>
                     {!todas && <button class="boton sec" type="button" onClick={() => filtrar('todas')}>Ver todas las filas</button>}
                   </div>
+                  )
                 ) : (
                   <>
                     <div class="fila-dato cab" aria-hidden="true">
@@ -312,7 +417,7 @@ export function Datos() {
                           <Fragment key={f.key}>
                             <li class={`fila fila-dato ${at ? 'atencion' : ''}`} {...sel.fila(id)}>
                               <Celdas kind={t.kind} f={f} />
-                              {at && <span class="sr">{at === 'sin-licencia' ? 'Necesita atención: sin licencia' : 'Necesita atención: falta el texto'}</span>}
+                              {at && <span class="sr">{at === 'sin-licencia' ? 'Necesita atención: licencia por identificar' : 'Necesita atención: falta el texto'}</span>}
                             </li>
                             {sel.angosto && elegido && <li role="none" class="detalle-en-fila">{nota(t, f)}</li>}
                           </Fragment>

@@ -4,7 +4,7 @@ import { ApiFailure, getFile, postReview } from './api';
 import { comando } from './acciones';
 import { BotonAccion } from './consola';
 import { useDatos } from './datos';
-import { rutaCorta } from './format';
+import { rutaCorta, tituloPendiente } from './format';
 import { CampoNota } from './globo';
 import { irA } from './router';
 import { conMarcas } from './vistas/comunes';
@@ -70,7 +70,7 @@ export function DetallePendiente({ item, alResolver }: { item: InboxItem; alReso
   return (
     <div class="detalle">
       <p class={`dueno ${item.owner}`}>{DUENO[item.owner]}</p>
-      <h2>{conMarcas(item.title)}</h2>
+      <h2>{conMarcas(tituloPendiente(item))}</h2>
       {item.detail && <p>{item.detail}</p>}
       {item.places && <p class="ayuda">La misma respuesta sirve para {item.places.length} lugares: {[...new Set(item.places.map((p) => state?.folios.find((f) => f.type === p.document)?.title ?? 'el paquete'))].join(', ')}.</p>}
 

@@ -4,13 +4,13 @@ description: Diagrams in documents: Mermaid (.mmd) and draw.io (.drawio) sources
 
 # Diagrams
 
-Prefer `flowchart LR` with about 5 nodes per diagram: 7 or 8 nodes are already unreadable on portrait A4, and a tall `flowchart TD` takes a full page. Split bigger flows into several diagrams. `handover lint` warns (`diagram-too-dense`) when a flowchart has more than 8 nodes or an ER diagram more than 6 entities.
+Prefer `flowchart LR` and aim for 5 to 6 nodes per diagram, never more than 8 (more is unreadable on portrait A4); a tall `flowchart TD` takes a full page. Split bigger flows into several diagrams. `handover lint` warns (`diagram-too-dense`) when a flowchart has more than 8 nodes or an ER diagram more than 6 entities.
 
 For the deployment manual: a deployment diagram (hosts, containers, ports, networks, external services) belongs in draw.io; the release and rollback procedure, the startup order and the backup flow belong in Mermaid.
 
 A diagram source lives next to the document (`documents/<type>/diagramas/<name>.mmd` or `.drawio`) and is referenced like an image: `![Deployment architecture](diagramas/arquitectura.drawio)`. `handover build` renders it to `<name>.<ext>.png` plus a `.png.json` sidecar with the hash of the source; a PNG whose hash matches is reused, so people without the tools can still build. Always run `handover diagrams` after writing or changing one, look at the PNG, and **commit the PNG and the `.png.json`** together with the source.
 
-- **Mermaid (`.mmd`)** for flows, sequences, states and entity-relationship diagrams. Text only, renders anywhere the kit runs (Playwright Chromium). Keep to about 5 nodes per diagram; split bigger ones. Start with `flowchart LR` or `flowchart TD`, `sequenceDiagram`, `stateDiagram-v2` or `erDiagram`. Quote labels that contain parentheses or punctuation (`A["Cola (Redis)"]`). Do not set colors or fonts: the theme comes from the brand.
+- **Mermaid (`.mmd`)** for flows, sequences, states and entity-relationship diagrams. Text only, renders anywhere the kit runs (Playwright Chromium). Aim for 5 to 6 nodes per diagram, never more than 8; split bigger ones. Start with `flowchart LR` or `flowchart TD`, `sequenceDiagram`, `stateDiagram-v2` or `erDiagram`. Quote labels that contain parentheses or punctuation (`A["Cola (Redis)"]`). Do not set colors or fonts: the theme comes from the brand.
 - **draw.io (`.drawio`)** for architecture and deployment diagrams that need cloud icons or free layout. Rendering needs draw.io desktop on the machine (`handover doctor` tells); without it the build uses the committed PNG and `check` flags it when stale.
 
 A `.drawio` file is mxGraph XML. Minimal valid skeleton (ids `0` and `1` are mandatory; every shape has `vertex="1"`, every arrow `edge="1"` with `source` and `target`):

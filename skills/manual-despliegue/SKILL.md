@@ -7,7 +7,7 @@ description: Escribe y verifica el manual de despliegue y operación de un siste
 
 A deployment manual is only worth something if its commands work. You write it from the repository and you **run every procedure you document** on a disposable copy of the delivered commit. What you could not run is marked as such, with the reason; it is never presented as tested.
 
-Part of the delivery package (skill `entrega`): shared data comes from `docs/handover/handover.yaml`; defects you find go to `findings.yaml`.
+Part of the delivery package (skill `entrega`): shared data comes from `docs/handover/handover.yaml`; defects you find go to `findings.yaml` (format: `handover guide findings`).
 
 ## 1. Prepare
 
@@ -15,6 +15,8 @@ Part of the delivery package (skill `entrega`): shared data comes from `docs/han
 2. Run `handover context` (or reuse the one from `entrega`) as the starting index (an index, not a substitute for reading the code).
 3. Read the facts from the repository, not from memory or old docs: compose files, Dockerfiles, `.env.example` and the code's environment validation, migrations, CI/CD, backup and maintenance scripts, README. Old documentation is a hint to check, never a source.
 4. Ask the user only what the repository cannot tell: target platform, domain names, who operates the system after delivery, backup retention and location.
+
+**Mobile app without a server:** `new` creates the mobile variant (override: `--variant servidor|movil`). If an unwritten manual has the wrong one, recreate it with the override before writing. What to verify for an APK: `handover guide deployment`.
 
 ## 2. Verify on a disposable copy
 
@@ -26,7 +28,7 @@ Work on a clean clone of the delivered commit (`git worktree` or fresh clone; ne
 - **Build from a complete checkout.** A sparse clone breaks image builds; that is your copy's problem. Do not record it as a defect.
 - **Generate throwaway secrets** (`openssl rand -hex 32`) and never print them in reports or documents.
 
-Check at least required variables, variable table vs code, first deployment, initial setup, health checks, backup **and restore** (a backup without a tested restore is not verified), update and rollback, TLS, scripts, and keep the evidence (command and key output line) for the verification report. The checklist, what you can verify without Docker, and what cannot be verified locally (write `[por verificar: <what is missing>]`): `handover guide deployment`. Everything you did not execute stays marked that way. Record risks found by reading, and defects confirmed by running (`verified: { date, method }`), in `findings.yaml`.
+Check at least required variables, variable table vs code, first deployment, initial setup, health checks, backup **and restore** (a backup without a tested restore is not verified), update and rollback, TLS, scripts, and keep the evidence (command and key output line) for the verification report. The checklist, what you can verify without Docker, and what cannot be verified locally (write `[por verificar: <what is missing>]`): `handover guide deployment`. Everything you did not execute is marked as `handover guide markers` says. Record risks found by reading, and defects confirmed by running (`verified: { date, method }`), in `findings.yaml`.
 
 ## 3. Write
 

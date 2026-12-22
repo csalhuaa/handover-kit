@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'preact/hooks';
+import { useContext, useEffect, useState } from 'preact/hooks';
 import { compilar } from './acciones';
 import { BotonAccion } from './consola';
 import { useDatos } from './datos';
@@ -8,6 +8,7 @@ import { MOVIL, useMedia } from './lista';
 import { useAncho } from './panel';
 import { aplicarTema, usePreferencia, type Tema } from './preferencias';
 import { irA, useRuta, type Vista } from './router';
+import { faltanNecesarias, HerramientasCtx } from './vistas/Herramientas';
 
 export const SECCIONES: Array<{ vista: Vista; nombre: string; icono: NombreIcono }> = [
   { vista: 'mesa', nombre: 'Entrega', icono: 'entrega' },
@@ -16,6 +17,7 @@ export const SECCIONES: Array<{ vista: Vista; nombre: string; icono: NombreIcono
   { vista: 'datos', nombre: 'Datos y licencias', icono: 'datos' },
   { vista: 'evidencia', nombre: 'Capturas y diagramas', icono: 'imagenes' },
   { vista: 'acta', nombre: 'Aceptación', icono: 'aceptar' },
+  { vista: 'herramientas', nombre: 'Herramientas', icono: 'herramientas' },
 ];
 
 
@@ -30,7 +32,8 @@ export function Lateral({ vista, alBuscar }: { vista: Vista; alBuscar: () => voi
   const docActual = vista === 'expediente' ? (params.get('doc') ?? state?.folios[0]?.type) : null;
   const mini = !movil && plegada;
   const de = (doc: string, owner: 'human' | 'agent'): number => items.filter((i) => i.document === doc && i.owner === owner && !i.reviewId).length;
-  const cuentas: Partial<Record<Vista, number>> = { bandeja: items.filter((i) => i.owner === 'human' && !i.reviewId).length, hallazgos: state?.counts.findingsOpen };
+  const herramientas = useContext(HerramientasCtx);
+  const cuentas: Partial<Record<Vista, number>> = { bandeja: items.filter((i) => i.owner === 'human' && !i.reviewId).length, hallazgos: state?.counts.findingsOpen, herramientas: faltanNecesarias(herramientas.datos) };
 
   const sistemaOscuro = useMedia('(prefers-color-scheme: dark)');
   const oscuro = tema === 'sistema' ? sistemaOscuro : tema === 'oscuro';

@@ -29,7 +29,8 @@ Todas las respuestas son JSON. Los tipos están en `src/ui/contract.ts`, compart
 
 | Método y ruta | Devuelve o hace |
 |---|---|
-| `GET /api/setup` | Si hay paquete, datos del repositorio, valores sugeridos y catálogo de documentos |
+| `GET /api/setup` | Si hay paquete, datos del repositorio, valores sugeridos, catálogo de documentos y cómo ejecutar el kit (`kit`) |
+| `GET /api/tools` | Herramientas externas (las comprobaciones de `handover doctor`), si esta entrega las necesita y cómo instalarlas; `?refresh=1` vuelve a comprobar. Nunca instala |
 | `POST /api/setup` | Crea el paquete con nombre, versión, cliente, siglas y documentos (409 si ya existe) |
 | `GET /api/documents/:tipo` | Documento resuelto en HTML, índice, avisos, vigencia y enlaces al Word y al PDF. La vigencia sale de la revisión en caché |
 | `GET /api/asset?path=&download=1` | Imagen, PDF o Word del paquete. El Word siempre se descarga |

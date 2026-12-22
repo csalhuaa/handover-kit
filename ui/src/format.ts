@@ -58,3 +58,6 @@ export function duracion(ms: number): string {
   if (s < 60) return `${s.toLocaleString('es', { maximumFractionDigits: 1 })} s`;
   return `${Math.floor(s / 60)} min ${Math.round(s % 60)} s`;
 }
+
+/** Lo que falta comprobar llega sin verbo («ruta del SDK…»); con él se entiende fuera del documento. */
+export const tituloPendiente = (i: { rule: string; title: string }): string => (i.rule === 'pending-verification' ? `Comprobar: ${i.title}` : i.title);

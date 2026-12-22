@@ -8,6 +8,7 @@ const TRAZOS = {
   datos: <><path d="M2.5 3.500h11v9h-11z" /><path d="M2.5 6.500h11M6.5 6.500v6" /></>,
   imagenes: <><path d="M2.5 3.500h11v9h-11z" /><path d="m2.5 11 3-3 2.5 2.5 2-2 3.5 3" /></>,
   aceptar: <><path d="M4 2.500h8v11H4z" /><path d="m6 6 .8.8L8.3 5.300M6 10l.8.8 1.5-1.500M10 6.200h.500M10 10.200h.5" /></>,
+  herramientas: <path d="M10.3 2.6a3.4 3.4 0 0 0-4 4.5L2.5 11a1.6 1.6 0 0 0 2.3 2.3l3.9-3.8a3.4 3.4 0 0 0 4.5-4l-2.1 2.1-2.3-.6-.6-2.3z" />,
   buscar: <><circle cx="7" cy="7" r="4.2" /><path d="m10.2 10.2 3.3 3.3" /></>,
   panelIzq: <><path d="M2.5 3h11v10h-11z" /><path d="M6 3v10" /></>,
   panelDer: <><path d="M2.5 3h11v10h-11z" /><path d="M10 3v10" /></>,

@@ -504,7 +504,7 @@ describe('handover ui local server', () => {
     // Long NOASSERTION message gets short friendly title and bounded detail
     const noAssertion = inbox1.items.find((i) => i.rule === 'deps-noassertion');
     expect(noAssertion).toBeDefined();
-    expect(noAssertion?.title).toBe('Revisa 27 dependencias sin licencia declarada');
+    expect(noAssertion?.title).toBe('27 dependencias de 27 proveedores: no se pudo leer su licencia');
     expect((noAssertion?.detail ?? '').length).toBeLessThanOrEqual(200);
 
     // Kit: stale notas-version doc carries an allowlisted action

@@ -23,9 +23,16 @@ For Gradle/Android, Maven, Python, Go, .NET, Rust and so on, generate an SBOM fr
 
 ## 2. Explain
 
-- In `notes/dependencies.yaml`, write the **purpose** of every direct production dependency in a short line ("PostgreSQL driver", "PDF generation"). Take it from where the code uses the package, not from the package's description. Keys may be `name` or `name@version` (use the latter when two versions of the same package are direct dependencies). When the generator could not read a license (`NOASSERTION`, e.g. a POM that could not be downloaded), confirm it from the package source and record it with `licenses: { "group:artifact@version": { license: "Apache-2.0", source: "<url or file>" } }` (key `name` or `name@version`); the tables and `handover check` use it and mark the license as manual.
-- **Licenses that require attention** (strong copyleft and SSPL-1.0 by default; the list is in `dependencies.attention`). The `[[DEPENDENCIAS licencias=A,B,...]]` block of section 4 does not read that setting: it shows only the licenses listed in the block itself, matching the legacy forms too (`GPL-3.0` and `GPL-3.0-only`/`-or-later`, same for GPL-2.0 and AGPL-3.0) and any identifier inside an SPDX expression. If you customize `dependencies.attention`, update the block's list to the same one. For each one: for each one, find how it is used (linked, a separate tool, development only) and write the justification in `exceptions`. If it cannot be justified, record it in `findings.yaml` and tell the user. It is a decision for the client, not for you.
-- **`NOASSERTION` in production:** look for the license in the package's repository, write what you found and where in the notes, and never guess it.
+- In `notes/dependencies.yaml`, write the **purpose** of every direct production dependency in a short line ("PostgreSQL driver", "PDF generation"). Take it from where the code uses the package, not from the package's description. Keys may be `name` or `name@version` (use the latter when two versions of the same package are direct dependencies). When a license could not be read (`NOASSERTION`), see section 2.1.
+- **Licenses that require attention** (strong copyleft and SSPL-1.0 by default; the list is in `dependencies.attention`). The `[[DEPENDENCIAS licencias=A,B,...]]` block of section 4 does not read that setting: it shows only the licenses listed in the block itself, matching the legacy forms too (`GPL-3.0` and `GPL-3.0-only`/`-or-later`, same for GPL-2.0 and AGPL-3.0) and any identifier inside an SPDX expression. If you customize `dependencies.attention`, update the block's list to the same one. For each one: for each one, find how it is used (linked, a separate tool, development only) and write the justification in `exceptions`. If it cannot be justified, record it in `findings.yaml` (`handover guide findings`) and tell the user. It is a decision for the client, not for you.
+
+### 2.1 Licenses that could not be read (`NOASSERTION`)
+
+A pattern for the vendor plus exact or narrower keys for packages with another license: `licenses: { "com.acme.*": { license: "Apache-2.0", source: "<url>" } }` (`@acme/*` for npm scopes). Exact keys (`name@version`, then `name`) win, then the longest pattern. A pattern never replaces a license that was read.
+
+- First try the package's POM in its public repository, without credentials; then the `LICENSE` file of the vendor's repository at that version's tag, or the terms page (`handover guide sbom`). Never guess it.
+- Proprietary terms: `LicenseRef-<Vendor>-<name>`, with the URL.
+- If the terms oblige the client (active account, payment, attribution), record a finding in `findings.yaml`.
 
 ## 3. Write and check
 

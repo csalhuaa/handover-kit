@@ -3,6 +3,9 @@
  * Both sides import these types; change them here first. See docs/ui/ARQUITECTURA.md.
  */
 
+import type { LicenseGroup } from '../vendors.js';
+
+export type { LicenseGroup };
 export type SealState = 'ready' | 'observations' | 'blocked';
 export type Freshness = 'fresh' | 'stale' | 'missing';
 export type DocumentStatus = 'draft' | 'review' | 'final';
@@ -269,6 +272,60 @@ export interface DataPage<T> {
   rows: T[];
   /** sha256 of the notes file the rows' editable fields live in (If-Match for PATCH /api/notes/:kind). */
   notesEtag: string | null;
+  /**
+   * Dependencies only: production packages whose license could not be read, one group per vendor (filtered by `q`,
+   * not paginated). With `attention=1` those packages are not listed again in `rows` for their license.
+   */
+  licenseGroups?: LicenseGroup[];
+}
+
+/**
+ * PATCH /api/notes/dependencies with If-Match, license form: records `licenses[key]`. `key` is a package name,
+ * `name@version` or the pattern of a LicenseGroup; anything else is rejected.
+ */
+export interface LicenseUpdate {
+  key: string;
+  license: string;
+  source: string;
+}
+
+// ---------------------------------------------------------------------------
+// Herramientas
+
+/** 'required' and 'used' are needed by this delivery; 'recommended' improves it; 'unused' plays no part. */
+export type ToolNeed = 'required' | 'used' | 'recommended' | 'unused';
+
+export interface ToolStatus {
+  id: 'kit' | 'node' | 'git' | 'pdf' | 'chromium' | 'drawio' | 'adb' | 'docker';
+  name: string;
+  ready: boolean;
+  /** What the tool is for. */
+  purpose: string;
+  need: ToolNeed;
+  /** Why this delivery needs it, or why it does not. */
+  reason: string;
+  location: string | null;
+  version: string | null;
+  /** How to install it when missing; never run by the server. */
+  install: Array<{ where: string; command: string }>;
+  /** Extra note shown with a missing tool. */
+  hint: string | null;
+}
+
+/** GET /api/tools (`?refresh=1` probes again). */
+export interface ToolsResponse {
+  checkedAt: string;
+  tools: ToolStatus[];
+}
+
+/** How to run the kit on this machine, for the agent brief. */
+export interface KitInfo {
+  version: string;
+  /** `handover` when the same version is on PATH; otherwise `node "<kit>/dist/cli.js"`. */
+  command: string;
+  onPath: boolean;
+  /** Absolute path of the kit's bundled skills, when present. */
+  skillsDir: string | null;
 }
 
 export interface DependencyRow {
@@ -486,6 +543,7 @@ export interface SetupResponse {
   /** Values detected in the repository to prefill the form. */
   suggested: { name: string; version: string; prefix: string };
   documents: SetupDocumentOption[];
+  kit: KitInfo;
 }
 
 /** POST /api/setup: creates the package (like `handover init` + `handover new` per document). 201 with SetupResponse, 409 when it already exists. */

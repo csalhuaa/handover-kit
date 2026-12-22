@@ -2,7 +2,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { API_REL_PATH, extractApi, loadApiData } from './api.js';
-import { DependenciesError, extractDependencies, loadDependenciesData, mostlyUnlicensed, DEPENDENCIES_REL_PATH } from './dependencies.js';
+import { DependenciesError, extractDependencies, loadDependenciesData, mostlyUnlicensed, refreshSbomExports, DEPENDENCIES_REL_PATH } from './dependencies.js';
 import { readGitInfo, sameCodeTree, type GitInfo } from './git.js';
 import { FACTS_REL_PATH } from './facts-types.js';
 import { countUncertain, extractFacts, loadFactsData } from './facts.js';
@@ -263,7 +263,8 @@ export async function runSync(options: SyncOptions): Promise<number> {
   };
 
   // dependencies: safe and cheap, works without configuration.
-  if (selected('dependencies')) {
+  const dependenciesSelected = selected('dependencies');
+  if (dependenciesSelected) {
     const hasData = fs.existsSync(path.join(packageDir, DEPENDENCIES_REL_PATH));
     const lock = existingFile(repoDir, ['pnpm-lock.yaml', 'package-lock.json', 'yarn.lock']);
     const sbomCfg = manifest.dependencies?.sbom;
@@ -315,6 +316,15 @@ export async function runSync(options: SyncOptions): Promise<number> {
           return t.detail(res.data.commit, res.data.dirty);
         },
       );
+    }
+  }
+
+  // Licenses recorded by hand since the last extraction also go into the delivered SBOM files.
+  if (dependenciesSelected) {
+    try {
+      refreshSbomExports(packageDir, manifest.delivery.product, locale);
+    } catch {
+      // unreadable data is reported by the extraction above and by check
     }
   }
 

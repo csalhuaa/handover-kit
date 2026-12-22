@@ -47,6 +47,7 @@ Como las etiquetas adhesivas de «firme aquí», cada cosa por resolver asoma po
 | Datos y licencias | ¿Qué fila falta describir? |
 | Capturas y diagramas | ¿Está vigente, dónde aparece y cómo se genera? |
 | Aceptación | ¿Qué probó el cliente y qué falta para firmar? |
+| Herramientas | ¿Qué falta instalar en este equipo y para qué? |
 
 Un documento que sigue con el texto de la plantilla no genera errores ni preguntas para la persona: se muestra como «Sin escribir» y la acción es copiar el encargo para el agente.
 

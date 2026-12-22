@@ -18,6 +18,7 @@ import {
   summarizeDependencies,
   type DependenciesData,
   type DependenciesNotes,
+  refreshSbomExports,
 } from './dependencies.js';
 import { API_REL_PATH, apiNotesSchema, extractApi, loadApiData, loadApiNotes, type ApiData, type ApiNotes } from './api.js';
 import { extractSchema, loadSchemaData, loadSchemaNotes, SCHEMA_REL_PATH, schemaNotesSchema, type SchemaData, type SchemaNotes } from './schema.js';
@@ -44,9 +45,11 @@ import { readGitInfo } from './git.js';
 import { findGuideTopic, formatGuideList, listGuideTopics } from './guide.js';
 import { runSync as runSyncExtractors, SYNC_EXTRACTORS, type SyncDeps } from './sync.js';
 import { defaultDoctorProbes, formatDoctorReport, runDoctorChecks, type DoctorProbes } from './doctor.js';
-import { scaffoldDocument, scaffoldPackage } from './scaffold.js';
+import { canUseVariant, DEPLOYMENT_VARIANTS, looksLikeTemplate, scaffoldDocument, scaffoldPackage, type DeploymentVariant } from './scaffold.js';
 import { setupRepoDir } from './ui/api/setup.js';
-import { buildInitManifest, detectRepoFacts, type GitProbe } from './init-detect.js';
+import { DEFAULT_DIR, defaultPackageDir } from './package-dir.js';
+export { defaultPackageDir };
+import { buildInitManifest, detectDeploymentVariant, detectRepoFacts, type GitProbe } from './init-detect.js';
 import {
   addDocumentToManifest,
   hasPackageManifest,
@@ -127,28 +130,6 @@ const DEFAULT_IO: CliIo = {
   error: (msg) => console.error(msg),
 };
 
-const DEFAULT_DIR = 'docs/handover';
-
-/**
- * Package directory used when --dir is not given: the nearest folder walking up from the current one that
- * has a handover.yaml itself (running from inside docs/handover) or holds docs/handover/handover.yaml
- * (running from the repository root or a subfolder); `docs/handover` when none is found.
- */
-export function defaultPackageDir(startDir: string = process.cwd()): string {
-  let current = path.resolve(startDir);
-  for (;;) {
-    const candidates = [current, path.join(current, DEFAULT_DIR)];
-    for (const candidate of candidates) {
-      if (fs.existsSync(path.join(candidate, 'handover.yaml'))) {
-        return path.relative(path.resolve(startDir), candidate) || '.';
-      }
-    }
-    const parent = path.dirname(current);
-    if (parent === current) return DEFAULT_DIR;
-    current = parent;
-  }
-}
-
 /** Build metadata injected by tsup (see tsup.config.ts); absent when running from sources. */
 declare const __HANDOVER_BUILD__: { commit?: string; date?: string } | undefined;
 
@@ -176,16 +157,19 @@ function printGroupedIssues(
   warnings: Issue[],
   locale: Locale,
   io: CliIo,
+  document?: string,
 ): void {
   const cli = getStrings(locale).cli;
+  // `build --all` prints several documents in a row: the heading says whose list it is.
+  const of = document ? `${document} · ` : '';
   if (errors.length > 0) {
-    io.error(`${cli.errorsHeading} (${errors.length}):`);
+    io.error(`${of}${cli.errorsHeading} (${errors.length}):`);
     for (const err of errors) {
       io.error(formatIssue(err));
     }
   }
   if (warnings.length > 0) {
-    io.warn(`${cli.warningsHeading} (${warnings.length}):`);
+    io.warn(`${of}${cli.warningsHeading} (${warnings.length}):`);
     for (const warn of warnings) {
       io.warn(formatIssue(warn));
     }
@@ -234,12 +218,14 @@ function parseNewArgs(
   title?: string;
   code?: string;
   chapterPageBreak?: boolean;
+  variant?: string;
 } {
   const cli = getStrings(locale).cli;
   let dir = defaultPackageDir();
   let type: string | undefined;
   let help = false;
   const custom: { id?: string; title?: string; code?: string; chapterPageBreak?: boolean } = {};
+  let variant: string | undefined;
   const customFlags: Record<string, 'id' | 'title' | 'code' | 'chapterPageBreak'> = {
     '--id': 'id',
     '--title': 'title',
@@ -260,6 +246,15 @@ function parseNewArgs(
       dir = arg.slice('--dir='.length);
     } else if (arg === '--help' || arg === '-h') {
       help = true;
+    } else if (arg === '--variant') {
+      const next = args[i + 1];
+      if (!next || next.startsWith('--')) {
+        throw new Error(cli.optionRequiresArg('--variant'));
+      }
+      variant = next;
+      i++;
+    } else if (arg.startsWith('--variant=')) {
+      variant = arg.slice('--variant='.length);
     } else if (arg.startsWith('--')) {
       const eqIdx = arg.indexOf('=');
       const flag = eqIdx >= 0 ? arg.slice(0, eqIdx) : arg;
@@ -288,7 +283,7 @@ function parseNewArgs(
     }
   }
 
-  return { type, dir, help, ...custom };
+  return { type, dir, help, variant, ...custom };
 }
 
 function parseBuildArgs(
@@ -736,7 +731,7 @@ export async function runDoctor(args: string[], deps: CliDeps = {}): Promise<num
 
 export async function runNew(args: string[], deps: CliDeps = {}): Promise<number> {
   const io = deps.io ?? DEFAULT_IO;
-  const { type, dir, help, ...customFields } = parseNewArgs(args, 'es');
+  const { type, dir, help, variant, ...customFields } = parseNewArgs(args, 'es');
   if (help) {
     io.log(getStrings('es').cli.usage);
     return 0;
@@ -787,7 +782,35 @@ export async function runNew(args: string[], deps: CliDeps = {}): Promise<number
       return 1;
     }
   }
-  const { created, skipped } = scaffoldDocument({ configDir, type, key, locale: pkg.config.locale, io });
+  if (variant !== undefined) {
+    if (type !== 'manual-despliegue') {
+      io.error(pkgCli.newVariantOnlyDeployment);
+      return 1;
+    }
+    if (!(DEPLOYMENT_VARIANTS as readonly string[]).includes(variant)) {
+      io.error(pkgCli.newVariantInvalid(variant, [...DEPLOYMENT_VARIANTS]));
+      return 1;
+    }
+    const docDir = path.join(configDir, 'documents', key);
+    if (!canUseVariant(docDir, variant as DeploymentVariant)) {
+      io.error(pkgCli.newVariantWritten(docDir));
+      return 1;
+    }
+  }
+  const { created, skipped } = scaffoldDocument({
+    configDir,
+    type,
+    key,
+    locale: pkg.config.locale,
+    io,
+    ...(type === 'manual-despliegue'
+      ? {
+          variant: (variant as DeploymentVariant | undefined) ??
+            detectDeploymentVariant(path.resolve(pkg.dir, pkg.manifest?.delivery.source?.repo ?? '../..'), Boolean(pkg.config.app?.android)),
+          explicitVariant: variant !== undefined,
+        }
+      : {}),
+  });
 
   const added = addDocumentToManifest(pkg.configPath, {
     type: type as DocumentEntry['type'],
@@ -1148,6 +1171,11 @@ export async function runBuild(args: string[], deps: CliDeps = {}): Promise<numb
   }
 
   let failed = false;
+  try {
+    if (pkg.manifest) refreshSbomExports(pkg.dir, pkg.manifest.delivery.product, pkg.config.locale);
+  } catch {
+    // invalid data/dependencies.json: check reports it
+  }
   const pkgData = loadPackageData(pkg);
   const kitBuild = formatVersion(readPackageVersion(), typeof __HANDOVER_BUILD__ !== 'undefined' ? __HANDOVER_BUILD__ : undefined);
 
@@ -1170,7 +1198,7 @@ export async function runBuild(args: string[], deps: CliDeps = {}): Promise<numb
     const { resolvedMarkdown, parsed, varIssues, blockIssues } = prepared;
 
     if (varIssues.length > 0 || blockIssues.length > 0) {
-      printGroupedIssues([...varIssues, ...blockIssues], [], pkg.config.locale, io);
+      printGroupedIssues([...varIssues, ...blockIssues], [], pkg.config.locale, io, doc.type);
       if (varIssues.length > 0) {
         io.error(cli.buildAbortedVars(varIssues.length));
       }
@@ -1193,7 +1221,7 @@ export async function runBuild(args: string[], deps: CliDeps = {}): Promise<numb
     });
 
     if (lintResult.errors.length > 0) {
-      printGroupedIssues(lintResult.errors, [], pkg.config.locale, io);
+      printGroupedIssues(lintResult.errors, [], pkg.config.locale, io, doc.type);
       io.error(cli.buildAbortedLint(lintResult.errors.length));
       failed = true;
       continue;
@@ -1201,7 +1229,7 @@ export async function runBuild(args: string[], deps: CliDeps = {}): Promise<numb
 
     if (lintResult.warnings.length > 0) {
       const displayedWarnings = groupNoisyWarnings(lintResult.warnings, pkg.config.locale);
-      printGroupedIssues([], displayedWarnings, pkg.config.locale, io);
+      printGroupedIssues([], displayedWarnings, pkg.config.locale, io, doc.type);
       io.warn(cli.buildWarningsCount(lintResult.warnings.length));
     }
 
@@ -2350,6 +2378,31 @@ export async function runCheck(args: string[], deps: CliDeps = {}): Promise<numb
     return result.errors > 0 ? 1 : 0;
   }
 
+  // A document nobody has written says so in one line instead of listing every placeholder of its template.
+  const unwritten = new Map(
+    pkg.documents
+      .filter((d) => looksLikeTemplate(d.dir, d.custom ? 'personalizado' : d.type))
+      .map((d) => [d.type as string, d.relDir]),
+  );
+  const isHole = (i: CheckIssue) => i.code === 'template-placeholder' && i.level === 'warning' && unwritten.has(i.area);
+  const holes = new Map<string, number>();
+  for (const issue of result.issues.filter(isHole)) holes.set(issue.area, (holes.get(issue.area) ?? 0) + 1);
+  const listed: CheckIssue[] = [];
+  const summarized = new Set<string>();
+  for (const issue of result.issues) {
+    if (!isHole(issue)) listed.push(issue);
+    else if (!summarized.has(issue.area)) {
+      summarized.add(issue.area);
+      listed.push({
+        code: issue.code,
+        level: 'warning',
+        area: issue.area,
+        file: unwritten.get(issue.area),
+        message: cStrings.unwritten(holes.get(issue.area)!),
+      });
+    }
+  }
+
   const areaOrder = [
     'source',
     'delivery',
@@ -2361,15 +2414,12 @@ export async function runCheck(args: string[], deps: CliDeps = {}): Promise<numb
     'facts',
     ...pkg.documents.map((d) => d.type),
   ];
-  const displayedResult = verbose
-    ? result
-    : {
-        ...result,
-        issues: collapseRepeatedIssues(
-          groupNoisyWarnings(result.issues, pkg.config.locale),
-          cStrings.moreIssues,
-        ),
-      };
+  const displayedResult = {
+    ...result,
+    issues: verbose
+      ? listed
+      : collapseRepeatedIssues(groupNoisyWarnings(listed, pkg.config.locale), cStrings.moreIssues),
+  };
   const groups = groupCheckIssues(displayedResult, areaOrder);
 
   // Summary first: with hundreds of issues the totals must not be buried at the end.
@@ -2381,6 +2431,7 @@ export async function runCheck(args: string[], deps: CliDeps = {}): Promise<numb
     .map(([code, n]) => `${code} ${n}`)
     .join(', ');
   if (result.issues.length > 0) io.log(cStrings.codeCounts(codeCounts));
+  if (unwritten.size > 0) io.log(cStrings.unwrittenDocs(unwritten.size));
 
   for (const group of groups) {
     const hasErrors = group.issues.some((i) => i.level === 'error');

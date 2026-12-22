@@ -19,7 +19,10 @@ import {
   loadDependenciesData,
   loadDependenciesNotes,
   lookupPackagePurpose,
+  normalizeLicense,
+  refreshSbomExports,
 } from '../../dependencies.js';
+import { groupUnresolvedLicenses, matchesPackagePattern, vendorOf, type LicenseGroup } from '../../vendors.js';
 import { getStrings } from '../../i18n.js';
 import type { LoadedPackage } from '../../manifest.js';
 import { normalizeEtag, sha256Text } from '../../review.js';
@@ -71,6 +74,14 @@ const notesUpdateSchema = z
     key: z.string().min(1),
     field: z.enum(['purpose', 'description', 'summary']),
     value: z.string().nullable(),
+  })
+  .strict();
+
+const licenseUpdateSchema = z
+  .object({
+    key: z.string().min(1),
+    license: z.string().trim().min(1).max(500),
+    source: z.string().trim().min(1).max(2000),
   })
   .strict();
 
@@ -147,6 +158,28 @@ function buildDependencyRows(pkgDir: string, locale: Locale): DependencyRow[] {
     return a.version.localeCompare(b.version);
   });
   return rows;
+}
+
+/** Vendor groups of the dependencies page, and the attention filter that does not repeat them. */
+function dependencyAttention(
+  pkgDir: string,
+  locale: Locale,
+  q: string,
+): { groups: LicenseGroup[]; needsPurpose: (row: DependencyRow) => boolean } {
+  const data = loadDependenciesData(pkgDir, locale);
+  if (!data) return { groups: [], needsPurpose: () => false };
+  const packages = applyLicenseOverrides(data.packages, loadDependenciesNotes(pkgDir, locale).licenses);
+  const skipped = new Set(
+    packages.filter((p) => p.optional === true && p.installed === false).map((p) => `${p.name}@${p.version}`),
+  );
+  const groups = groupUnresolvedLicenses(packages).filter(
+    (g) => !q || g.vendor.toLowerCase().includes(q) || g.packages.some((p) => p.toLowerCase().includes(q)),
+  );
+  return {
+    groups,
+    // The license is handled by vendor above, so a row stays only for its missing purpose (as `check` counts it).
+    needsPurpose: (r) => r.scope === 'prod' && r.direct && !r.purpose && !skipped.has(`${r.name}@${r.version}`),
+  };
 }
 
 function buildTableRows(pkgDir: string, locale: Locale): TableRow[] {
@@ -246,11 +279,14 @@ export function getDataResponse(
 
   try {
     let rows: Array<DependencyRow | TableRow | EndpointRow>;
+    let licenseGroups: LicenseGroup[] | undefined;
     if (kind === 'dependencies') {
+      const attention = dependencyAttention(pkg.dir, locale, q);
+      licenseGroups = attention.groups;
       let depRows = buildDependencyRows(pkg.dir, locale);
       if (q) depRows = depRows.filter((r) => r.name.toLowerCase().includes(q));
       if (attentionOnly) {
-        depRows = depRows.filter((r) => r.noassertion || (r.scope === 'prod' && r.direct && !r.purpose));
+        depRows = depRows.filter(attention.needsPurpose);
       }
       rows = depRows;
     } else if (kind === 'schema') {
@@ -282,6 +318,7 @@ export function getDataResponse(
       pageSize,
       rows: pageRows,
       notesEtag,
+      ...(licenseGroups ? { licenseGroups } : {}),
     };
     return { status: 200, ...(notesEtag ? { etag: notesEtag } : {}), body };
   } catch (err) {
@@ -307,6 +344,18 @@ function keyExistsInData(pkgDir: string, kind: NotesKind, key: string, locale: L
   const data = loadApiData(pkgDir, locale);
   if (!data) return false;
   return data.operations.some((op) => operationKey(op) === key);
+}
+
+/** A name, a name@version or a vendor pattern that matches at least one extracted package. */
+function licenseKeyMatches(pkgDir: string, key: string, locale: Locale): boolean {
+  const data = loadDependenciesData(pkgDir, locale);
+  if (!data) return false;
+  return data.packages.some(
+    (p) =>
+      p.name === key ||
+      `${p.name}@${p.version}` === key ||
+      (vendorOf(p).pattern === key && matchesPackagePattern(key, p.name)),
+  );
 }
 
 function ensureMapAt(doc: YAML.Document, pathSegments: string[]): void {
@@ -344,7 +393,9 @@ export function patchNotesResponse(options: {
     return { status: 404, body: { error: ui.notFound } satisfies ApiError };
   }
 
-  const parsed = notesUpdateSchema.safeParse(payload);
+  const isLicense =
+    kind === 'dependencies' && typeof payload === 'object' && payload !== null && 'license' in payload;
+  const parsed = isLicense ? licenseUpdateSchema.safeParse(payload) : notesUpdateSchema.safeParse(payload);
   if (!parsed.success) {
     const details = parsed.error.issues
       .map((i) => `${i.path.join('.') || '<root>'}: ${i.message}`)
@@ -352,8 +403,10 @@ export function patchNotesResponse(options: {
     return { status: 400, body: { error: ui.notesInvalidBody(details) } satisfies ApiError };
   }
 
-  const { key, field, value } = parsed.data;
-  if (field !== FIELD_BY_KIND[kind]) {
+  const { key } = parsed.data;
+  const license = 'license' in parsed.data ? parsed.data : null;
+  const { field, value } = 'field' in parsed.data ? parsed.data : { field: null, value: null };
+  if (!license && field !== FIELD_BY_KIND[kind]) {
     return {
       status: 400,
       body: {
@@ -400,7 +453,7 @@ export function patchNotesResponse(options: {
 
   let keyValid = false;
   try {
-    keyValid = keyExistsInData(pkg.dir, kind, key, locale);
+    keyValid = license ? licenseKeyMatches(pkg.dir, key, locale) : keyExistsInData(pkg.dir, kind, key, locale);
   } catch (err) {
     return {
       status: 400,
@@ -430,8 +483,11 @@ export function patchNotesResponse(options: {
     };
   }
 
-  const shouldRemove = value === null || value.trim() === '';
-  if (kind === 'dependencies') {
+  const shouldRemove = !license && (value === null || value.trim() === '');
+  if (license) {
+    ensureMapAt(doc, ['licenses']);
+    doc.setIn(['licenses', key], doc.createNode({ license: normalizeLicense(license.license), source: license.source }));
+  } else if (kind === 'dependencies') {
     if (shouldRemove) {
       if (isMap(doc.get('purposes', true))) {
         doc.deleteIn(['purposes', key]);
@@ -477,6 +533,19 @@ export function patchNotesResponse(options: {
   }
 
   const newEtag = writeYamlAtomic(filePath, doc.toString({ lineWidth: 0 }));
+
+  if (license) {
+    try {
+      if (pkg.manifest) refreshSbomExports(pkg.dir, pkg.manifest.delivery.product, locale);
+    } catch {
+      // the license is saved; the SBOM files are refreshed again by sync and build
+    }
+    return {
+      status: 200,
+      etag: newEtag,
+      body: { key, license: normalizeLicense(license.license), source: license.source },
+    };
+  }
 
   let updatedRow: DependencyRow | TableRow | EndpointRow | null = null;
   if (kind === 'dependencies') {

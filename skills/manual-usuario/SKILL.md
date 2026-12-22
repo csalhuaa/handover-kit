@@ -34,7 +34,7 @@ Show the plan as a table. Wait for approval before writing. When autonomous and 
 2. **Do the task for real** to confirm every step and message. Document only what you verified. Never invent features.
 3. Capture each screen the reader needs: `playwright-cli screenshot --filename docs/handover/documents/manual-usuario/assets/<area>-<pantalla>.png` (names like `comun-login.png`); crop to an element (`screenshot <target>`) for dropdowns or dialogs.
 4. **Write the recipe right away** in `captures/<area>.capture.mjs`, then check it with `handover recapture --only <nombre>`. A screenshot whose recipe does not reproduce it is not finished. Syntax (web, Android, SPAs, one-shot state, login, `captures/static.txt`): `handover guide recapture`.
-5. **Defects of the product:** if something does not work as the code or interface promises, do not document it as correct. Record it in `docs/handover/findings.yaml` (`id: H-001`, `title`, `severity`, `where`, `found`, `status: open`) and tell the user; when fixed, `status: fixed` and `fix: { ref, commit }`. Never copy findings into the text by hand: use `[[HALLAZGOS]]`.
+5. **Defects of the product:** if something does not work as the code or interface promises, do not document it as correct. Record it in `docs/handover/findings.yaml` (format: `handover guide findings`) and tell the user. Never copy findings into the text by hand: use `[[HALLAZGOS]]`.
 6. **Data in screenshots:** fictitious only; cover sensitive data (IDs, emails, tokens) with `mask`. Say in 1.5 that screenshot numbers are sample data.
 
 ## 4. Writing

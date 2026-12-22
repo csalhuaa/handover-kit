@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Plugin } from 'vite';
-import type { AcceptanceCase, AcceptanceObservation, AcceptanceResponse, ActionEvent, ActionStart, ApiError, FindingUpdate, FindingView, FindingsResponse, NewReviewRequest, NotesKind, NotesUpdate, ReviewItem } from '../src/ui/contract';
+import type { AcceptanceCase, AcceptanceObservation, AcceptanceResponse, ActionEvent, ActionStart, ApiError, FindingUpdate, FindingView, FindingsResponse, LicenseUpdate, NewReviewRequest, NotesKind, NotesUpdate, ReviewItem } from '../src/ui/contract';
 import { casosIniciales, finalCheckInicial, observacionesIniciales, trazabilidadInicial } from './fixtures/aceptacion';
 import { notasIniciales, pagina } from './fixtures/datos';
+import { herramientas } from './fixtures/herramientas';
 import { recontar } from './src/aceptacion';
 import { comentariosIniciales } from './fixtures/comentarios';
 import { arranque, pdfDeEjemplo } from './fixtures/arranque';
@@ -168,6 +169,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, next: Next): Pr
     return json(res, 200, nuevo, { ETag: `"${etagHallazgos}"` });
   }
   if (method === 'GET' && p === '/api/results') return json(res, 200, results);
+  if (method === 'GET' && p === '/api/tools') return json(res, 200, herramientas());
   if (method === 'GET' && p === '/api/evidence') return json(res, 200, evidence);
   if (method === 'GET' && p === '/api/asset') {
     const ruta = url.searchParams.get('path') ?? '';
@@ -191,10 +193,16 @@ async function handle(req: IncomingMessage, res: ServerResponse, next: Next): Pr
   if (method === 'PATCH' && nota) {
     const kind = nota[1] as NotesKind;
     if (!tipos.includes(kind)) return json(res, 404, { error: 'No encontrado.' } satisfies ApiError);
-    const cambio = JSON.parse((await readBody(req)) || '{}') as NotesUpdate;
+    const cuerpo = JSON.parse((await readBody(req)) || '{}') as NotesUpdate | LicenseUpdate;
     if (sinComillas(req.headers['if-match']) !== notas.etag) {
       return json(res, 409, { error: `notes/${kind}.yaml cambió desde que lo abriste.`, etag: notas.etag } satisfies ApiError);
     }
+    if ('license' in cuerpo) {
+      notas.licencias[cuerpo.key] = cuerpo.license;
+      notas.etag = `n${++version}`;
+      return json(res, 200, cuerpo, { ETag: `"${notas.etag}"` });
+    }
+    const cambio = cuerpo;
     notas.textos[kind][cambio.key] = cambio.value?.trim() ? cambio.value : null;
     notas.etag = `n${++version}`;
     return json(res, 200, { key: cambio.key, field: cambio.field, value: cambio.value }, { ETag: `"${notas.etag}"` });

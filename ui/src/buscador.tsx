@@ -6,6 +6,7 @@ import { useDatos } from './datos';
 import { Icono, type NombreIcono } from './iconos';
 import { SECCIONES } from './Lateral';
 import { irA } from './router';
+import { tituloPendiente } from './format';
 
 interface Entrada { id: string; icono: NombreIcono; texto: string; detalle: string; ir: () => void }
 
@@ -47,7 +48,7 @@ export function Buscador({ alCerrar }: { alCerrar: () => void }) {
       ...(state?.folios ?? []).map((f) => ({ id: `a:${f.type}`, icono: 'compilar' as const, texto: `Compilar ${f.title}`, detalle: 'Acción', ir: () => void lanzar(compilar(f.type, f.title), recargar) })),
     ]),
     ...hallazgos.map((h) => ({ id: `h:${h.id}`, icono: 'verificar' as const, texto: `${h.id} ${h.title}`, detalle: 'Hallazgo', ir: () => irA('hallazgos', { id: h.id }) })),
-    ...items.map((i) => ({ id: `p:${i.id}`, icono: 'resolver' as const, texto: i.title, detalle: 'Por resolver', ir: () => irA('bandeja', { id: i.id }) })),
+    ...items.map((i) => ({ id: `p:${i.id}`, icono: 'resolver' as const, texto: tituloPendiente(i), detalle: 'Por resolver', ir: () => irA('bandeja', { id: i.id }) })),
     ...docs.flatMap((d) => d.outline.map((o) => ({ id: `s:${d.type}:${o.anchor}`, icono: 'derecha' as const, texto: o.text, detalle: d.title, ir: () => irA('expediente', { doc: d.type, a: o.anchor }) }))),
   ], [state, items, docs, hallazgos, ocupado]);
 

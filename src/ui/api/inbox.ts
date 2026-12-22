@@ -199,13 +199,10 @@ function splitLongMessage(
   cleanMessage: string,
   locale: Locale,
 ): { title: string; detail: string | null } {
-  const ui = getStrings(locale).ui;
-
   if (issue.code === 'deps-noassertion') {
-    const countMatch = /(\d+)\s+dependenc/i.exec(cleanMessage);
-    const count = countMatch ? Number(countMatch[1]) : 1;
-    const title = ui.depsNoAssertionTitle(count);
+    // The first sentence already says how many, whose and what happened; the rest says what to do.
     const periodIdx = cleanMessage.indexOf('. ');
+    const title = truncateText(periodIdx >= 0 ? cleanMessage.slice(0, periodIdx) : cleanMessage, MAX_TITLE_LEN);
     const rest = periodIdx >= 0 ? cleanMessage.slice(periodIdx + 2).trim() : cleanMessage;
     return { title, detail: rest ? truncateText(rest.replace(/\s+/g, ' '), MAX_DETAIL_LEN) : null };
   }
