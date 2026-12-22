@@ -317,7 +317,7 @@ function inspectFindings(
             }
             const line = getLineForPath(parsedYaml.doc, parsedYaml.lineCounter, [
               idx,
-              ...issue.path,
+              ...(issue.path as Array<string | number>),
             ]);
             const fullField = fieldPath ? `${idx}.${fieldPath}` : `${idx}`;
             issues.push({

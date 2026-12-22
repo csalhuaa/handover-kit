@@ -51,11 +51,11 @@ export type ApiOperation = z.infer<typeof operationSchema>;
 export const apiNotesSchema = z.object({
   /** Tag display: title shown in the document and a description. Keys are OpenAPI tag names. */
   tags: z
-    .record(z.object({ title: z.string().optional(), description: z.string().optional() }))
+    .record(z.string(), z.object({ title: z.string().optional(), description: z.string().optional() }))
     .default({}),
   /** Per operation, keyed "METHOD /path" as shown in the document (after basePath is removed). */
   operations: z
-    .record(z.object({ summary: z.string().optional(), roles: z.array(z.string()).optional() }))
+    .record(z.string(), z.object({ summary: z.string().optional(), roles: z.array(z.string()).optional() }))
     .default({}),
   /** Text shown for an operation that requires a session but declares no roles. */
   authenticated: z.string().optional(),

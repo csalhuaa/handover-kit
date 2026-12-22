@@ -233,6 +233,19 @@ describe('manifest & catalog', () => {
     expect(() => loadManifest(manifestPath)).toThrowError(/quoted string/i);
   });
 
+  it('says delivery.source.commit is required when it is missing, and does not share default objects', () => {
+    const dir = makeTempDir();
+    const manifestPath = path.join(dir, 'handover.yaml');
+
+    fs.writeFileSync(manifestPath, VALID_MANIFEST_YAML.replace('    commit: "3117940"\n', ''), 'utf8');
+    expect(() => loadManifest(manifestPath)).toThrowError(/delivery\.source\.commit es obligatorio/);
+
+    fs.writeFileSync(manifestPath, VALID_MANIFEST_YAML.replace(/^app:\n(?: {2}.*\n)+/m, ''), 'utf8');
+    const first = loadManifest(manifestPath);
+    first.app.roles.push({ id: 'x', name: 'x' });
+    expect(loadManifest(manifestPath).app.roles).toEqual([]);
+  });
+
   it('explains expected "Nombre (Rol)" / "Name (Role)" format when delivery.provider.members receives objects', () => {
     const dir = makeTempDir();
     const manifestPath = path.join(dir, 'handover.yaml');

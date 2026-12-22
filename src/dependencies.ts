@@ -22,7 +22,7 @@ export type LicenseSource = (typeof LICENSE_SOURCES)[number];
 
 export const dataContractBaseSchema = z.object({
   extractor: z.string().min(1),
-  source: z.record(z.unknown()),
+  source: z.record(z.string(), z.unknown()),
   commit: z.string().min(1),
   dirty: z.boolean(),
   dirtyFiles: z.array(z.string()).max(20).optional(),

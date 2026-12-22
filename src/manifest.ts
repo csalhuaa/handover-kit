@@ -306,8 +306,7 @@ function createCommitSchema(locale: Locale) {
   const m = getStrings(locale).manifest;
   return z
     .string({
-      required_error: m.commitRequired,
-      invalid_type_error: m.commitMustBeQuoted,
+      error: (issue) => (issue.input === undefined ? m.commitRequired : m.commitMustBeQuoted),
     })
     .min(1);
 }
@@ -337,6 +336,7 @@ const technicalDeliverableSchema = z.object({
 
 function createDeliverySchema(locale: Locale) {
   const m = getStrings(locale).manifest;
+  const membersFormat = (issue: { input?: unknown }) => (issue.input === undefined ? undefined : m.providerMembersFormat);
   return z.object({
     codePrefix: z.string().min(1, m.codePrefixRequired),
     product: z.object({
@@ -365,9 +365,7 @@ function createDeliverySchema(locale: Locale) {
       taxId: z.string().min(1).optional(),
       address: z.string().min(1).optional(),
       members: z
-        .array(z.string({ invalid_type_error: m.providerMembersFormat }).min(1), {
-          invalid_type_error: m.providerMembersFormat,
-        })
+        .array(z.string({ error: membersFormat }).min(1), { error: membersFormat })
         .default([]),
     }),
     contacts: z.array(contactSchema).default([]),
@@ -404,7 +402,7 @@ export function createManifestSchema(locale: Locale) {
         primaryColor: '#1F3A5F',
         font: 'Calibri',
       }),
-      app: createAppSchema(locale).default({
+      app: createAppSchema(locale).prefault({
         viewport: { width: 1366, height: 800 },
         roles: [],
       }),

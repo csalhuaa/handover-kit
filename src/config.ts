@@ -98,7 +98,7 @@ export function createHandoverConfigSchema(locale: Locale) {
       primaryColor: '#1F3A5F',
       font: 'Calibri',
     }),
-    app: createAppSchema(locale).default({
+    app: createAppSchema(locale).prefault({
       viewport: { width: 1366, height: 800 },
       roles: [],
     }),

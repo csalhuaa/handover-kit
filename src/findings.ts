@@ -39,7 +39,7 @@ export function createFindingSchema(locale: Locale) {
           ref: z.string().min(1).optional(),
           commit: z
             .string({
-              invalid_type_error: v.commitMustBeQuoted,
+              error: (issue) => (issue.input === undefined ? undefined : v.commitMustBeQuoted),
             })
             .min(1)
             .optional(),
@@ -159,7 +159,7 @@ export function loadFindings(findingsPath: string, locale: Locale = 'es'): Findi
   if (!parsed.success) {
     const details = parsed.error.issues
       .map((issue) => {
-        const line = getLineForPath(doc, lineCounter, issue.path);
+        const line = getLineForPath(doc, lineCounter, issue.path as Array<string | number>);
         const field = issue.path.length > 0 ? issue.path.join('.') : '<root>';
         const prefix = line !== undefined ? `L${line} ` : '';
         return `  - ${prefix}${field}: ${issue.message}`;

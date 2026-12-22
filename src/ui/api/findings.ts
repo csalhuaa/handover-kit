@@ -181,7 +181,7 @@ function createFindingUpdateSchema(locale: Locale) {
       note: z.string().nullable().optional(),
       fixCommit: z
         .string({
-          invalid_type_error: v.commitMustBeQuoted,
+          error: (issue) => (issue.input === undefined ? undefined : v.commitMustBeQuoted),
         })
         .nullable()
         .optional(),
