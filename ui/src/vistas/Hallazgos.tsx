@@ -7,7 +7,7 @@ import { useLista } from '../lista';
 import { Panel } from '../panel';
 import { useRecurso } from '../recurso';
 import { useRuta } from '../router';
-import { Encabezado, ErrorLectura } from './comunes';
+import { conMarcas, Encabezado, ErrorLectura } from './comunes';
 
 const GRAVEDAD: Record<FindingSeverity, string> = { blocker: 'Bloqueante', high: 'Alta', medium: 'Media', low: 'Baja' };
 const ORDEN_GRAVEDAD: FindingSeverity[] = ['blocker', 'high', 'medium', 'low'];
@@ -35,9 +35,9 @@ function FilaHallazgo({ f, attrs }: { f: FindingView; attrs: AtributosFila }) {
     <li class={`fila ${f.status === 'open' ? '' : 'contestada'}`} {...attrs}>
       <span class={`gravedad g-${f.severity}`}>{GRAVEDAD[f.severity]}</span>
       <div>
-        <span class="titulo"><span class="id">{f.id}</span> {f.title}</span>
+        <span class="titulo"><span class="id">{f.id}</span> {conMarcas(f.title)}</span>
         <span class="donde">
-          {ESTADO[f.status]}{f.area ? `, ${f.area}` : ''}
+          {ESTADO[f.status]}{f.area ? <>, {conMarcas(f.area)}</> : ''}
           {f.fixCommit && <>. <Correccion f={f} /></>}
         </span>
       </div>
@@ -185,9 +185,9 @@ function NotaHallazgo({ f, etag, alGuardar, alRecargar }: { f: FindingView; etag
   return (
     <div class="detalle">
       <p><span class={`gravedad g-${f.severity}`}>{GRAVEDAD[f.severity]}</span></p>
-      <h2>{f.id} {f.title}</h2>
-      {f.description ? <p class="texto-margen">{f.description}</p> : <p class="texto-margen apagado">Este hallazgo no tiene descripción en findings.yaml.</p>}
-      {f.note && <p class="texto-margen"><strong>Nota.</strong> {f.note}</p>}
+      <h2>{f.id} {conMarcas(f.title)}</h2>
+      {f.description ? <p class="texto-margen">{conMarcas(f.description)}</p> : <p class="texto-margen apagado">Este hallazgo no tiene descripción en findings.yaml.</p>}
+      {f.note && <p class="texto-margen"><strong>Nota.</strong> {conMarcas(f.note)}</p>}
       <p class="ayuda verif">{f.verified ? `Verificado el ${fechaDia(f.verified.date)}, ${f.verified.method}.` : 'Sin verificación registrada.'}</p>
       <Editor key={f.id} f={f} etag={etag} alGuardar={alGuardar} alRecargar={alRecargar} />
     </div>

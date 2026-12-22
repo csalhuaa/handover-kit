@@ -800,7 +800,10 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServerH
             sendError(res, 400, getStrings(pkg.config.locale).ui.invalidQuery('type'));
             return;
           }
-          const result = await getDocumentResponse(pkg, docType);
+          const result = await getDocumentResponse(pkg, docType, async () =>
+            // The cached check already knows it; when it is stale, the `state` event makes the page ask again.
+            (await bundleCache.get()).state.folios.find((f) => f.type === docType)?.build,
+          );
           sendJson(res, result.status, result.body);
           return;
         }

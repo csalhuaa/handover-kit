@@ -76,7 +76,7 @@ function Documento({ f, ahora }: { f: FolioInfo; ahora: Date }) {
         {f.build !== 'missing' && <p class="ficha-meta">Compilado: {fechaBuild(f.lastBuildAt, ahora).toLowerCase()}</p>}
       </div>
       <div class="ficha-acciones">
-        {f.build !== 'fresh' && <BotonAccion accion={compilar(f.type, f.title)} texto="Compilar" icono="compilar" />}
+        {f.build !== 'fresh' && f.content !== 'template' && <BotonAccion accion={compilar(f.type, f.title)} texto="Compilar" />}
         {f.pdfUrl && <a class="boton plano" href={descarga(f.pdfUrl)} download aria-label={`Descargar ${f.title} en PDF`}><Icono n="bajar" />PDF</a>}
         {f.docxUrl && <a class="boton plano" href={descarga(f.docxUrl)} download aria-label={`Descargar ${f.title} en Word`}><Icono n="bajar" />Word</a>}
       </div>

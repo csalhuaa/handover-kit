@@ -24,16 +24,20 @@ export function Encabezado({ titulo, acciones, children }: { titulo: string; acc
   );
 }
 
-const MARCA = /\[por confirmar\]|\bTBD\b|\bTODO\b/gi;
+const PARTES = /`([^`]+)`|\*\*([^*]+)\*\*|(\[[Pp]or confirmar\]|\bTBD\b|\bTODO\b(?=:))/g; // «TODO los» en mayúsculas es español; la marca lleva dos puntos
 
-/** Resalta lo que falta confirmar dentro de un texto. */
-export function conMarcas(texto: string) {
-  const partes: Array<string | { m: string }> = [];
+/** Texto de los archivos del paquete: resalta lo que falta confirmar y muestra `código` y **negrita** como tales. */
+export function conMarcas(texto: string): ComponentChildren[] {
+  const salida: ComponentChildren[] = [];
   let ultimo = 0;
-  for (const m of texto.matchAll(MARCA)) {
-    partes.push(texto.slice(ultimo, m.index), { m: m[0] });
-    ultimo = (m.index ?? 0) + m[0].length;
+  for (const m of texto.matchAll(PARTES)) {
+    salida.push(texto.slice(ultimo, m.index));
+    const [todo, codigo, fuerte, falta] = m;
+    if (falta) salida.push(<mark>{falta}</mark>);
+    else if (codigo) salida.push(/^\[por confirmar\]$/i.test(codigo) ? <mark>{codigo}</mark> : <code>{codigo}</code>);
+    else salida.push(<strong>{conMarcas(fuerte)}</strong>);
+    ultimo = (m.index ?? 0) + todo.length;
   }
-  partes.push(texto.slice(ultimo));
-  return partes.map((p) => (typeof p === 'string' ? p : <mark>{p.m}</mark>));
+  salida.push(texto.slice(ultimo));
+  return salida;
 }

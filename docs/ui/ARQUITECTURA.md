@@ -1,14 +1,16 @@
 # handover ui: arquitectura y contrato
 
 `handover ui [--dir docs/handover] [--port 0] [--no-open]` levanta un servidor local y abre el navegador.
-El diseño visual está en `DESIGN.md` y el prototipo de referencia en `prototipo-mesa.html`.
+El diseño visual está en `DESIGN.md`.
+
+Sin paquete, el servidor arranca igual en **modo inicio**: solo responden `/api/setup` y `/api/events`; el resto de la API devuelve 409. Al crear el paquete, la misma sesión pasa al modo normal.
 
 ## Piezas
 
 | Pieza | Dónde | Tecnología |
 |---|---|---|
 | Servidor | `src/ui/server.ts`, `src/ui/api/*.ts` | `node:http`, sin dependencias nuevas de producción. Reutiliza los módulos del kit (check, status, lint, findings, results, layout) en proceso, no llama al CLI |
-| Interfaz | `ui/` (fuente), compilada a `dist/ui/` | Preact + Vite (solo dependencias de desarrollo). Fuentes empaquetadas con `@fontsource` (sin CDN) |
+| Interfaz | `ui/` (fuente), compilada a `dist/ui/` | Preact + Vite (solo dependencias de desarrollo). El PDF se dibuja con `pdfjs-dist`, que se carga solo al mostrar uno. Fuentes empaquetadas con `@fontsource` (sin CDN) |
 | Protocolo humano-agente | `docs/handover/review.yaml` | YAML versionado en git, lo leen el agente y la interfaz |
 
 ## Seguridad (obligatoria, con pruebas)
@@ -19,7 +21,7 @@ El diseño visual está en `DESIGN.md` y el prototipo de referencia en `prototip
 - **Rutas:** toda lectura de archivos se resuelve dentro del repositorio. Se rechazan `..`, rutas absolutas ajenas y enlaces que salgan. Nunca se sirven `.env*` reales, `*.pem`, `*.key` ni `id_*`.
 - **Secretos:** nunca se muestra el valor de una variable de entorno, solo si está definida. Las salidas de los comandos pasan por la redacción del kit.
 - **Escrituras:** solo en `handover.yaml`, `findings.yaml`, `notes/*.yaml` y `review.yaml`. Usan la API de documentos de `yaml`, que conserva los comentarios, y escriben en un archivo temporal que luego se renombra. La concurrencia es optimista: cada GET devuelve un `etag` (sha256 del archivo) y la escritura exige `If-Match`; si no coincide, responde 409 con el contenido actual.
-- **Acciones:** lista permitida (`sync`, `build <tipo>`, `check`, `lint`, `diagrams`, `extract facts`), ejecutadas con `runTracked`/`spawn` y argumentos en arreglo, nunca por la shell. Una sola acción a la vez por paquete.
+- **Acciones:** lista permitida (`sync`, `build <tipo>`, `check`, `lint`, `diagrams`, `extract facts` y `new <tipo>`), ejecutadas con `runTracked`/`spawn` y argumentos en arreglo, nunca por la shell. Una sola acción a la vez por paquete.
 
 ## API
 
@@ -27,6 +29,10 @@ Todas las respuestas son JSON. Los tipos están en `src/ui/contract.ts`, compart
 
 | Método y ruta | Devuelve o hace |
 |---|---|
+| `GET /api/setup` | Si hay paquete, datos del repositorio, valores sugeridos y catálogo de documentos |
+| `POST /api/setup` | Crea el paquete con nombre, versión, cliente, siglas y documentos (409 si ya existe) |
+| `GET /api/documents/:tipo` | Documento resuelto en HTML, índice, avisos, vigencia y enlaces al Word y al PDF. La vigencia sale de la revisión en caché |
+| `GET /api/asset?path=&download=1` | Imagen, PDF o Word del paquete. El Word siempre se descarga |
 | `GET /api/state` | Sello, producto, commit entregado y `HEAD`, `sameCodeTree`, folios (orden del acta, código, título, versión, estado, último build, vigencia, pendientes), conteos de cada sección y `checkedAt` |
 | `GET /api/inbox` | Pendientes agrupados por responsable: `human`, `agent` o `kit` (ver abajo). Cada uno con `id` estable, `document`, `file`, `line`, `excerpt`, `title`, `detail` y `action` si lo resuelve el kit |
 | `GET /api/file?path=&line=&context=3` | Fragmento del archivo con su número de línea (dentro del repositorio, con las restricciones de arriba) |
@@ -34,7 +40,7 @@ Todas las respuestas son JSON. Los tipos están en `src/ui/contract.ts`, compart
 | `PATCH /api/review/:id` | Cambia el estado de un elemento (`open`, `resolved`, `dismissed`) |
 | `GET /api/findings` · `PATCH /api/findings/:id` | Hallazgos y su edición (valida `fix.commit` como hoy lo hace el kit) |
 | `GET /api/results` | Resultados de pruebas con procedencia (`runner`, `commit`, `dirty`) |
-| `GET /api/evidence` | Capturas y diagramas con vigencia, recetas faltantes y huérfanas |
+| `GET /api/evidence` | Capturas y diagramas con vigencia, recetas faltantes y huérfanas, dónde se usa cada uno (`usedIn`) y la fuente de los diagramas |
 | `GET /api/data/:kind?q=&page=` | `dependencies`, `schema`, `api` o `facts`, paginado |
 | `POST /api/actions` `{name, args}` | Lanza una acción permitida y devuelve `{runId}` |
 | `GET /api/actions/:runId/stream` | SSE con la salida en vivo y el código de salida |

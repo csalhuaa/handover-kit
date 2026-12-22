@@ -338,6 +338,8 @@ function safeLoad<T>(fn: () => T, fallback: T): T {
 export async function getDocumentResponse(
   pkg: LoadedPackage,
   docType: string,
+  /** Freshness of the built file when the caller already has it; otherwise the whole package is checked. */
+  knownBuild?: () => Promise<Freshness | undefined>,
 ): Promise<DocumentHttpResult> {
   const locale = pkg.config.locale;
   const ui = getStrings(locale).ui;
@@ -440,7 +442,10 @@ export async function getDocumentResponse(
   ];
 
   let build: Freshness = 'missing';
-  if (fs.existsSync(outPath)) {
+  const known = fs.existsSync(outPath) ? await knownBuild?.() : undefined;
+  if (known) {
+    build = known;
+  } else if (fs.existsSync(outPath)) {
     const normalCheck = await checkPackage({
       pkg,
       final: false,

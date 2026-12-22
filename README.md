@@ -229,9 +229,14 @@ El extractor **lista lo que está escrito literalmente y nunca infiere significa
 
 `handover ui` abre en el navegador una vista del paquete, servida solo en tu máquina (`127.0.0.1`, con un token de sesión):
 
-- **Mesa de entrega:** el sello con el commit entregado y el estado (listo, con observaciones o bloqueado, con las mismas reglas que `handover check`), lo que falta agrupado por responsable (tú, el agente o el kit) y el estado de cada folio.
-- **Bandeja:** todos los pendientes con su `archivo:línea` y el fragmento del documento. Respondes en el margen y la respuesta queda en `docs/handover/review.yaml`; los pasos mecánicos (recompilar, sincronizar, diagramas) se ejecutan con un botón y muestran su salida en vivo.
-- **Aceptación y acta:** el cliente marca cada caso de las pruebas de aceptación (Conforme, No conforme, No aplica), abre una observación en los no conformes y puede registrarla como hallazgo. Todo queda en `docs/handover/acceptance.yaml`; los bloques `[[TRAZABILIDAD]]` (también usable en `informe-verificacion`), `[[REGISTRO_ACEPTACION]]`, `[[OBSERVACIONES_ACEPTACION]]` y `[[RESUMEN_ACEPTACION]]` lo llevan al papel, y `handover check` avisa de casos sin ejecutar, trazabilidad inconsistente (`trace-*`) y, con `--final`, de casos o observaciones críticas o referencias faltantes sin cerrar.
+- **Empezar desde cero:** si el repositorio no tiene paquete, la primera pantalla lo crea. Propone nombre, versión y siglas a partir del repositorio, y eliges los documentos.
+- **Entrega:** qué está hecho y qué sigue (escribir, responder, corregir, compilar, probar, firmar), con las mismas reglas que `handover check`, y cada documento con su portada y su descarga en Word y PDF.
+- **Encargo para el agente:** los documentos los escribe tu agente. La interfaz arma el texto con lo que falta escribir, tus respuestas y tus comentarios; lo copias y lo pegas en el agente.
+- **Por resolver:** los datos que solo tú conoces. Tu respuesta queda en `docs/handover/review.yaml` y pasa a la siguiente pregunta.
+- **Documento:** en **Texto** seleccionas un pasaje y lo comentas (tecla C), o pulsas un `[por confirmar]` para responderlo. En **PDF** ves el archivo que recibirá el cliente.
+- **Capturas y diagramas:** visor con zoom, pantalla completa, dónde aparece cada imagen, la fuente del diagrama y un campo para pedir un cambio.
+- **Aceptación:** el cliente marca cada caso (Conforme, No conforme, No aplica), abre una observación en los no conformes y puede registrarla como hallazgo. Todo queda en `docs/handover/acceptance.yaml`; los bloques `[[TRAZABILIDAD]]` (también usable en `informe-verificacion`), `[[REGISTRO_ACEPTACION]]`, `[[OBSERVACIONES_ACEPTACION]]` y `[[RESUMEN_ACEPTACION]]` lo llevan al papel, y `handover check` avisa de casos sin ejecutar, trazabilidad inconsistente (`trace-*`) y, con `--final`, de casos o observaciones críticas o referencias faltantes sin cerrar.
+- **Buscar (Ctrl+K):** cualquier pantalla, apartado, pendiente, hallazgo o acción.
 - Se actualiza sola cuando el agente o tú cambian archivos.
 
 El agente consulta las respuestas con `handover review list --open` y las cierra con `handover review resolve <id> --note "…"`. La interfaz nunca muestra valores de secretos, no lee fuera del repositorio ni sirve archivos `.env`, y solo edita `handover.yaml`, `findings.yaml`, `notes/*.yaml` y `review.yaml`.

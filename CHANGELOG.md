@@ -2,6 +2,27 @@
 
 Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). El proyecto sigue [versionado semántico](https://semver.org/lang/es/).
 
+## [2.9.0] - 2026-12-22
+
+### Añadido
+
+- **`handover ui` arranca sin paquete.** Antes terminaba con un error; ahora muestra una pantalla que lo crea con los datos del repositorio. También se agregan documentos desde la interfaz.
+- **Vista del PDF compilado** y descarga del Word y del PDF de cada documento.
+- **Visor de capturas y diagramas** con zoom, pantalla completa, dónde aparece cada imagen, la fuente del diagrama y un campo para pedir cambios.
+- **Encargo para el agente:** texto listo para copiar con lo que falta escribir, corregir y aplicar.
+- **Buscador (Ctrl+K)**, tema claro u oscuro y paneles que se redimensionan y se pliegan.
+- API: `GET` y `POST /api/setup`, descargas en `/api/asset`, acción `new` y uso de cada imagen en `/api/evidence`.
+
+### Cambiado
+
+- **Interfaz rediseñada por completo.** El sello, el lomo y la columna fija de anotaciones desaparecen: los documentos ocupan el centro y los comentarios se escriben junto al texto.
+- Los documentos que siguen con la plantilla se muestran como «Sin escribir», sin contar sus huecos como preguntas para la persona.
+- Abrir un documento ya no repite la revisión completa del paquete: en el paquete de prueba más grande pasó de unos 1,9 s a menos de 0,1 s.
+
+### Corregido
+
+- La palabra «todo» se resaltaba como si fuera una marca `TODO`.
+
 ## [2.8.0] - 2026-12-21
 
 ### Añadido

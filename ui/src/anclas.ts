@@ -55,12 +55,23 @@ function extremos(rango: Range): { primero: Text; ultimo: Text } | null {
   return primero && ultimo ? { primero, ultimo } : null;
 }
 
+/** Extiende la selección hasta los bordes de las palabras que tocó, para no citar media palabra. */
+function ajustarAPalabras(sel: Selection): void {
+  const r = sel.getRangeAt(0);
+  const letra = /[\p{L}\p{N}]/u;
+  let { startContainer: a, startOffset: i, endContainer: b, endOffset: j } = r;
+  if (a instanceof Text) while (i > 0 && i < a.data.length && letra.test(a.data[i]) && letra.test(a.data[i - 1])) i--;
+  if (b instanceof Text) while (j > 0 && j < b.data.length && letra.test(b.data[j - 1]) && letra.test(b.data[j])) j++;
+  if (i !== r.startOffset || j !== r.endOffset) sel.setBaseAndExtent(a, i, b, j);
+}
+
 /** Selección actual dentro de `raiz` (la hoja del documento), o null si no hay un pasaje comentable. */
 export function leerSeleccion(raiz: HTMLElement | null, contenedor: HTMLElement | null): Seleccion | null {
   const sel = window.getSelection();
   if (!raiz || !contenedor || !sel || sel.rangeCount === 0 || sel.isCollapsed) return null;
+  if (!raiz.contains(sel.getRangeAt(0).commonAncestorContainer)) return null;
+  ajustarAPalabras(sel);
   const rango = sel.getRangeAt(0);
-  if (!raiz.contains(rango.commonAncestorContainer)) return null;
   const quote = normalizar(sel.toString());
   if (!quote) return null;
   const ext = extremos(rango);
