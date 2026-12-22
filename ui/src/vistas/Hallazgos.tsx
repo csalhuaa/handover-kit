@@ -3,13 +3,15 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import type { FindingSeverity, FindingStatus, FindingView, ResultSuiteView } from '../../../src/ui/contract';
 import { ApiFailure, getFindings, getResults, patchFinding } from '../api';
 import { corto, duracion, fechaDia, plural } from '../format';
-import { useMargen } from '../margen';
+import { useLista } from '../lista';
+import { Panel } from '../panel';
 import { useRecurso } from '../recurso';
-import { ErrorLectura, Encabezado } from './comunes';
+import { useRuta } from '../router';
+import { Encabezado, ErrorLectura } from './comunes';
 
 const GRAVEDAD: Record<FindingSeverity, string> = { blocker: 'Bloqueante', high: 'Alta', medium: 'Media', low: 'Baja' };
 const ORDEN_GRAVEDAD: FindingSeverity[] = ['blocker', 'high', 'medium', 'low'];
-const ESTADO: Record<FindingStatus, string> = { open: 'abierto', fixed: 'corregido', accepted: 'aceptado', rejected: 'rechazado' };
+const ESTADO: Record<FindingStatus, string> = { open: 'Abierto', fixed: 'Corregido', accepted: 'Aceptado', rejected: 'Rechazado' };
 const ORDEN_ESTADO: FindingStatus[] = ['open', 'fixed', 'accepted', 'rejected'];
 
 export function ordenarHallazgos(lista: FindingView[]): FindingView[] {
@@ -26,14 +28,16 @@ function Correccion({ f }: { f: FindingView }) {
   return <span>Corregido en {c}</span>;
 }
 
-function FilaHallazgo({ f, elegido, alElegir }: { f: FindingView; elegido: boolean; alElegir: (id: string) => void }) {
-  const id = `h:${f.id}`;
+type AtributosFila = ReturnType<ReturnType<typeof useLista>['fila']>;
+
+function FilaHallazgo({ f, attrs }: { f: FindingView; attrs: AtributosFila }) {
   return (
-    <li class={`fila grav-${f.severity}`} role="option" aria-selected={elegido} tabIndex={elegido ? 0 : -1} data-id={id} onClick={() => alElegir(id)} onFocus={() => alElegir(id)}>
+    <li class={`fila ${f.status === 'open' ? '' : 'contestada'}`} {...attrs}>
+      <span class={`gravedad g-${f.severity}`}>{GRAVEDAD[f.severity]}</span>
       <div>
         <span class="titulo"><span class="id">{f.id}</span> {f.title}</span>
         <span class="donde">
-          Gravedad {GRAVEDAD[f.severity].toLowerCase()}, {ESTADO[f.status]}
+          {ESTADO[f.status]}{f.area ? `, ${f.area}` : ''}
           {f.fixCommit && <>. <Correccion f={f} /></>}
         </span>
       </div>
@@ -71,11 +75,10 @@ function recuento(s: ResultSuiteView): string {
   return extra.length ? `${base}, ${extra.join(', ')}` : base;
 }
 
-function FilaSuite({ s, elegido, alElegir }: { s: ResultSuiteView; elegido: boolean; alElegir: (id: string) => void }) {
-  const id = `s:${s.name}`;
+function FilaSuite({ s, attrs }: { s: ResultSuiteView; attrs: AtributosFila }) {
   const mala = s.failed + s.errors > 0;
   return (
-    <li class={`fila suite ${mala ? 'con-fallas' : ''}`} role="option" aria-selected={elegido} tabIndex={elegido ? 0 : -1} data-id={id} onClick={() => alElegir(id)} onFocus={() => alElegir(id)}>
+    <li class={`fila suite ${mala ? 'con-fallas' : ''}`} {...attrs}>
       <div>
         <span class="titulo">{s.name}</span>
         <span class="donde"><span class={mala ? 'mal' : ''}>{recuento(s)}</span></span>
@@ -180,9 +183,9 @@ function Editor({ f, etag, alGuardar, alRecargar }: { f: FindingView; etag: stri
 
 function NotaHallazgo({ f, etag, alGuardar, alRecargar }: { f: FindingView; etag: string | null; alGuardar: () => void; alRecargar: () => void }) {
   return (
-    <div class="nota-int">
-      <p class="ref"><code>findings.yaml{f.line ? `:${f.line}` : ''}</code></p>
-      {f.area && <p class="texto-margen apagado">Área: {f.area}</p>}
+    <div class="detalle">
+      <p><span class={`gravedad g-${f.severity}`}>{GRAVEDAD[f.severity]}</span></p>
+      <h2>{f.id} {f.title}</h2>
       {f.description ? <p class="texto-margen">{f.description}</p> : <p class="texto-margen apagado">Este hallazgo no tiene descripción en findings.yaml.</p>}
       {f.note && <p class="texto-margen"><strong>Nota.</strong> {f.note}</p>}
       <p class="ayuda verif">{f.verified ? `Verificado el ${fechaDia(f.verified.date)}, ${f.verified.method}.` : 'Sin verificación registrada.'}</p>
@@ -193,7 +196,8 @@ function NotaHallazgo({ f, etag, alGuardar, alRecargar }: { f: FindingView; etag
 
 function NotaSuite({ s }: { s: ResultSuiteView }) {
   return (
-    <div class="nota-int">
+    <div class="detalle">
+      <h2>{s.name}</h2>
       <p class="ref">
         {s.commit ? <>Commit <code>{corto(s.commit)}</code></> : 'Sin commit registrado'}
         {s.recordedAt ? `, ${fechaDia(s.recordedAt)}` : ''}
@@ -228,7 +232,12 @@ export function Hallazgos() {
   const lista = ordenarHallazgos(hallazgos.datos?.findings ?? []);
   const suites = resultados.datos?.suites ?? [];
   const claves = [...lista.map((f) => `h:${f.id}`), ...suites.map((s) => `s:${s.name}`)];
-  const sel = useMargen(claves);
+  const { params } = useRuta();
+  const sel = useLista(claves);
+  const pedido = params.get('id');
+  useEffect(() => {
+    if (pedido) sel.irA(`h:${pedido}`);
+  }, [pedido, claves.length]);
   const etag = hallazgos.datos?.etag ?? null;
   const cargando = (hallazgos.cargando && !hallazgos.datos) || (resultados.cargando && !resultados.datos);
   const abiertos = lista.filter((f) => f.status === 'open').length;
@@ -250,23 +259,22 @@ export function Hallazgos() {
         <div class="hoja-int">
           <ErrorLectura error={hallazgos.error ?? resultados.error} alReintentar={reintentar} />
           <Encabezado titulo="Hallazgos y pruebas">
-            <p class="anclaje" aria-live="polite">
-              {cargando ? 'Leyendo el expediente…' : `${plural(abiertos, 'hallazgo abierto', 'hallazgos abiertos')} de ${lista.length}, ${plural(suites.length, 'suite de pruebas', 'suites de pruebas')}`}
+            <p class="explica" aria-live="polite">
+              {cargando ? 'Leyendo la entrega…' : `${plural(abiertos, 'hallazgo abierto', 'hallazgos abiertos')} de ${lista.length}, ${plural(suites.length, 'suite de pruebas', 'suites de pruebas')}`}
             </p>
           </Encabezado>
 
           <section class="grupo" aria-labelledby="g-hallazgos">
-            <h2 id="g-hallazgos">Hallazgos<span class="n-grupo">{lista.length}</span></h2>
+            <h2 id="g-hallazgos">Hallazgos<span class="cuenta">{lista.length}</span></h2>
             {lista.length === 0 && !cargando ? (
               <p>No hay hallazgos registrados. Cuando el equipo o el agente encuentren uno, anótalo en <code>findings.yaml</code> y aparecerá aquí.</p>
             ) : (
               <>
-                <p>De más grave a menos grave, con los abiertos primero. La franja de la izquierda marca la gravedad.</p>
                 <ul class="filas" role="listbox" aria-label="Hallazgos" onKeyDown={sel.teclas}>
                   {lista.map((f) => (
                     <Fragment key={f.id}>
-                      <FilaHallazgo f={f} elegido={sel.elegido === `h:${f.id}`} alElegir={sel.elegir} />
-                      {sel.angosto && sel.elegido === `h:${f.id}` && <li role="none" class="nota-en-fila"><NotaHallazgo f={f} etag={etag} alGuardar={hallazgos.recargar} alRecargar={hallazgos.recargar} /></li>}
+                      <FilaHallazgo f={f} attrs={sel.fila(`h:${f.id}`)} />
+                      {sel.angosto && sel.elegido === `h:${f.id}` && <li role="none" class="detalle-en-fila"><NotaHallazgo f={f} etag={etag} alGuardar={hallazgos.recargar} alRecargar={hallazgos.recargar} /></li>}
                     </Fragment>
                   ))}
                 </ul>
@@ -275,17 +283,16 @@ export function Hallazgos() {
           </section>
 
           <section class="grupo" aria-labelledby="g-pruebas">
-            <h2 id="g-pruebas">Pruebas<span class="n-grupo">{suites.length}</span></h2>
+            <h2 id="g-pruebas">Pruebas<span class="cuenta">{suites.length}</span></h2>
             {suites.length === 0 && !cargando ? (
               <p>Todavía no hay resultados de pruebas. Corre <code>handover test</code> o importa un reporte con <code>handover results import</code>.</p>
             ) : (
               <>
-                <p>Cada suite dice quién la ejecutó y si corresponde al código entregado.</p>
                 <ul class="filas" role="listbox" aria-label="Suites de pruebas" onKeyDown={sel.teclas}>
                   {suites.map((s) => (
                     <Fragment key={s.name}>
-                      <FilaSuite s={s} elegido={sel.elegido === `s:${s.name}`} alElegir={sel.elegir} />
-                      {sel.angosto && sel.elegido === `s:${s.name}` && <li role="none" class="nota-en-fila"><NotaSuite s={s} /></li>}
+                      <FilaSuite s={s} attrs={sel.fila(`s:${s.name}`)} />
+                      {sel.angosto && sel.elegido === `s:${s.name}` && <li role="none" class="detalle-en-fila"><NotaSuite s={s} /></li>}
                     </Fragment>
                   ))}
                 </ul>
@@ -294,9 +301,7 @@ export function Hallazgos() {
           </section>
         </div>
       </main>
-      <aside class="margen" aria-label="Anotación al margen" ref={sel.margenRef}>
-        {!sel.angosto && (nota ? <div class="nota" style={{ top: `${sel.top}px` }}>{nota}</div> : !cargando && <p class="margen-vacio">Elige un hallazgo o una suite para ver su detalle.</p>)}
-      </aside>
+      {!sel.angosto && nota && <Panel id="hallazgos" etiqueta="Detalle" inicial={420}>{nota}</Panel>}
     </>
   );
 }

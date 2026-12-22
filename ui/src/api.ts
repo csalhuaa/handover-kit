@@ -20,6 +20,9 @@ import type {
   ObservationUpdate,
   ResultsResponse,
   ReviewItem,
+  ReviewStatus,
+  SetupRequest,
+  SetupResponse,
   StateResponse,
   TableRow,
   TraceabilityResponse,
@@ -101,11 +104,19 @@ export function postReview(body: NewReviewRequest): Promise<ReviewItem> {
   return request('/api/review', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 }
 
-/** Comentarios y notas de revisión de un documento; acepta la lista suelta o `{ items }`. */
-export async function getReviews(documento: string): Promise<ReviewItem[]> {
-  const r = await request<ReviewItem[] | { items: ReviewItem[] }>(`/api/review?document=${encodeURIComponent(documento)}`);
-  return Array.isArray(r) ? r : r.items;
-}
+/** Notas de revisión de un documento, o de todo el paquete, con el etag de review.yaml. */
+export const getReviews = (documento?: string): Promise<{ items: ReviewItem[]; etag: string | null }> =>
+  request(`/api/review${documento ? `?document=${encodeURIComponent(documento)}` : ''}`);
+
+export const patchReview = (id: string, etag: string | null, status: ReviewStatus) =>
+  patchConEtag<ReviewItem>(`/api/review/${encodeURIComponent(id)}`, etag, { status });
+
+export const getSetup = (): Promise<SetupResponse> => request('/api/setup');
+export const postSetup = (cuerpo: SetupRequest): Promise<SetupResponse> =>
+  request('/api/setup', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cuerpo) });
+
+/** El mismo archivo, como descarga. */
+export const descarga = (url: string): string => `${url}&download=1`;
 
 export function postAction(name: string, args: string[]): Promise<ActionStart> {
   return request('/api/actions', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, args }) });

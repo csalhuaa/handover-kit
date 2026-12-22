@@ -6,6 +6,7 @@ import { casosIniciales, finalCheckInicial, observacionesIniciales, trazabilidad
 import { notasIniciales, pagina } from './fixtures/datos';
 import { recontar } from './src/aceptacion';
 import { comentariosIniciales } from './fixtures/comentarios';
+import { arranque, pdfDeEjemplo } from './fixtures/arranque';
 import { documento, imagenDeEjemplo } from './fixtures/documentos';
 import { evidence } from './fixtures/evidencia';
 import { findings, results } from './fixtures/hallazgos';
@@ -39,6 +40,7 @@ const revisiones: ReviewItem[] = comentariosIniciales();
 let hallazgos: FindingView[] = structuredClone(findings.findings);
 let etagHallazgos = findings.etag ?? 'e0';
 let version = 0;
+let creado = false;
 let casos: AcceptanceCase[] = casosIniciales();
 let observaciones: AcceptanceObservation[] = observacionesIniciales();
 let etagActa: string | null = null;
@@ -69,6 +71,16 @@ async function handle(req: IncomingMessage, res: ServerResponse, next: Next): Pr
   const p = url.pathname;
   const method = req.method ?? 'GET';
 
+  if (p === '/api/setup') {
+    // `?vacio` en la dirección de la página muestra la primera vista, sin paquete.
+    const vacio = (req.headers.referer ?? '').includes('vacio') && !creado;
+    if (method === 'POST') {
+      if (!vacio) return json(res, 409, { error: 'El paquete ya existe.' } satisfies ApiError);
+      creado = true;
+      return json(res, 201, arranque(true));
+    }
+    return json(res, 200, arranque(!vacio));
+  }
   if (method === 'GET' && p === '/api/state') return json(res, 200, freshState());
   if (method === 'GET' && p === '/api/inbox') return json(res, 200, inbox);
   if (method === 'GET' && p === '/api/file') {
@@ -139,7 +151,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, next: Next): Pr
     const ruta = url.searchParams.get('path') ?? '';
     if (ruta.endsWith('.pdf')) {
       res.writeHead(200, { 'Content-Type': 'application/pdf' });
-      return void res.end('%PDF-1.1\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 0 obj<</Type/Pages/Count 0/Kids[]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF');
+      return void res.end(pdfDeEjemplo());
     }
     const img = imagenDeEjemplo(ruta);
     res.writeHead(200, { 'Content-Type': img.tipo });
@@ -174,6 +186,13 @@ async function handle(req: IncomingMessage, res: ServerResponse, next: Next): Pr
     const documentoPedido = url.searchParams.get('document');
     const items = documentoPedido ? revisiones.filter((r) => r.target.document === documentoPedido) : revisiones;
     return json(res, 200, { items, etag: `r${revisiones.length}` });
+  }
+  const revision = /^\/api\/review\/([^/]+)$/.exec(p);
+  if (method === 'PATCH' && revision) {
+    const r = revisiones.find((x) => x.id === revision[1]);
+    if (!r) return json(res, 404, { error: 'No existe la nota.' } satisfies ApiError);
+    r.status = (JSON.parse((await readBody(req)) || '{}') as { status: ReviewItem['status'] }).status;
+    return json(res, 200, r);
   }
   if (method === 'POST' && p === '/api/review') {
     const body = JSON.parse((await readBody(req)) || '{}') as NewReviewRequest;
@@ -235,7 +254,7 @@ export function fixturesPlugin(): Plugin {
     configurePreviewServer(server) {
       // Misma política que el servidor real, para detectar recursos que la CSP bloquearía.
       server.middlewares.use((_req, res, next) => {
-        res.setHeader('Content-Security-Policy', "default-src 'self'");
+        res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'");
         next();
       });
       server.middlewares.use(middleware);

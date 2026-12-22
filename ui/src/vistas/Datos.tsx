@@ -3,7 +3,8 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import type { DataPage, DependencyRow, EndpointRow, NotesKind, TableRow } from '../../../src/ui/contract';
 import { ApiFailure, getData, patchNotes } from '../api';
 import { plural } from '../format';
-import { useMargen } from '../margen';
+import { useLista } from '../lista';
+import { Panel } from '../panel';
 import { useRecurso } from '../recurso';
 import { irA, useRuta } from '../router';
 import { Encabezado, ErrorLectura } from './comunes';
@@ -151,7 +152,8 @@ function Editor({ tipo, fila, etag, alGuardar, alRecargar }: EditorProps) {
 function NotaFila({ tipo, fila, etag, alGuardar, alRecargar }: EditorProps) {
   const at = atencionDe(tipo.kind, fila);
   return (
-    <div class="nota-int">
+    <div class="detalle">
+      <h2>{'name' in fila ? fila.name : (fila as EndpointRow).path}</h2>
       <p class="ref"><code>{tipo.archivo}</code>, clave <code>{fila.key}</code></p>
       {tipo.kind === 'dependencies' && (() => {
         const d = fila as DependencyRow;
@@ -216,7 +218,7 @@ export function Datos() {
 
   const filas = (t: Tipo): Fila[] => (recursos[t.kind].datos?.rows ?? []) as Fila[];
   const claves = TIPOS.flatMap((t) => filas(t).map((f) => `${t.prefijo}:${f.key}`));
-  const sel = useMargen(claves);
+  const sel = useLista(claves, { primera: false });
   const cargando = TIPOS.some((t) => recursos[t.kind].cargando && !recursos[t.kind].datos);
   const error = deps.error ?? esquema.error ?? api.error;
 
@@ -249,24 +251,24 @@ export function Datos() {
   return (
     <>
       <main class="hoja" id="contenido" tabIndex={-1} ref={sel.hojaRef}>
-        <div class="hoja-int hoja-ancha">
+        <div class="hoja-int ancha">
           <ErrorLectura error={error} alReintentar={reintentar} />
           <Encabezado titulo="Datos y licencias">
-            <p class="anclaje" aria-live="polite">{cargando ? 'Leyendo el expediente…' : todas ? 'Se muestran todas las filas.' : 'Se muestran las filas que necesitan atención: sin licencia, sin propósito, sin describir.'}</p>
+            <p class="explica" aria-live="polite">{cargando ? 'Leyendo la entrega…' : todas ? 'Se muestran todas las filas.' : 'Se muestran las filas que necesitan atención: sin licencia, sin propósito, sin describir.'}</p>
           </Encabezado>
 
           <nav class="indice-hoja" aria-label="Secciones de esta hoja">
             {TIPOS.map((t) => (
               <button key={t.kind} type="button" class="enlace" onClick={() => irASeccion(`dt-${t.kind}`)}>
-                {t.titulo} <span class="cuenta-chip">{recursos[t.kind].datos?.total ?? '…'}</span>
+                {t.titulo} <span class="cuenta">{recursos[t.kind].datos?.total ?? '…'}</span>
               </button>
             ))}
           </nav>
 
           <div class="filtros">
-            <div class="grupo-filtro" role="group" aria-label="Qué filas ver">
-              <button type="button" class="chip" aria-pressed={!todas} onClick={() => filtrar('')}>Necesitan atención</button>
-              <button type="button" class="chip" aria-pressed={todas} onClick={() => filtrar('todas')}>Todas</button>
+            <div class="pestanas" role="group" aria-label="Qué filas ver">
+              <button type="button" aria-pressed={!todas} onClick={() => filtrar('')}>Necesitan atención</button>
+              <button type="button" aria-pressed={todas} onClick={() => filtrar('todas')}>Todas</button>
             </div>
             <div class="campo-filtro">
               <label for="f-buscar">Buscar por nombre</label>
@@ -286,7 +288,7 @@ export function Datos() {
             const cab = CABECERA[t.kind];
             return (
               <section class="grupo" key={t.kind} aria-labelledby={`dt-${t.kind}`}>
-                <h2 id={`dt-${t.kind}`} tabIndex={-1}>{t.titulo}<span class="n-grupo">{r.datos?.total ?? ''}</span></h2>
+                <h2 id={`dt-${t.kind}`} tabIndex={-1}>{t.titulo}<span class="cuenta">{r.datos?.total ?? ''}</span></h2>
                 {r.datos && lista.length === 0 ? (
                   <div class="vacio sin-relleno">
                     <p>
@@ -299,7 +301,6 @@ export function Datos() {
                 ) : (
                   <>
                     <div class="fila-dato cab" aria-hidden="true">
-                      <span />
                       <span>{cab[0]}</span><span>{cab[1]}</span><span>{cab[2]}</span><span>{cab[3]}</span>
                     </div>
                     <ul class="filas datos" role="listbox" aria-label={t.titulo} onKeyDown={sel.teclas}>
@@ -309,11 +310,11 @@ export function Datos() {
                         const elegido = sel.elegido === id;
                         return (
                           <Fragment key={f.key}>
-                            <li class={`fila fila-dato ${at === 'sin-licencia' ? 'grav-blocker' : at ? 'grav-medium' : 'grav-ok'}`} role="option" aria-selected={elegido} tabIndex={elegido ? 0 : -1} data-id={id} onClick={() => sel.elegir(id)} onFocus={() => sel.elegir(id)}>
+                            <li class={`fila fila-dato ${at ? 'atencion' : ''}`} {...sel.fila(id)}>
                               <Celdas kind={t.kind} f={f} />
                               {at && <span class="sr">{at === 'sin-licencia' ? 'Necesita atención: sin licencia' : 'Necesita atención: falta el texto'}</span>}
                             </li>
-                            {sel.angosto && elegido && <li role="none" class="nota-en-fila">{nota(t, f)}</li>}
+                            {sel.angosto && elegido && <li role="none" class="detalle-en-fila">{nota(t, f)}</li>}
                           </Fragment>
                         );
                       })}
@@ -326,9 +327,7 @@ export function Datos() {
           })}
         </div>
       </main>
-      <aside class="margen" aria-label="Anotación al margen" ref={sel.margenRef}>
-        {!sel.angosto && (actual?.f ? <div class="nota" style={{ top: `${sel.top}px` }}>{nota(actual.t, actual.f)}</div> : !cargando && <p class="margen-vacio">Elige una fila para ver su detalle y escribir su propósito, descripción o resumen.</p>)}
-      </aside>
+      {!sel.angosto && actual?.f && <Panel id="datos" etiqueta="Detalle de la fila" inicial={400}>{nota(actual.t, actual.f)}</Panel>}
     </>
   );
 }

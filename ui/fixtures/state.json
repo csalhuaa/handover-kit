@@ -29,7 +29,10 @@
       "build": "fresh",
       "pending": 7,
       "lintWarnings": 0,
-      "lintErrors": 0
+      "lintErrors": 0,
+      "content": "written",
+      "pdfUrl": "/api/asset?path=documents%2Fmanual-usuario%2Fdist%2Fmanual-usuario.pdf",
+      "docxUrl": "/api/asset?path=documents%2Fmanual-usuario%2Fdist%2Fmanual-usuario.docx"
     },
     {
       "order": 2,
@@ -42,7 +45,10 @@
       "build": "fresh",
       "pending": 4,
       "lintWarnings": 0,
-      "lintErrors": 0
+      "lintErrors": 0,
+      "content": "written",
+      "pdfUrl": "/api/asset?path=documents%2Fmanual-tecnico%2Fdist%2Fmanual-tecnico.pdf",
+      "docxUrl": "/api/asset?path=documents%2Fmanual-tecnico%2Fdist%2Fmanual-tecnico.docx"
     },
     {
       "order": 3,
@@ -55,7 +61,10 @@
       "build": "fresh",
       "pending": 0,
       "lintWarnings": 0,
-      "lintErrors": 0
+      "lintErrors": 0,
+      "content": "written",
+      "pdfUrl": "/api/asset?path=documents%2Fdiccionario-datos%2Fdist%2Fdiccionario-datos.pdf",
+      "docxUrl": "/api/asset?path=documents%2Fdiccionario-datos%2Fdist%2Fdiccionario-datos.docx"
     },
     {
       "order": 4,
@@ -68,7 +77,10 @@
       "build": "stale",
       "pending": 0,
       "lintWarnings": 0,
-      "lintErrors": 0
+      "lintErrors": 0,
+      "content": "written",
+      "pdfUrl": "/api/asset?path=documents%2Fdependencias-licencias%2Fdist%2Fdependencias-licencias.pdf",
+      "docxUrl": "/api/asset?path=documents%2Fdependencias-licencias%2Fdist%2Fdependencias-licencias.docx"
     },
     {
       "order": 5,
@@ -81,7 +93,10 @@
       "build": "fresh",
       "pending": 4,
       "lintWarnings": 0,
-      "lintErrors": 0
+      "lintErrors": 0,
+      "content": "written",
+      "pdfUrl": "/api/asset?path=documents%2Fnotas-version%2Fdist%2Fnotas-version.pdf",
+      "docxUrl": "/api/asset?path=documents%2Fnotas-version%2Fdist%2Fnotas-version.docx"
     },
     {
       "order": 6,
@@ -94,7 +109,10 @@
       "build": "fresh",
       "pending": 5,
       "lintWarnings": 0,
-      "lintErrors": 0
+      "lintErrors": 0,
+      "content": "written",
+      "pdfUrl": "/api/asset?path=documents%2Fpruebas-aceptacion%2Fdist%2Fpruebas-aceptacion.pdf",
+      "docxUrl": "/api/asset?path=documents%2Fpruebas-aceptacion%2Fdist%2Fpruebas-aceptacion.docx"
     }
   ],
   "counts": {

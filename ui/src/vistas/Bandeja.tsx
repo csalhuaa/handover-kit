@@ -1,88 +1,104 @@
 import { Fragment } from 'preact';
+import { useEffect } from 'preact/hooks';
+import type { InboxItem, Owner } from '../../../src/ui/contract';
+import { BotonAccion } from '../consola';
 import { useDatos } from '../datos';
-import { Fila, Nota, useSeleccion } from '../pendientes';
+import { Encargo } from '../encargo';
+import { useLista } from '../lista';
+import { Panel } from '../panel';
+import { DetallePendiente } from '../pendientes';
 import { irA, useRuta } from '../router';
-import type { Owner } from '../../../src/ui/contract';
+import { conMarcas, Encabezado, ErrorLectura } from './comunes';
 
 const SIN_DOC = '_sin';
+const DUENOS: Array<{ id: Owner; nombre: string; explica: string; vacio: string }> = [
+  { id: 'human', nombre: 'Tuyos', explica: 'Datos que solo tú conoces. Respóndelos aquí y el agente los lleva a los documentos.', vacio: 'No tienes nada por responder.' },
+  { id: 'agent', nombre: 'Del agente', explica: 'Texto por completar o corregir. Copia el encargo y pégalo en tu agente.', vacio: 'El agente no tiene correcciones pendientes.' },
+  { id: 'kit', nombre: 'Del kit', explica: 'Pasos mecánicos que se corren desde aquí.', vacio: 'No hay pasos mecánicos pendientes.' },
+];
 
 export function Bandeja() {
   const { state, items, error, cargando, recargar } = useDatos();
   const { params } = useRuta();
-  const dueno = (params.get('owner') ?? '') as Owner | '';
-  const doc = params.get('doc') ?? '';
+  const pedido = params.get('id');
+  const delPedido = items.find((i) => i.id === pedido)?.owner;
+  const dueno = delPedido ?? ((params.get('owner') || DUENOS.find((d) => items.some((i) => i.owner === d.id))?.id || 'human') as Owner);
+  const doc = pedido ? '' : (params.get('doc') ?? '');
+  const info = DUENOS.find((d) => d.id === dueno) ?? DUENOS[0];
 
+  const enDoc = (i: InboxItem): boolean => !doc || (doc === SIN_DOC ? i.document === null : i.document === doc);
+  const propios = items.filter((i) => i.owner === dueno && enDoc(i));
+  // Agrupados por documento, en el orden del acta; dentro, lo que falta responder va primero.
+  const orden = [...(state?.folios.map((f) => f.type as string | null) ?? []), null];
+  const grupos = orden
+    .map((t) => ({ tipo: t, titulo: state?.folios.find((f) => f.type === t)?.title ?? 'Todo el paquete', lista: propios.filter((i) => (state?.folios.some((f) => f.type === i.document) ? i.document : null) === t).sort((a, b) => Number(!!a.reviewId) - Number(!!b.reviewId)) }))
+    .filter((g) => g.lista.length > 0);
+  const filas = grupos.flatMap((g) => g.lista);
+  const sel = useLista(filas.map((i) => i.id));
+  const actual = filas.find((i) => i.id === sel.elegido) ?? null;
+  const contestadas = propios.filter((i) => i.reviewId).length;
   const filtrar = (owner: string, documento: string): void => irA('bandeja', { owner, doc: documento }, true);
 
-  const filtrados = items.filter((i) => (!dueno || i.owner === dueno) && (!doc || (doc === SIN_DOC ? i.document === null : i.document === doc)));
-  const sel = useSeleccion(filtrados);
-  const cuenta = (o: Owner | ''): number => items.filter((i) => (!o || i.owner === o) && (!doc || (doc === SIN_DOC ? i.document === null : i.document === doc))).length;
-  const documentos = state?.folios ?? [];
-  const haySinDoc = items.some((i) => i.document === null);
-  const duenos: Array<{ id: Owner | ''; nombre: string }> = [
-    { id: '', nombre: 'Todos' },
-    { id: 'human', nombre: 'Te tocan a ti' },
-    { id: 'agent', nombre: 'Del agente' },
-    { id: 'kit', nombre: 'Del kit' },
-  ];
+  useEffect(() => {
+    if (pedido) sel.irA(pedido);
+  }, [pedido, items.length]);
+
+  const siguiente = (): void => {
+    const i = filas.findIndex((x) => x.id === actual?.id);
+    const s = [...filas.slice(i + 1), ...filas.slice(0, Math.max(i, 0))].find((x) => !x.reviewId);
+    if (s) sel.irA(s.id);
+  };
+  const detalle = actual && <DetallePendiente key={actual.id} item={actual} alResolver={siguiente} />;
 
   return (
     <>
       <main class="hoja" id="contenido" tabIndex={-1} ref={sel.hojaRef}>
         <div class="hoja-int">
-          {error && (
-            <div class="error" role="alert">
-              <p>{error}</p>
-              <button class="boton sec" type="button" onClick={recargar}>Reintentar</button>
-            </div>
-          )}
-          <p class="producto">{state ? `${state.product.name} v${state.product.version}` : ' '}</p>
-          <h1>Bandeja</h1>
-          <p class="anclaje" aria-live="polite">{cargando && !state ? 'Leyendo el expediente…' : `Mostrando ${filtrados.length} de ${items.length} pendientes`}</p>
-
+          <ErrorLectura error={error} alReintentar={recargar} />
+          <Encabezado titulo="Por resolver" />
           <div class="filtros">
-            <div class="grupo-filtro" role="group" aria-label="Responsable">
-              {duenos.map((d) => (
-                <button key={d.id} type="button" class="chip" aria-pressed={dueno === d.id} onClick={() => filtrar(d.id, doc)}>
-                  {d.nombre} <span class="cuenta-chip">{cuenta(d.id)}</span>
+            <div class="pestanas" role="group" aria-label="Responsable">
+              {DUENOS.map((d) => (
+                <button key={d.id} type="button" aria-pressed={dueno === d.id} onClick={() => filtrar(d.id, doc)}>
+                  {d.nombre} <span class="cuenta">{items.filter((i) => i.owner === d.id && enDoc(i)).length}</span>
                 </button>
               ))}
             </div>
-            <div class="campo-filtro">
-              <label for="f-doc">Documento</label>
-              <select id="f-doc" value={doc} onChange={(e) => filtrar(dueno, (e.target as HTMLSelectElement).value)}>
+            <label class="campo-filtro">
+              <span class="sr">Documento</span>
+              <select value={doc} onChange={(e) => filtrar(dueno, e.currentTarget.value)}>
                 <option value="">Todos los documentos</option>
-                {documentos.map((f) => <option key={f.type} value={f.type}>{f.title}</option>)}
-                {haySinDoc && <option value={SIN_DOC}>Del paquete, sin documento</option>}
+                {state?.folios.map((f) => <option key={f.type} value={f.type}>{f.title}</option>)}
+                {items.some((i) => i.document === null) && <option value={SIN_DOC}>Todo el paquete</option>}
               </select>
-            </div>
+            </label>
           </div>
+          <p class="explica" aria-live="polite">
+            {cargando && !state ? 'Leyendo la entrega…' : propios.length ? info.explica : doc ? `${info.vacio.replace('.', '')} en este documento.` : info.vacio}
+            {dueno === 'human' && contestadas > 0 && ` Ya respondiste ${contestadas} de ${propios.length}.`}
+          </p>
+          {dueno === 'agent' && propios.length > 0 && <Encargo />}
 
-          {filtrados.length === 0 && !cargando ? (
-            <div class="vacio">
-              <p>{items.length === 0 ? 'No hay pendientes. Cuando el kit o el agente encuentren algo, aparecerá aquí.' : 'Ningún pendiente coincide con estos filtros. Quita un filtro para ver el resto.'}</p>
-              {items.length > 0 && <button class="boton sec" type="button" onClick={() => filtrar('', '')}>Quitar los filtros</button>}
-            </div>
-          ) : (
-            <ul class="filas" role="listbox" aria-label="Pendientes" onKeyDown={sel.teclas}>
-              {filtrados.map((it) => (
-                <Fragment key={it.id}>
-                  <Fila item={it} elegido={sel.elegido === it.id} alElegir={sel.elegir} dueno />
-                  {sel.angosto && sel.actual?.id === it.id && <li role="none" class="nota-en-fila"><Nota item={it} /></li>}
-                </Fragment>
-              ))}
-            </ul>
-          )}
+          {grupos.map((g) => (
+            <section class="grupo" key={g.tipo ?? SIN_DOC} aria-label={g.titulo}>
+              <h2>{g.titulo}<span class="cuenta">{g.lista.length}</span></h2>
+              <ul class="filas" role="listbox" aria-label={g.titulo} onKeyDown={sel.teclas}>
+                {g.lista.map((it) => (
+                  <Fragment key={it.id}>
+                    <li class={`fila ${it.reviewId ? 'contestada' : ''}`} {...sel.fila(it.id)}>
+                      <span class="titulo">{conMarcas(it.title)}</span>
+                      <span class="cuantos">{it.reviewId ? 'Respondida' : it.occurrences > 1 ? `${it.occurrences} menciones` : it.line ? `línea ${it.line}` : ''}</span>
+                    </li>
+                    {sel.angosto && actual?.id === it.id && <li role="none" class="detalle-en-fila">{detalle}</li>}
+                  </Fragment>
+                ))}
+              </ul>
+            </section>
+          ))}
+          {dueno === 'kit' && propios.length > 1 && <p><BotonAccion accion={{ name: 'build', args: ['--all'], label: 'Compilar todo' }} icono="compilar" /></p>}
         </div>
       </main>
-      <aside class="margen" aria-label="Anotación al margen" ref={sel.margenRef}>
-        {!sel.angosto && (
-          sel.actual
-            ? <div class="nota" style={{ top: `${sel.top}px` }}><Nota key={sel.actual.id} item={sel.actual} /></div>
-            : <p class="margen-vacio">Elige un pendiente para ver de dónde sale y cómo resolverlo.</p>
-        )}
-      </aside>
+      {!sel.angosto && detalle && <Panel id="bandeja" etiqueta="Detalle del pendiente" inicial={440}>{detalle}</Panel>}
     </>
   );
 }
-

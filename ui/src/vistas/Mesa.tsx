@@ -1,24 +1,106 @@
-import { Fragment } from 'preact';
-import { useEffect, useState } from 'preact/hooks';
-import type { InboxItem, StateResponse } from '../../../src/ui/contract';
-import { useUltimaEjecucion } from '../acciones';
+import type { ComponentChildren } from 'preact';
+import { useEffect, useRef, useState } from 'preact/hooks';
+import type { FolioInfo, StateResponse } from '../../../src/ui/contract';
+import { compilar, lanzar, useEjecucion } from '../acciones';
+import { descarga, getAcceptance, getSetup } from '../api';
+import { BotonAccion } from '../consola';
 import { useDatos } from '../datos';
+import { Encargo, trabajoAgente } from '../encargo';
+import { ESTADO_DOC, situacion } from '../folios';
 import { corto, fechaBuild, hace, plural } from '../format';
-import { ESTADO_DOC, situacion, TITULO_MARCA } from '../folios';
-import { Fila, FilaKit, Nota, useSeleccion } from '../pendientes';
+import { Icono } from '../iconos';
+import { Tapa } from '../pdf';
+import { useRecurso } from '../recurso';
 import { irA } from '../router';
-
-const MAX_POR_GRUPO = 5;
+import { ErrorLectura } from './comunes';
 
 /** El número y su sustantivo no se separan al cortar la línea. */
 const unido = (texto: string): string => texto.replace(' ', '\u00a0');
 
 export function veredicto(s: StateResponse['seal']): string {
-  const observaciones = s.errors + s.warnings;
-  if (s.readyToSign) return 'La aceptación está completa: puedes firmar el acta';
-  if (s.state === 'blocked') return `No puedes entregar: ${unido(plural(s.blocking, 'error bloquea', 'errores bloquean'))} la entrega`;
-  if (s.state === 'observations') return `Puedes entregar, pero ${observaciones === 1 ? 'queda' : 'quedan'} ${unido(plural(observaciones, 'observación', 'observaciones'))} por cerrar`;
-  return 'Todo está en orden: puedes entregar';
+  if (s.readyToSign) return 'Lista para firmar';
+  if (s.state === 'blocked') return `${unido(plural(s.blocking, 'error impide', 'errores impiden'))} entregar`;
+  if (s.blocking > 0) return `${unido(plural(s.blocking, 'punto', 'puntos'))} por cerrar antes de firmar`;
+  if (s.warnings > 0) return `Se puede entregar, con ${unido(plural(s.warnings, 'aviso', 'avisos'))}`;
+  return 'Todo en orden para entregar';
+}
+
+interface Paso { id: string; nombre: string; hecho: boolean; dato: string; cuerpo: ComponentChildren }
+
+/** El camino de la entrega: qué está hecho, qué sigue y con qué botón. */
+function Camino({ pasos }: { pasos: Paso[] }) {
+  const sigue = pasos.find((p) => !p.hecho) ?? pasos[pasos.length - 1];
+  const [visto, setVisto] = useState<string | null>(null);
+  const abierto = pasos.find((p) => p.id === visto) ?? sigue;
+  return (
+    <section class="camino" aria-label="Camino de la entrega">
+      <ol>
+        {pasos.map((p) => (
+          <li key={p.id} class={p.hecho ? 'hecho' : p === sigue ? 'sigue' : ''}>
+            <button type="button" aria-expanded={p === abierto} aria-controls="camino-detalle" onClick={() => setVisto(p.id)}>
+              <span class="camino-marca" aria-hidden="true">{p.hecho && <Icono n="visto" t={12} />}</span>
+              <span class="camino-nombre">{p.nombre}<span class="sr">{p.hecho ? ', hecho' : p === sigue ? ', es lo que sigue' : ', pendiente'}</span></span>
+              <span class="camino-dato">{p.dato}</span>
+            </button>
+          </li>
+        ))}
+      </ol>
+      <div id="camino-detalle" class="camino-detalle">{abierto.cuerpo}</div>
+    </section>
+  );
+}
+
+function Documento({ f, ahora }: { f: FolioInfo; ahora: Date }) {
+  const s = situacion(f);
+  const abrir = (vista?: string) => (e: MouseEvent): void => {
+    if (e.ctrlKey || e.metaKey) return;
+    e.preventDefault();
+    irA('expediente', { doc: f.type, ...(vista ? { ver: vista } : {}) });
+  };
+  return (
+    <li class="documento-ficha">
+      <a class="tapa" href={`#/expediente?doc=${f.type}`} onClick={abrir()} aria-label={`Abrir ${f.title}`} tabIndex={-1}>
+        <span class="tapa-blanca" aria-hidden="true"><span>{f.title}</span><small>{f.content === 'template' ? 'Sin escribir' : f.build === 'missing' ? 'Sin compilar' : ''}</small></span>
+        {f.pdfUrl && <Tapa url={f.pdfUrl} version={f.lastBuildAt} />}
+      </a>
+      <div class="ficha-texto">
+        <h3><a href={`#/expediente?doc=${f.type}`} onClick={abrir()}>{f.title}</a></h3>
+        <p class="ficha-meta">{f.code ? `${f.code}, ` : ''}{ESTADO_DOC[f.status]}</p>
+        <p class={`ficha-estado t-${s.marca}`}><span class={`punto p-${s.marca}`} aria-hidden="true" />{s.largo}</p>
+        {f.build !== 'missing' && <p class="ficha-meta">Compilado: {fechaBuild(f.lastBuildAt, ahora).toLowerCase()}</p>}
+      </div>
+      <div class="ficha-acciones">
+        {f.build !== 'fresh' && <BotonAccion accion={compilar(f.type, f.title)} texto="Compilar" icono="compilar" />}
+        {f.pdfUrl && <a class="boton plano" href={descarga(f.pdfUrl)} download aria-label={`Descargar ${f.title} en PDF`}><Icono n="bajar" />PDF</a>}
+        {f.docxUrl && <a class="boton plano" href={descarga(f.docxUrl)} download aria-label={`Descargar ${f.title} en Word`}><Icono n="bajar" />Word</a>}
+      </div>
+    </li>
+  );
+}
+
+/** Agrega al paquete uno de los documentos del catálogo. */
+function Agregar() {
+  const { recargar } = useDatos();
+  const { ocupado } = useEjecucion();
+  const setup = useRecurso(getSetup, ['state']);
+  const ref = useRef<HTMLDetailsElement>(null);
+  const libres = setup.datos?.documents.filter((d) => !d.exists) ?? [];
+  if (libres.length === 0) return null;
+  return (
+    <details class="menu" ref={ref} onKeyDown={(e) => { if (e.key === 'Escape' && ref.current) ref.current.open = false; }}>
+      <summary class="boton sec"><Icono n="mas" />Agregar documento</summary>
+      <ul>
+        {libres.map((d) => (
+          <li key={d.type}>
+            <button type="button" disabled={ocupado} onClick={() => {
+              if (ref.current) ref.current.open = false;
+              void lanzar({ name: 'new', args: [d.type], label: `Agregar ${d.title}` }, () => { recargar(); setup.recargar(); });
+            }}>{d.title}</button>
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
 }
 
 function useAhora(): Date {
@@ -31,116 +113,78 @@ function useAhora(): Date {
 }
 
 export function Mesa() {
-  const { state, items, error, cargando, recargar } = useDatos();
+  const datos = useDatos();
+  const { state, items, error, cargando, recargar } = datos;
   const ahora = useAhora();
-  const [ultima, cerrarUltima] = useUltimaEjecucion();
-  const humanos = items.filter((i) => i.owner === 'human');
-  const agente = items.filter((i) => i.owner === 'agent');
-  const kit = items.filter((i) => i.owner === 'kit');
-  const visibles = [...humanos.slice(0, MAX_POR_GRUPO), ...agente.slice(0, MAX_POR_GRUPO)];
-  const sel = useSeleccion(visibles);
+  const actas = useRecurso(getAcceptance, ['acceptance']);
 
-  const grupo = (id: string, titulo: string, texto: string, vacio: string, lista: InboxItem[], dueno: 'human' | 'agent') => {
-    const mostrados = lista.slice(0, MAX_POR_GRUPO);
-    return (
-      <section class="grupo" aria-labelledby={id}>
-        <h2 id={id}>{titulo}<span class="n-grupo">{lista.length}</span></h2>
-        <p>{lista.length ? texto : vacio}</p>
-        {lista.length > 0 && (
-          <ul class="filas" role="listbox" aria-label={dueno === 'human' ? 'Pendientes tuyos' : 'Pendientes del agente'} onKeyDown={sel.teclas}>
-            {mostrados.map((it) => (
-              <Fragment key={it.id}>
-                <Fila item={it} elegido={sel.elegido === it.id} alElegir={sel.elegir} />
-                {sel.angosto && sel.actual?.id === it.id && (
-                  <li role="none" class="nota-en-fila"><Nota item={it} /></li>
-                )}
-              </Fragment>
-            ))}
-          </ul>
-        )}
-        {lista.length > mostrados.length && (
-          <p class="mas"><button class="enlace" type="button" onClick={() => irA('bandeja', { owner: dueno })}>
-            {`Ver ${lista.length - mostrados.length === 1 ? 'el pendiente restante' : `los ${lista.length - mostrados.length} pendientes restantes`} en la bandeja`}
-          </button></p>
-        )}
-      </section>
-    );
+  const pasos = (s: StateResponse): Paso[] => {
+    const { sinEscribir, abiertas, pendientes } = trabajoAgente(datos);
+    const total = s.folios.length;
+    const tuyos = items.filter((i) => i.owner === 'human' && !i.reviewId);
+    const alDia = s.folios.filter((f) => f.build === 'fresh').length;
+    const t = actas.datos?.available ? actas.datos.totals : null;
+    const paraAgente = pendientes.length + abiertas.length;
+    return [
+      {
+        id: 'escribir', nombre: 'Escribir', hecho: total > 0 && sinEscribir.length === 0, dato: `${total - sinEscribir.length} de ${total} documentos`,
+        cuerpo: total === 0 ? <p>El paquete no tiene documentos. Agrega el primero más abajo.</p>
+          : sinEscribir.length ? <><p>El agente escribe los documentos leyendo el código. {sinEscribir.length === 1 ? 'Falta uno' : `Faltan ${sinEscribir.length}`}: {sinEscribir.map((f) => f.title.toLowerCase()).join(', ')}.</p><Encargo /></>
+          : <p>Todos los documentos tienen contenido propio. Ábrelos abajo para leerlos y comentarlos.</p>,
+      },
+      {
+        id: 'responder', nombre: 'Responder', hecho: tuyos.length === 0, dato: tuyos.length ? plural(tuyos.length, 'dato tuyo', 'datos tuyos') : 'Nada pendiente',
+        cuerpo: tuyos.length ? <><p>Hay {plural(tuyos.length, 'dato que', 'datos que')} no están en el repositorio y solo tú conoces. Respóndelos uno tras otro.</p><p><button class="boton" type="button" onClick={() => irA('bandeja', { owner: 'human' })}>Empezar a responder</button></p></>
+          : <p>Respondiste todo lo que dependía de ti.</p>,
+      },
+      {
+        id: 'corregir', nombre: 'Corregir', hecho: paraAgente === 0, dato: paraAgente ? `${paraAgente} para el agente` : 'Nada pendiente',
+        cuerpo: paraAgente ? <><p>{[abiertas.length ? plural(abiertas.length, 'nota tuya por aplicar', 'notas tuyas por aplicar') : '', pendientes.length ? plural(pendientes.length, 'corrección que marcó la revisión', 'correcciones que marcó la revisión') : ''].filter(Boolean).join(' y ')}.</p><Encargo /></>
+          : <p>El agente no tiene nada pendiente.</p>,
+      },
+      {
+        id: 'compilar', nombre: 'Compilar', hecho: total > 0 && alDia === total, dato: `${alDia} de ${total} al día`,
+        cuerpo: alDia < total ? <><p>Compilar genera el Word y el PDF de cada documento con el texto y los datos de ahora. Al terminar se descargan desde su ficha.</p><p><BotonAccion accion={compilar(null)} clase="boton" icono="compilar" /></p></>
+          : <><p>El Word y el PDF de cada documento corresponden al texto actual.</p><p><BotonAccion accion={compilar(null)} icono="compilar" texto="Compilar de nuevo" /></p></>,
+      },
+      {
+        id: 'aceptar', nombre: 'Probar', hecho: !!t && t.total > 0 && t.pending === 0, dato: t ? `${t.total - t.pending} de ${plural(t.total, 'caso', 'casos')}` : 'Sin casos',
+        cuerpo: t ? <><p>El cliente ejecuta los casos de aceptación y se anota el resultado de cada uno.</p><p><button class="boton" type="button" onClick={() => irA('acta')}>{t.pending ? 'Registrar resultados' : 'Ver los resultados'}</button></p></>
+          : <p>Los casos salen del documento de pruebas de aceptación. {s.folios.some((f) => f.type === 'pruebas-aceptacion') ? 'El documento existe, pero todavía no tiene casos PA-001, PA-002…' : 'Agrégalo al paquete para registrar la aceptación.'}</p>,
+      },
+      {
+        id: 'firmar', nombre: 'Firmar', hecho: s.seal.readyToSign, dato: s.seal.readyToSign ? 'Lista' : s.seal.blocking ? `${s.seal.blocking} por cerrar` : 'Falta aceptar',
+        cuerpo: s.seal.readyToSign ? <p>La aceptación está completa. Descarga el acta y fírmala con el cliente.</p>
+          : <><p>Para firmar no pueden quedar errores en la revisión final{s.seal.blocking ? `: hay ${s.seal.blocking}` : ''}, y los casos críticos deben estar conformes.</p><p><button class="boton sec" type="button" onClick={() => irA('acta')}>Ver qué falta</button></p></>,
+      },
+    ];
   };
 
   return (
-    <>
-      <main class="hoja" id="contenido" tabIndex={-1} ref={sel.hojaRef}>
-        <div class="hoja-int">
-          {error && (
-            <div class="error" role="alert">
-              <p>{error}</p>
-              <button class="boton sec" type="button" onClick={recargar}>Reintentar</button>
-            </div>
-          )}
-          {ultima && (
-            <div class={`resultado ${ultima.estado}`} role="status">
-              <span>{ultima.estado === 'ok' ? `${ultima.label}: terminó bien.` : `${ultima.label}: terminó con error. Revisa la salida.`}</span>
-              <button class="enlace" type="button" onClick={cerrarUltima}>Cerrar aviso</button>
-            </div>
-          )}
-          {!state && cargando && <p class="producto">Leyendo el expediente…</p>}
-          {state && (
-            <>
-              <p class="producto">{state.product.name} v{state.product.version}{state.product.client ? `, entrega a ${state.product.client}` : ''}</p>
+    <main class="hoja mesa" id="contenido" tabIndex={-1}>
+      <div class="hoja-int ancha">
+        <ErrorLectura error={error} alReintentar={recargar} />
+        {!state && cargando && <p class="explica">Leyendo la entrega…</p>}
+        {state && (
+          <>
+            <header class="mesa-cabeza">
               <h1>{veredicto(state.seal)}</h1>
-              <div class="anclaje">
-                {state.seal.deliveredCommit ? <span>Commit entregado <code>{corto(state.seal.deliveredCommit)}</code></span> : <span>Todavía no hay commit entregado</span>}
-                {state.seal.sameCodeTree === true && <span class="ok">El código no cambió desde entonces</span>}
-                {state.seal.sameCodeTree === false && <span class="deriva">El código cambió después del commit entregado{state.seal.head ? <> (ahora <code>{corto(state.seal.head)}</code>)</> : null}</span>}
-                {state.seal.blocking > 0 && <span class="deriva">{state.seal.blocking} {state.seal.blocking === 1 ? 'impediría' : 'impedirían'} la versión final</span>}
-                {state.seal.dirty && <span class="deriva">Hay cambios sin confirmar fuera de docs/handover</span>}
+              <p class="mesa-meta">
+                <span>{state.product.name} {state.product.version}{state.product.client ? ` para ${state.product.client}` : ''}</span>
+                <span>{state.seal.deliveredCommit ? <>Commit <code>{corto(state.seal.deliveredCommit)}</code>{state.seal.sameCodeTree === true ? ', igual al código actual' : ''}</> : 'Sin commit entregado'}</span>
+                {state.seal.sameCodeTree === false && <span class="aviso-txt">El código cambió después de ese commit</span>}
+                {state.seal.dirty && <span class="aviso-txt">Hay cambios sin confirmar en el repositorio</span>}
                 <span>Revisado {hace(state.seal.checkedAt, ahora)}</span>
-              </div>
-
-              {grupo('g-tu', 'Te toca a ti', 'Datos que solo conoce quien entrega. Tu respuesta queda anotada y el agente la lleva al documento.', 'No tienes nada por responder. Si falta algún dato, aparecerá aquí.', humanos, 'human')}
-              {grupo('g-agente', 'Le toca al agente', 'Texto que el agente debe completar o corregir en los manuales.', 'El agente no tiene pendientes. Cuando dejes una respuesta o pidas un cambio, lo verás aquí.', agente, 'agent')}
-
-              <section class="grupo" aria-labelledby="g-kit">
-                <h2 id="g-kit">Lo resuelve el kit<span class="n-grupo">{kit.length}</span></h2>
-                <p>{kit.length ? 'Pasos mecánicos. Se ejecutan aquí y verás la salida en vivo.' : 'No hay pasos mecánicos pendientes. El kit avisa aquí cuando un documento quede desactualizado.'}</p>
-                {kit.length > 0 && <ul class="filas">{kit.map((it) => <FilaKit key={it.id} item={it} />)}</ul>}
-              </section>
-
-              <section class="grupo" aria-labelledby="g-folios">
-                <h2 id="g-folios">Estado de los folios</h2>
-                {state.folios.length === 0 ? (
-                  <p>El acta todavía no tiene documentos. Crea el primero con <code>handover new</code>.</p>
-                ) : (
-                  <table class="actas">
-                    <thead><tr><th scope="col"><span class="sr">Folio</span></th><th scope="col">Documento</th><th scope="col">Versión</th><th scope="col">Último build</th><th scope="col">Situación</th></tr></thead>
-                    <tbody>
-                      {state.folios.map((f) => {
-                        const s = situacion(f);
-                        return (
-                          <tr key={f.type}>
-                            <td>{f.order}</td>
-                            <td>{f.title}</td>
-                            <td>{f.version} {ESTADO_DOC[f.status]}</td>
-                            <td>{fechaBuild(f.lastBuildAt, ahora)}</td>
-                            <td><span class="estado"><span class={`marca ${s.marca}`} role="img" aria-label={TITULO_MARCA[s.marca]} />{s.largo}</span></td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                )}
-              </section>
-            </>
-          )}
-        </div>
-      </main>
-      <aside class="margen" aria-label="Anotación al margen" ref={sel.margenRef}>
-        {!sel.angosto && (
-          sel.actual
-            ? <div class="nota" style={{ top: `${sel.top}px` }}><Nota key={sel.actual.id} item={sel.actual} /></div>
-            : state && <p class="margen-vacio">Elige un pendiente para ver de dónde sale y cómo resolverlo.</p>
+              </p>
+            </header>
+            <Camino pasos={pasos(state)} />
+            <section class="mesa-docs" aria-labelledby="g-docs">
+              <header><h2 id="g-docs">Documentos</h2><Agregar /></header>
+              {state.folios.length > 0 && <ul class="fichas">{state.folios.map((f) => <Documento key={f.type} f={f} ahora={ahora} />)}</ul>}
+            </section>
+          </>
         )}
-      </aside>
-    </>
+      </div>
+    </main>
   );
 }

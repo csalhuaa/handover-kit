@@ -1,24 +1,24 @@
-import { useEffect, useRef, useState } from 'preact/hooks';
-import type { DocumentLintIssue, DocumentView, FolioInfo, ReviewItem } from '../../../src/ui/contract';
-import { getDocument, getReviews } from '../api';
-import type { Ancla, Borrador } from '../anclas';
-import { BotonComentar, comentariosDe, FormComentario, irAlPasaje, ListaComentarios, useResaltes, useSeleccion } from '../comentarios';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { SOURCE_ATTR, type DocumentLintIssue, type DocumentView, type EvidenceItem, type InboxItem, type ReviewItem } from '../../../src/ui/contract';
+import { compilar } from '../acciones';
+import { leerOrigen, MAX_CITA, normalizar, origenDe, recortar, type Ancla, type Seleccion } from '../anclas';
+import { ApiFailure, descarga, getDocument, getEvidence, patchReview, postReview } from '../api';
+import { mostrar, resaltarBorrador, useResaltes, useSeleccion } from '../comentarios';
+import { BotonAccion } from '../consola';
 import { useDatos } from '../datos';
-import { fechaBuild, plural, rutaCorta } from '../format';
 import { ESTADO_DOC } from '../folios';
-import { useMedia } from '../pendientes';
+import { fechaBuild, hace, plural, rutaCorta } from '../format';
+import { CampoNota, Globo, type Punto } from '../globo';
+import { Icono } from '../iconos';
+import { ANGOSTO, useMedia } from '../lista';
+import { Panel } from '../panel';
+import { LectorPdf } from '../pdf';
+import { responder } from '../pendientes';
+import { usePreferencia } from '../preferencias';
 import { useRecurso } from '../recurso';
 import { irA, useRuta } from '../router';
+import { Visor } from '../visor';
 import { ErrorLectura } from './comunes';
-
-const reducido = (): boolean => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-
-/** Lleva la hoja al elemento y lo deja marcado hasta que se elija otro. */
-function mostrar(el: HTMLElement): void {
-  document.querySelectorAll('.documento .resaltado').forEach((x) => x.classList.remove('resaltado'));
-  el.classList.add('resaltado');
-  el.scrollIntoView({ block: 'center', behavior: reducido() ? 'auto' : 'smooth' });
-}
 
 /** Textos entre comillas o acentos graves del mensaje del lint: lo que se puede buscar en la hoja. */
 export function candidatos(mensaje: string): string[] {
@@ -30,7 +30,21 @@ export function candidatos(mensaje: string): string[] {
   return salida;
 }
 
-/** Busca el pasaje de un aviso en el documento: un anclaje (#id) o un texto citado en el mensaje. */
+/** El bloque más cercano a una línea del archivo: la misma o la última anterior. */
+export function bloqueEnLinea(raiz: HTMLElement, file: string, line: number): HTMLElement | null {
+  let mejor: HTMLElement | null = null;
+  let suya = 0;
+  for (const b of raiz.querySelectorAll<HTMLElement>(`[${SOURCE_ATTR}]`)) {
+    const o = leerOrigen(b.getAttribute(SOURCE_ATTR));
+    if (o && o.file === file && o.line <= line && o.line >= suya) {
+      mejor = b;
+      suya = o.line;
+    }
+  }
+  return mejor;
+}
+
+/** Busca el pasaje de un aviso: un anclaje (#id), un texto citado en el mensaje o su línea. */
 export function ubicar(raiz: HTMLElement, issue: DocumentLintIssue): HTMLElement | null {
   const ancla = /#([\w-]{2,})/.exec(issue.message);
   if (ancla) {
@@ -43,189 +57,387 @@ export function ubicar(raiz: HTMLElement, issue: DocumentLintIssue): HTMLElement
     const el = bloques.find((b) => !b.querySelector('p, li, td, th') && (b.textContent ?? '').toLowerCase().includes(minus));
     if (el) return el;
   }
-  return null;
+  return issue.file && issue.line ? bloqueEnLinea(raiz, issue.file, issue.line) : null;
 }
 
-const BUILD: Record<DocumentView['build'], string> = { fresh: 'El Word y el PDF corresponden a este texto', stale: 'El Word y el PDF están desactualizados', missing: 'Todavía no se compiló' };
-
-interface Notas {
-  items: ReviewItem[];
-  anclas: Map<string, Ancla>;
-  error: string | null;
-  borrador: Borrador | null;
-  alElegir: (r: ReviewItem) => void;
-  alCerrar: () => void;
-  alGuardar: (r: ReviewItem) => void;
+/** Convierte cada `[por confirmar]` de la hoja en una marca que se puede pulsar para responderla. */
+function marcarFaltantes(raiz: HTMLElement): void {
+  const w = document.createTreeWalker(raiz, NodeFilter.SHOW_TEXT);
+  const nodos: Text[] = [];
+  for (let n = w.nextNode() as Text | null; n; n = w.nextNode() as Text | null) {
+    if (/\[por confirmar\]/i.test(n.data) && !n.parentElement?.closest('.falta, pre')) nodos.push(n);
+  }
+  for (const n of nodos) {
+    const partes = n.data.split(/(\[por confirmar\])/i);
+    n.replaceWith(...partes.filter(Boolean).map((p) => {
+      if (!/^\[por confirmar\]$/i.test(p)) return document.createTextNode(p);
+      const m = document.createElement('mark');
+      m.className = 'falta';
+      m.tabIndex = 0;
+      m.setAttribute('role', 'button');
+      m.setAttribute('aria-label', 'Por confirmar. Responder');
+      m.textContent = p;
+      return m;
+    }));
+  }
 }
 
-function Margen({ doc, raiz, notas, mostrarForm }: { doc: DocumentView; raiz: { current: HTMLElement | null }; notas: Notas; mostrarForm: boolean }) {
-  const [sinUbicar, setSinUbicar] = useState<number | null>(null);
-  const irAnclaje = (anchor: string): void => {
-    const el = raiz.current?.querySelector<HTMLElement>(`[id="${CSS.escape(anchor)}"]`);
-    if (el) mostrar(el);
-  };
-  const irAviso = (i: number): void => {
-    const el = raiz.current ? ubicar(raiz.current, doc.lint[i]) : null;
-    if (el) {
-      setSinUbicar(null);
-      mostrar(el);
-    } else setSinUbicar(i);
-  };
+type Abierto =
+  | { tipo: 'nuevo'; en: Punto; sel: Seleccion }
+  | { tipo: 'nota'; en: Punto; id: string }
+  | { tipo: 'falta'; en: Punto; file: string; line: number; contexto: string };
+
+const claseNota = (n: ReviewItem): string => (n.status !== 'open' ? 'Resuelta' : n.outdated ? 'El texto cambió después de escribirla' : 'La aplicará el agente');
+
+function TarjetaNota({ n, alDescartar }: { n: ReviewItem; alDescartar: (n: ReviewItem) => Promise<string | null> }) {
+  const [error, setError] = useState<string | null>(null);
   return (
-    <div class="margen-doc">
-      {mostrarForm && notas.borrador && <FormComentario key={`${notas.borrador.file}:${notas.borrador.line}:${notas.borrador.quote}`} borrador={notas.borrador} tipo={doc.type} alCerrar={notas.alCerrar} alGuardar={notas.alGuardar} />}
-      <h2>Índice</h2>
-      {doc.outline.length === 0 ? (
-        <p class="ayuda">El documento no tiene títulos. Los encabezados <code>##</code> del manual forman este índice.</p>
-      ) : (
-        <ol class="indice-doc">
-          {doc.outline.map((o) => (
-            <li key={o.anchor} class={`nivel-${o.level}`}>
-              <button type="button" onClick={() => irAnclaje(o.anchor)}>{o.text}</button>
-            </li>
-          ))}
-        </ol>
-      )}
-      <ListaComentarios items={notas.items} anclas={notas.anclas} error={notas.error} alElegir={notas.alElegir} />
-      <h2>Avisos del lint<span class="n-grupo">{doc.lint.length}</span></h2>
-      {doc.lint.length === 0 ? (
-        <p class="ayuda">El lint no encontró nada que corregir en este documento.</p>
-      ) : (
-        <ul class="avisos">
-          {doc.lint.map((l, i) => (
-            <li key={i} class={l.severity}>
-              <button type="button" onClick={() => irAviso(i)}>
-                <span class="aviso-msg"><span class="sr">{l.severity === 'error' ? 'Error: ' : 'Aviso: '}</span>{l.message}</span>
-                <span class="aviso-donde">
-                  {l.file ? <code>{rutaCorta(l.file)}{l.line ? `:${l.line}` : ''}</code> : l.line ? <code>línea {l.line}</code> : null}
-                  <span class="aviso-regla">{l.rule}</span>
-                </span>
-              </button>
-              {sinUbicar === i && (
-                <p class="ayuda aviso-ocre" role="status">
-                  No se pudo ubicar el pasaje en la hoja. Búscalo en {l.file ? <code>{rutaCorta(l.file)}{l.line ? `:${l.line}` : ''}</code> : 'el archivo del documento'}.
-                </p>
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
+    <div class="nota-globo">
+      <p>{n.kind === 'answer' ? n.reply : n.prompt}</p>
+      {n.resolution && <p class="ok">{n.resolution}</p>}
+      <p class="ayuda">{n.id}, {hace(n.createdAt)}. {claseNota(n)}.</p>
+      {error && <p class="mal" role="alert">{error}</p>}
+      {n.status === 'open' && <button class="enlace" type="button" onClick={() => void alDescartar(n).then(setError)}>Descartar</button>}
     </div>
   );
 }
 
-function Encabezado({ doc, folio }: { doc: DocumentView; folio: FolioInfo | undefined }) {
-  const ahora = new Date();
+type Pestana = 'indice' | 'notas' | 'avisos';
+
+function Lateral({ doc, notas, anclas, seccion, pestana, setPestana, alIndice, alNota, alAviso, alCerrar }: {
+  doc: DocumentView; notas: ReviewItem[]; anclas: Map<string, Ancla>; seccion: string | null; pestana: Pestana; setPestana: (p: Pestana) => void;
+  alIndice: (a: string) => void; alNota: (n: ReviewItem) => void; alAviso: (l: DocumentLintIssue) => boolean; alCerrar: () => void;
+}) {
+  const [sinUbicar, setSinUbicar] = useState<number | null>(null);
+  const abiertas = notas.filter((n) => n.status === 'open');
+  const resueltas = notas.filter((n) => n.status === 'resolved');
+  const lista = (items: ReviewItem[]) => (
+    <ul class="notas-doc">
+      {items.map((n) => (
+        <li key={n.id} class={n.status}>
+          <button type="button" onClick={() => alNota(n)} disabled={!anclas.has(n.id)}>
+            {n.target.quote && <q>{recortar(n.target.quote, 90)}</q>}
+            <span>{n.kind === 'answer' ? n.reply : n.prompt}</span>
+            <small>{anclas.has(n.id) ? claseNota(n) : 'No se encontró el pasaje en el texto actual'}</small>
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+  const tabs: Array<[Pestana, string, number | null]> = [['indice', 'Índice', null], ['notas', 'Notas', abiertas.length], ['avisos', 'Avisos', doc.lint.length]];
   return (
-    <header class="enc-doc">
-      <p class="producto">{doc.code ? <>{doc.code}, versión {doc.version}, {ESTADO_DOC[doc.status]}</> : <>Versión {doc.version}, {ESTADO_DOC[doc.status]}</>}</p>
-      <h1>{doc.title}</h1>
-      <div class="anclaje">
-        <span class={doc.build === 'fresh' ? 'ok' : 'deriva'}>{BUILD[doc.build]}</span>
-        {folio?.lastBuildAt && <span>Último build: {fechaBuild(folio.lastBuildAt, ahora)}</span>}
-        {folio && folio.pending > 0 && (
-          <button class="enlace" type="button" onClick={() => irA('bandeja', { doc: doc.type })}>{`Ver ${plural(folio.pending, 'pendiente', 'pendientes')} de este folio`}</button>
-        )}
-      </div>
-      {doc.pdfUrl && <a class="boton sec enlace-boton" href={doc.pdfUrl} target="_blank" rel="noopener">Abrir el PDF</a>}
-    </header>
+    <div class="panel-doc">
+      <header>
+        <div class="pestanas" role="group" aria-label="Contenido del panel">
+          {tabs.map(([id, t, n]) => <button key={id} type="button" aria-pressed={pestana === id} onClick={() => setPestana(id)}>{t}{n ? <> <span class="cuenta">{n}</span></> : null}</button>)}
+        </div>
+        <button class="solo-icono" type="button" aria-label="Cerrar el panel" onClick={alCerrar}><Icono n="cerrar" /></button>
+      </header>
+      {pestana === 'indice' && (doc.outline.length === 0
+        ? <p class="ayuda">El documento no tiene títulos todavía.</p>
+        : <ol class="indice-doc">{doc.outline.map((o) => <li key={o.anchor} class={`nivel-${o.level}`}><button type="button" aria-current={seccion === o.anchor ? 'location' : undefined} onClick={() => alIndice(o.anchor)}>{o.text}</button></li>)}</ol>)}
+      {pestana === 'notas' && (
+        <>
+          {notas.length === 0 && <p class="ayuda">Selecciona un pasaje del texto y pulsa «Comentar», o la tecla C. También puedes pulsar un [por confirmar] para responderlo.</p>}
+          {abiertas.length > 0 && lista(abiertas)}
+          {resueltas.length > 0 && <details open={abiertas.length === 0}><summary>Resueltas ({resueltas.length})</summary>{lista(resueltas)}</details>}
+        </>
+      )}
+      {pestana === 'avisos' && (doc.lint.length === 0
+        ? <p class="ayuda">La revisión no encontró nada que corregir en este documento.</p>
+        : (
+          <ul class="avisos">
+            {doc.lint.map((l, i) => (
+              <li key={i} class={l.severity}>
+                <button type="button" onClick={() => setSinUbicar(alAviso(l) ? null : i)}>
+                  <span><span class="sr">{l.severity === 'error' ? 'Error: ' : 'Aviso: '}</span>{l.message}</span>
+                  {l.file && <code>{rutaCorta(l.file)}{l.line ? `:${l.line}` : ''}</code>}
+                </button>
+                {sinUbicar === i && <p class="ayuda" role="status">No se pudo ubicar en el texto. Búscalo en el archivo.</p>}
+              </li>
+            ))}
+          </ul>
+        ))}
+    </div>
   );
 }
 
 export function Expediente() {
-  const { state } = useDatos();
+  const { state, items, notas: todas, notasEtag, recargar: recargarDatos } = useDatos();
   const { params } = useRuta();
   const tipo = params.get('doc') ?? state?.folios[0]?.type ?? '';
   const folio = state?.folios.find((f) => f.type === tipo);
-  const angosto = useMedia('(max-width: 1100px)');
+  const verPdf = params.get('ver') === 'pdf';
+  const angosto = useMedia(ANGOSTO);
+  const [panel, setPanel] = usePreferencia('lector.panel', true);
+  const [panelAngosto, setPanelAngosto] = useState(false);
+  const [pestana, setPestana] = usePreferencia<Pestana>('lector.pestana', 'indice');
+  const hoja = useRef<HTMLElement>(null);
+  const pagina = useRef<HTMLDivElement>(null);
   const raiz = useRef<HTMLElement | null>(null);
   const { datos, error, cargando, recargar } = useRecurso<DocumentView | null>(() => (tipo ? getDocument(tipo) : Promise.resolve(null)), ['state', 'evidence'], [tipo]);
+  const evidencia = useRecurso(getEvidence, ['evidence']);
   const doc = datos && datos.type === tipo ? datos : null;
-  const contenedor = useRef<HTMLDivElement | null>(null);
-  const [borrador, setBorrador] = useState<Borrador | null>(null);
-  const [anotado, setAnotado] = useState<string | null>(null);
-  const resenas = useRecurso<ReviewItem[]>(() => (tipo ? getReviews(tipo) : Promise.resolve([])), ['review'], [tipo]);
-  const items = comentariosDe(resenas.datos, tipo);
-  const clave = `${doc?.html.length ?? 0}|${items.map((r) => `${r.id}${r.status}${r.target.quote ?? ''}${r.target.line}${r.target.lineEnd ?? ''}`).join(';')}`;
-  const { anclas } = useResaltes(raiz, items, clave);
-  const { sel, limpiar } = useSeleccion(raiz, contenedor, (b) => {
-    setAnotado(null);
-    setBorrador(b);
-  });
-  const notas: Notas = {
-    items,
-    anclas,
-    error: resenas.error,
-    borrador,
-    alElegir: (r) => {
-      const a = anclas.get(r.id);
-      if (a) irAlPasaje(a);
-    },
-    alCerrar: () => setBorrador(null),
-    alGuardar: (r) => {
-      setBorrador(null);
-      setAnotado(`Comentario anotado como ${r.id}. El agente lo verá en su próxima pasada.`);
-      resenas.recargar();
-    },
+  const [abierto, setAbierto] = useState<Abierto | null>(null);
+  const [imagen, setImagen] = useState<string | null>(null);
+  const [seccion, setSeccion] = useState<string | null>(null);
+  const [alturas, setAlturas] = useState<Array<{ n: ReviewItem; y: number }>>([]);
+
+  const notas = todas.filter((r) => r.target.document === tipo && r.status !== 'dismissed' && r.target.line !== null);
+  const comentarios = notas.filter((n) => n.kind !== 'answer');
+  const clave = `${verPdf}|${doc?.type}|${doc?.html.length ?? 0}|${notas.map((r) => `${r.id}${r.status}${r.target.line}`).join()}`;
+
+  useLayoutEffect(() => {
+    const el = raiz.current;
+    if (!el || !doc) return;
+    marcarFaltantes(el);
+    const respondidas = new Set(notas.filter((n) => n.kind === 'answer' && n.status === 'open').map((n) => `${n.target.file}:${n.target.line}`));
+    el.querySelectorAll<HTMLElement>('mark.falta').forEach((m) => {
+      const src = m.closest(`[${SOURCE_ATTR}]`)?.getAttribute(SOURCE_ATTR) ?? '';
+      m.classList.toggle('respondida', respondidas.has(src));
+    });
+    el.querySelectorAll<HTMLImageElement>('figure img').forEach((i) => {
+      i.tabIndex = 0;
+      i.setAttribute('role', 'button');
+      i.title = 'Abrir en el visor';
+    });
+  }, [clave]);
+  const anclas = useResaltes(raiz, notas, clave);
+
+  // Señales junto al borde de la página, a la altura de cada nota.
+  useEffect(() => {
+    const p = pagina.current;
+    if (!p) return;
+    const medir = (): void => {
+      const base = p.getBoundingClientRect().top;
+      let ultimo = -100;
+      setAlturas(comentarios.filter((n) => n.status === 'open' && anclas.has(n.id))
+        .map((n) => ({ n, y: (anclas.get(n.id) as Ancla).bloque.getBoundingClientRect().top - base }))
+        .sort((a, b) => a.y - b.y)
+        .map((x) => ({ ...x, y: (ultimo = Math.max(x.y, ultimo + 30)) })));
+    };
+    medir();
+    const o = new ResizeObserver(medir);
+    o.observe(p);
+    return () => o.disconnect();
+  }, [anclas]);
+
+  const punto = (el: Element): Punto => {
+    const r = el.getBoundingClientRect();
+    const b = pagina.current?.getBoundingClientRect() ?? r;
+    return { x: r.left - b.left, y: r.bottom - b.top };
   };
-  const esperando = cargando || !state;
+  const { sel, limpiar } = useSeleccion(raiz, pagina, (s) => setAbierto({ tipo: 'nuevo', en: { x: s.x, y: s.y }, sel: s }));
+  useEffect(() => {
+    resaltarBorrador(raiz.current, abierto?.tipo === 'nuevo' ? { file: abierto.sel.file, line: abierto.sel.line, lineEnd: abierto.sel.lineEnd, quote: abierto.sel.quote } : null);
+  }, [abierto]);
 
   useEffect(() => {
-    window.scrollTo({ top: 0 });
-    setBorrador(null);
-    setAnotado(null);
+    hoja.current?.scrollTo({ top: 0 });
+    setAbierto(null);
+    setSeccion(null);
   }, [tipo]);
 
-  // Los enlaces internos del documento (#anclaje) no deben cambiar la ruta de la interfaz.
+  // Llegada con destino: un apartado (a=) o una línea del archivo (en=archivo:línea).
+  const destino = `${params.get('a') ?? ''}|${params.get('en') ?? ''}`;
+  useEffect(() => {
+    const el = raiz.current;
+    if (!el || !doc || destino === '|') return;
+    const a = params.get('a');
+    const o = leerOrigen(params.get('en'));
+    const b = a ? el.querySelector<HTMLElement>(`[id="${CSS.escape(a)}"]`) : o ? bloqueEnLinea(el, o.file, o.line) : null;
+    if (b) mostrar(b, true);
+  }, [destino, doc?.type, verPdf]);
+
+  const alDesplazar = (): void => {
+    const h = hoja.current;
+    if (!h || !raiz.current) return;
+    const tope = h.getBoundingClientRect().top + 120;
+    let actual: string | null = null;
+    for (const t of raiz.current.querySelectorAll<HTMLElement>('h2[id], h3[id], h4[id]')) {
+      if (t.getBoundingClientRect().top > tope) break;
+      actual = t.id;
+    }
+    setSeccion(actual);
+  };
+
+  const abrirFalta = (m: HTMLElement): void => {
+    const o = origenDe(m);
+    if (!o) return;
+    setAbierto({ tipo: 'falta', en: punto(m), file: o.file, line: o.line, contexto: normalizar(m.closest(`[${SOURCE_ATTR}]`)?.textContent ?? '') });
+  };
+  const abrirImagen = (img: HTMLImageElement): void => {
+    const url = img.getAttribute('src') ?? '';
+    const e = evidencia.datos?.items.find((x) => x.url === url);
+    setImagen(e?.file ?? decodeURIComponent(url.split('path=')[1] ?? ''));
+  };
   const alPulsar = (e: MouseEvent): void => {
-    const a = (e.target as HTMLElement).closest('a');
-    const href = a?.getAttribute('href') ?? '';
-    if (!a || !href.startsWith('#')) return;
+    const t = e.target as HTMLElement;
+    const falta = t.closest<HTMLElement>('mark.falta');
+    if (falta) return abrirFalta(falta);
+    if (t instanceof HTMLImageElement) return abrirImagen(t);
+    // Los enlaces internos del documento (#anclaje) no deben cambiar la ruta de la interfaz.
+    const href = t.closest('a')?.getAttribute('href') ?? '';
+    if (!href.startsWith('#')) return;
     e.preventDefault();
     const el = raiz.current?.querySelector<HTMLElement>(`[id="${CSS.escape(decodeURIComponent(href.slice(1)))}"]`);
     if (el) mostrar(el);
   };
+  const alTeclear = (e: KeyboardEvent): void => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    const t = e.target as HTMLElement;
+    if (t.matches('mark.falta')) abrirFalta(t);
+    else if (t instanceof HTMLImageElement) abrirImagen(t);
+    else return;
+    e.preventDefault();
+  };
+
+  const comentar = async (texto: string): Promise<string | null> => {
+    if (abierto?.tipo !== 'nuevo') return null;
+    const s = abierto.sel;
+    try {
+      await postReview({ kind: 'comment', target: { document: tipo, file: s.file, line: s.line, lineEnd: s.lineEnd, quote: s.quote, sha256: null }, prompt: texto });
+    } catch (e) {
+      return `${e instanceof ApiFailure ? e.message : 'No se pudo hablar con handover.'} No se guardó tu comentario; vuelve a intentarlo.`;
+    }
+    setAbierto(null);
+    recargarDatos();
+    return null;
+  };
+  const pendienteDe = (file: string, line: number): InboxItem | undefined => items.find((i) => i.owner === 'human' && i.file === file && i.line === line);
+  const contestar = async (texto: string): Promise<string | null> => {
+    if (abierto?.tipo !== 'falta') return null;
+    const p = pendienteDe(abierto.file, abierto.line);
+    const fallo = await responder({ document: tipo, file: abierto.file, line: abierto.line }, p?.title ?? recortar(abierto.contexto, 240), texto, p?.id);
+    if (!fallo) {
+      setAbierto(null);
+      recargarDatos();
+    }
+    return fallo;
+  };
+  const descartar = async (n: ReviewItem): Promise<string | null> => {
+    try {
+      await patchReview(n.id, notasEtag, 'dismissed');
+    } catch (e) {
+      recargarDatos();
+      return e instanceof ApiFailure ? e.message : 'No se pudo descartar. Vuelve a intentarlo.';
+    }
+    setAbierto(null);
+    recargarDatos();
+    return null;
+  };
+  const verNota = (n: ReviewItem): void => {
+    const a = anclas.get(n.id);
+    if (!a) return;
+    mostrar(a.bloque);
+    setAbierto({ tipo: 'nota', id: n.id, en: punto(a.bloque) });
+  };
+
+  const imagenes: EvidenceItem[] = (() => {
+    const suyas = (evidencia.datos?.items ?? []).filter((e) => e.usedIn.some((u) => u.document === tipo) || e.document === tipo);
+    if (!imagen || suyas.some((e) => e.file === imagen)) return suyas;
+    // Imagen que la evidencia no lista (por ejemplo, el logotipo): se muestra sin más datos.
+    return [{ kind: 'capture', document: tipo, file: imagen, url: `/api/asset?path=${encodeURIComponent(imagen)}`, state: 'fresh', source: null, orphan: false, missingRecipe: false, width: null, height: null, usedIn: [], sourceFile: null, sourceText: null }];
+  })();
+
+  const conPanel = angosto ? panelAngosto : panel;
+  const cambiarPanel = (v: boolean): void => (angosto ? setPanelAngosto(v) : setPanel(v));
+  const lateral = doc && (
+    <Lateral
+      doc={doc} notas={notas} anclas={anclas} seccion={seccion} pestana={pestana} setPestana={setPestana}
+      alIndice={(a) => { const el = raiz.current?.querySelector<HTMLElement>(`[id="${CSS.escape(a)}"]`); if (el) mostrar(el); if (angosto) setPanelAngosto(false); }}
+      alNota={(n) => { verNota(n); if (angosto) setPanelAngosto(false); }}
+      alAviso={(l) => { const el = raiz.current ? ubicar(raiz.current, l) : null; if (el) mostrar(el); if (el && angosto) setPanelAngosto(false); return !!el; }}
+      alCerrar={() => cambiarPanel(false)}
+    />
+  );
+  const notaAbierta = abierto?.tipo === 'nota' ? notas.find((n) => n.id === abierto.id) : undefined;
+  const faltaPrevia = abierto?.tipo === 'falta' ? notas.find((n) => n.kind === 'answer' && n.status === 'open' && n.target.file === abierto.file && n.target.line === abierto.line) : undefined;
+  const vista = (v: string): void => irA('expediente', { doc: tipo, ver: v }, true);
 
   return (
     <>
-      <main class="hoja" id="contenido" tabIndex={-1}>
-        <div class="hoja-int hoja-doc" ref={contenedor}>
-          <ErrorLectura error={error} alReintentar={recargar} />
-          {!doc && esperando && !error && <p class="producto">Leyendo el documento…</p>}
-          {!doc && !esperando && !error && <p class="ayuda">El acta todavía no tiene documentos. Crea el primero con <code>handover new</code>.</p>}
+      <main class={`hoja lector ${verPdf ? 'con-pdf' : ''}`} id="contenido" tabIndex={-1} ref={hoja} onScroll={alDesplazar}>
+        <header class="barra-doc">
+          <div class="barra-titulo">
+            <h1>{doc?.title ?? folio?.title ?? 'Documento'}</h1>
+            {doc && <p>{doc.code ? `${doc.code}, ` : ''}versión {doc.version}, {ESTADO_DOC[doc.status]}</p>}
+          </div>
           {doc && (
-            <>
-              <Encabezado doc={doc} folio={folio} />
-              {angosto && (
-                <details class="margen-bajo">
-                  <summary>Índice, comentarios y avisos del lint ({doc.lint.length})</summary>
-                  <Margen doc={doc} raiz={raiz} notas={notas} mostrarForm={false} />
-                </details>
-              )}
-              {angosto && borrador && <FormComentario key={`${borrador.file}:${borrador.line}:${borrador.quote}`} borrador={borrador} tipo={doc.type} alCerrar={notas.alCerrar} alGuardar={notas.alGuardar} />}
-              {anotado && <p class="ayuda aviso-ok" role="status">{anotado}</p>}
-              {doc.html ? (
-                <article
-                  class="documento"
-                  aria-label={doc.title}
-                  ref={(el) => { raiz.current = el; }}
-                  onClick={alPulsar}
-                  // El servidor entrega este HTML ya saneado (se arma desde el AST, con todo escapado). Es el único lugar donde se inserta HTML.
-                  dangerouslySetInnerHTML={{ __html: doc.html }}
-                />
-              ) : (
-                <div class="vacio">
-                  <p>Este documento todavía no tiene texto. Escribe su manual en <code>documents/{doc.type}/manual.md</code> y aparecerá aquí.</p>
-                </div>
-              )}
-            </>
+            <div class="barra-acciones">
+              <div class="pestanas" role="group" aria-label="Cómo verlo">
+                <button type="button" aria-pressed={!verPdf} onClick={() => vista('')}>Texto</button>
+                <button type="button" aria-pressed={verPdf} onClick={() => vista('pdf')}>PDF</button>
+              </div>
+              <BotonAccion accion={compilar(doc.type, doc.title)} clase={doc.build === 'fresh' ? 'boton sec' : 'boton'} icono="compilar" texto="Compilar" />
+              {doc.docxUrl && <a class="boton plano" href={descarga(doc.docxUrl)} download aria-label="Descargar en Word"><Icono n="bajar" />Word</a>}
+              {doc.pdfUrl && <a class="boton plano" href={descarga(doc.pdfUrl)} download aria-label="Descargar en PDF"><Icono n="bajar" />PDF</a>}
+              {!verPdf && <button class="solo-icono" type="button" aria-pressed={conPanel} aria-label="Índice, notas y avisos" title="Índice, notas y avisos" onClick={() => cambiarPanel(!conPanel)}><Icono n="panelDer" /></button>}
+            </div>
           )}
-          {sel && <BotonComentar sel={sel} alPulsar={() => { setAnotado(null); setBorrador(sel); limpiar(); }} />}
-        </div>
+        </header>
+        <ErrorLectura error={error} alReintentar={recargar} />
+        {!doc && !error && <p class="explica">{cargando || !state ? 'Abriendo el documento…' : 'El paquete todavía no tiene documentos. Agrega el primero desde Entrega.'}</p>}
+        {doc && doc.build === 'stale' && <p class="franja">{verPdf ? 'Este PDF es anterior al texto actual.' : 'El Word y el PDF son anteriores a este texto.'} Compila para actualizarlos{folio?.lastBuildAt ? ` (última vez: ${fechaBuild(folio.lastBuildAt).toLowerCase()})` : ''}.</p>}
+        {angosto && conPanel && !verPdf && <div class="panel-angosto">{lateral}</div>}
+
+        {doc && verPdf && (doc.pdfUrl
+          ? <LectorPdf url={doc.pdfUrl} version={folio?.lastBuildAt ?? null} titulo={doc.title} />
+          : <div class="vacio"><p>Este documento todavía no tiene PDF. Compílalo para generar el Word y el PDF que recibirá el cliente.</p><BotonAccion accion={compilar(doc.type, doc.title)} clase="boton" icono="compilar" /></div>)}
+
+        {doc && !verPdf && (
+          <div class="pagina" ref={pagina}>
+            {folio?.content === 'template' && <p class="aviso-plantilla">Esto es todavía la plantilla del kit: nadie escribió el documento. El encargo para el agente está en Entrega.</p>}
+            {doc.html ? (
+              <article
+                class="documento"
+                aria-label={doc.title}
+                ref={(el) => { raiz.current = el; }}
+                onClick={alPulsar}
+                onKeyDown={alTeclear}
+                // El servidor entrega este HTML ya saneado (se arma desde el AST, con todo escapado). Es el único lugar donde se inserta HTML.
+                dangerouslySetInnerHTML={{ __html: doc.html }}
+              />
+            ) : (
+              <p class="vacio">Este documento todavía no tiene texto. El agente lo escribe en <code>documents/{doc.type}</code>.</p>
+            )}
+            {alturas.map(({ n, y }) => (
+              <button key={n.id} type="button" class={`senal ${n.outdated ? 'cambio' : ''}`} style={{ top: `${y}px` }} aria-label={`Nota: ${recortar(n.prompt, 80)}`} title={recortar(n.prompt, 160)} onClick={() => setAbierto({ tipo: 'nota', id: n.id, en: punto((anclas.get(n.id) as Ancla).bloque) })}><Icono n="comentar" t={14} /></button>
+            ))}
+            {sel && !abierto && (
+              <button
+                type="button"
+                class="boton comentar-sel"
+                style={{ left: `${Math.min(sel.x, (pagina.current?.clientWidth ?? 800) - 130)}px`, top: `${sel.y + 6}px` }}
+                aria-keyshortcuts="C"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => { setAbierto({ tipo: 'nuevo', en: { x: sel.x, y: sel.y }, sel }); limpiar(); }}
+              ><Icono n="comentar" />Comentar</button>
+            )}
+            {abierto?.tipo === 'nuevo' && (
+              <Globo en={abierto.en} etiqueta="Comentar el pasaje" alCerrar={() => setAbierto(null)}>
+                {abierto.sel.quote.length > MAX_CITA
+                  ? <p class="mal" role="alert">La selección tiene {abierto.sel.quote.length} caracteres y el máximo es {MAX_CITA}. Elige un pasaje más corto.</p>
+                  : <CampoNota etiqueta="Qué hay que cambiar aquí" boton="Comentar" enviar={comentar} alCancelar={() => setAbierto(null)} />}
+              </Globo>
+            )}
+            {abierto?.tipo === 'falta' && (
+              <Globo key={`${abierto.file}:${abierto.line}`} en={abierto.en} etiqueta="Responder el dato que falta" alCerrar={() => setAbierto(null)}>
+                {faltaPrevia && <TarjetaNota n={faltaPrevia} alDescartar={descartar} />}
+                <CampoNota etiqueta={faltaPrevia ? 'Cambiar la respuesta' : 'Escribe el dato que falta'} boton="Responder" enviar={contestar} alCancelar={() => setAbierto(null)} />
+              </Globo>
+            )}
+            {notaAbierta && abierto && (
+              <Globo key={notaAbierta.id} en={abierto.en} etiqueta="Nota" alCerrar={() => setAbierto(null)}><TarjetaNota n={notaAbierta} alDescartar={descartar} /></Globo>
+            )}
+          </div>
+        )}
+        {doc && !verPdf && folio && folio.pending > 0 && (
+          <p class="pie-doc">{plural(folio.pending, 'dato por confirmar', 'datos por confirmar')} en este documento. <button class="enlace" type="button" onClick={() => irA('bandeja', { owner: 'human', doc: doc.type })}>Responderlos en lista</button></p>
+        )}
       </main>
-      <aside class="margen" aria-label="Índice, comentarios y avisos del lint">
-        {!angosto && doc && <Margen doc={doc} raiz={raiz} notas={notas} mostrarForm />}
-      </aside>
+      {!angosto && conPanel && !verPdf && lateral && <Panel id="lector" etiqueta="Índice, notas y avisos" inicial={300} min={220} max={560}>{lateral}</Panel>}
+      {imagen && <Visor items={imagenes} inicial={imagen} alCerrar={() => setImagen(null)} />}
     </>
   );
 }

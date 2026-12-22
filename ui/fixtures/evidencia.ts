@@ -11,6 +11,9 @@ const captura = (document: string, nombre: string, extra: Partial<EvidenceItem> 
   missingRecipe: false,
   width: 1280,
   height: 800,
+  usedIn: extra.orphan ? [] : [{ document, file: `documents/${document}/manual.md`, line: 26, caption: `Pantalla ${nombre.replace(/-/g, ' ')}` }],
+  sourceFile: null,
+  sourceText: null,
   ...extra,
 });
 
@@ -25,6 +28,9 @@ const diagrama = (document: string, nombre: string, extra: Partial<EvidenceItem>
   missingRecipe: false,
   width: 960,
   height: 540,
+  usedIn: [{ document, file: `documents/${document}/01-contenido.md`, line: 10, caption: `Diagrama de ${nombre.replace(/-/g, ' ')}` }],
+  sourceFile: `documents/${document}/diagramas/${nombre}.mmd`,
+  sourceText: 'flowchart LR\n  cliente[Cliente] --> api[API]\n  api --> bd[(Base de datos)]',
   ...extra,
 });
 

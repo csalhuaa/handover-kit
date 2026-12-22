@@ -4,7 +4,8 @@ import type { AcceptanceCase, AcceptanceObservation, AcceptanceResponse, Accepta
 import { conCambio, criterio } from '../aceptacion';
 import { ApiFailure, getAcceptance, getTraceability, patchCase, patchObservation, postObservation } from '../api';
 import { fechaDia, hoy, plural } from '../format';
-import { useMargen } from '../margen';
+import { useLista } from '../lista';
+import { Panel } from '../panel';
 import { useRecurso } from '../recurso';
 import { irA, useRuta } from '../router';
 import { Encabezado, ErrorLectura } from './comunes';
@@ -33,7 +34,7 @@ function Resumen({ t }: { t: AcceptanceTotals }) {
   const ejecutados = t.total - t.pending;
   const base = Math.max(t.total, 1);
   return (
-    <div class="anclaje resumen-casos">
+    <div class="resumen-casos">
       <span aria-live="polite">{`${ejecutados} de ${t.total} ejecutados, ${t.criticalPass} de ${t.critical} críticos conformes`}</span>
       <span class="barra" role="img" aria-label={`${t.pass} conformes, ${t.fail} no conformes, ${t.na} no aplican, ${t.pending} pendientes`}>
         <span class="barra-ok" style={{ width: `${(t.pass / base) * 100}%` }} />
@@ -56,7 +57,7 @@ function Segmentado({ c, alMarcar }: { c: AcceptanceCase; alMarcar: (c: Acceptan
   );
 }
 
-function FilaCaso({ c, elegido, alElegir, alMarcar }: { c: AcceptanceCase; elegido: boolean; alElegir: (id: string) => void; alMarcar: (c: AcceptanceCase, r: CaseResult) => void }) {
+function FilaCaso({ c, attrs, alMarcar }: { c: AcceptanceCase; attrs: ReturnType<ReturnType<typeof useLista>['fila']>; alMarcar: (c: AcceptanceCase, r: CaseResult) => void }) {
   const detalle = [
     c.result === 'pending' ? null : TEXTO_RESULTADO[c.result],
     c.tester,
@@ -65,7 +66,7 @@ function FilaCaso({ c, elegido, alElegir, alMarcar }: { c: AcceptanceCase; elegi
   ].filter(Boolean);
   return (
     <li class={`fila caso est-${c.result}`}>
-      <div class="caso-cuerpo" role="option" aria-selected={elegido} tabIndex={elegido ? 0 : -1} data-id={c.id} onClick={() => alElegir(c.id)} onFocus={() => alElegir(c.id)}>
+      <div class="caso-cuerpo" {...attrs}>
         <span class="titulo">
           <span class="id">{c.id}</span> {c.objective}
           {c.critical && <span class="critico">Crítico</span>}
@@ -165,9 +166,8 @@ function NotaCaso({ c, observaciones, acciones, formAbierto, alCerrarForm }: { c
   const pasos = c.steps ? pasosDe(c.steps) : [];
   const id = `caso-${c.id}`;
   return (
-    <div class="nota-int">
-      <p class="ref">pruebas-aceptacion, {c.group}</p>
-      <p class="texto-margen"><strong>{c.id}</strong> {c.objective}</p>
+    <div class="detalle">
+      <h2>{c.id} {c.objective}</h2>
       {c.steps && (
         <>
           <p class="texto-margen"><strong>Pasos</strong></p>
@@ -223,7 +223,7 @@ function Faltas({ lista }: { lista: FinalCheckIssue[] }) {
     <>
     <ul class="filas faltas">
       {grupos.slice(0, MAX_FALTAS).map((f, i) => (
-        <li key={`${f.rule}-${i}`} class="fila grav-high">
+        <li key={`${f.rule}-${i}`} class="fila">
           <div>
             <span class="titulo">{f.message}{f.veces > 1 ? ` (${f.veces} veces en este documento)` : ''}</span>
             <span class="donde">{f.document ? `${f.document}, ` : ''}<code>{f.rule}</code>{f.hint ? <>. Arreglo: <code>{f.hint}</code></> : null}</span>
@@ -243,7 +243,7 @@ function Trazabilidad({ data, alElegirCaso }: { data: TraceabilityResponse; alEl
       : <a key={`m-${i}`} class="traza-manual" href="#/expediente?doc=manual-usuario">{m.heading}</a>;
   return (
     <section class="grupo" id="trazabilidad" aria-labelledby="g-trazabilidad">
-      <h2 id="g-trazabilidad">Trazabilidad<span class="n-grupo">{data.features.length}</span></h2>
+      <h2 id="g-trazabilidad">Trazabilidad<span class="cuenta">{data.features.length}</span></h2>
       <ul class="filas">
         {data.features.map((f) => (
           <li key={f.id} class={`fila traza cov-${f.coverage}`}>
@@ -371,7 +371,7 @@ export function Acta() {
   const todos = params.get('ver') === 'todos';
   const casos = resp?.cases ?? [];
   const visibles = todos ? casos : casos.filter((c) => c.result === 'pending' || tocados.includes(c.id));
-  const sel = useMargen(visibles.map((c) => c.id));
+  const sel = useLista(visibles.map((c) => c.id));
   const actual = visibles.find((c) => c.id === sel.elegido) ?? null;
   const irACaso = (caseId: string): void => {
     if (!visibles.some((c) => c.id === caseId)) {
@@ -408,9 +408,9 @@ export function Acta() {
       <main class="hoja" id="contenido" tabIndex={-1} ref={sel.hojaRef}>
         <div class="hoja-int">
           <ErrorLectura error={rec.error} alReintentar={rec.recargar} />
-          <Encabezado titulo="Aceptación y acta">
-            {cargando && <p class="anclaje">Leyendo el expediente…</p>}
-            {resp && !resp.available && <p class="anclaje">Todavía no hay casos de aceptación</p>}
+          <Encabezado titulo="Aceptación">
+            {cargando && <p class="explica">Leyendo la entrega…</p>}
+            {resp && !resp.available && <p class="explica">Todavía no hay casos de aceptación</p>}
             {resp?.available && t && <Resumen t={t} />}
           </Encabezado>
           {aviso && (
@@ -429,12 +429,12 @@ export function Acta() {
 
           {resp?.available && t && (
             <section class="grupo" aria-labelledby="g-registro">
-              <h2 id="g-registro">Registro de ejecución<span class="n-grupo">{casos.length}</span></h2>
+              <h2 id="g-registro">Registro de ejecución<span class="cuenta">{casos.length}</span></h2>
               <p>Marca cada caso al ejecutarlo, en el orden del documento: un caso puede depender de los anteriores. Cada marca se guarda al instante en <code>acceptance.yaml</code>.</p>
               <div class="filtros">
-                <div class="grupo-filtro" role="group" aria-label="Qué casos ver">
-                  <button type="button" class="chip" aria-pressed={!todos} onClick={() => filtrar('')}>Pendientes <span class="cuenta-chip">{t.pending}</span></button>
-                  <button type="button" class="chip" aria-pressed={todos} onClick={() => filtrar('todos')}>Todos <span class="cuenta-chip">{t.total}</span></button>
+                <div class="pestanas" role="group" aria-label="Qué casos ver">
+                  <button type="button" aria-pressed={!todos} onClick={() => filtrar('')}>Pendientes <span class="cuenta">{t.pending}</span></button>
+                  <button type="button" aria-pressed={todos} onClick={() => filtrar('todos')}>Todos <span class="cuenta">{t.total}</span></button>
                 </div>
               </div>
               {visibles.length === 0 && (
@@ -450,8 +450,8 @@ export function Acta() {
                   <ul class="filas" role="listbox" aria-label={grupo} onKeyDown={sel.teclas}>
                     {lista.map((c) => (
                       <Fragment key={c.id}>
-                        <FilaCaso c={c} elegido={sel.elegido === c.id} alElegir={sel.elegir} alMarcar={marcar} />
-                        {sel.angosto && sel.elegido === c.id && nota && <li role="none" class="nota-en-fila">{nota}</li>}
+                        <FilaCaso c={c} attrs={sel.fila(c.id)} alMarcar={marcar} />
+                        {sel.angosto && sel.elegido === c.id && nota && <li role="none" class="detalle-en-fila">{nota}</li>}
                       </Fragment>
                     ))}
                   </ul>
@@ -479,9 +479,7 @@ export function Acta() {
           )}
         </div>
       </main>
-      <aside class="margen" aria-label="Anotación al margen" ref={sel.margenRef}>
-        {!sel.angosto && (nota ? <div class="nota" style={{ top: `${sel.top}px` }}>{nota}</div> : resp?.available && !cargando && <p class="margen-vacio">{visibles.length ? 'Elige un caso para ver sus pasos y registrar lo que obtuviste.' : 'Muestra todos los casos para revisar uno ya ejecutado.'}</p>)}
-      </aside>
+      {!sel.angosto && nota && <Panel id="acta" etiqueta="Detalle del caso" inicial={440}>{nota}</Panel>}
     </>
   );
 }

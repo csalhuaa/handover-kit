@@ -1,90 +1,73 @@
 import { useEffect, useState } from 'preact/hooks';
-import type { ActionEvent, InboxItem } from '../../src/ui/contract';
+import type { ActionEvent, KitAction } from '../../src/ui/contract';
 import { ApiFailure, postAction } from './api';
 
 export interface Ejecucion {
-  itemId: string;
-  label: string;
+  accion: KitAction;
   estado: 'corriendo' | 'ok' | 'fallo' | 'error';
   salida: string;
   codigo: number | null;
   mensaje: string | null;
 }
 
-const ejecuciones = new Map<string, Ejecucion>();
+// El servidor corre una acción a la vez: hay una sola ejecución que seguir, en cualquier pantalla.
+let actual: Ejecucion | null = null;
 const oyentes = new Set<() => void>();
-let ultima: Ejecucion | null = null;
 
-const avisar = (): void => oyentes.forEach((o) => o());
-
-function poner(e: Ejecucion): void {
-  ejecuciones.set(e.itemId, e);
-  avisar();
+function poner(e: Ejecucion | null): void {
+  actual = e;
+  oyentes.forEach((o) => o());
 }
 
-/** La ejecución de un pendiente del kit, para mostrar su salida donde esté el botón. */
-export function useEjecucion(itemId: string): Ejecucion | undefined {
+export function useEjecucion(): { ejecucion: Ejecucion | null; ocupado: boolean; cerrar: () => void } {
   const [, repintar] = useState(0);
   useEffect(() => {
     const o = (): void => repintar((n) => n + 1);
     oyentes.add(o);
     return () => void oyentes.delete(o);
   }, []);
-  return ejecuciones.get(itemId);
+  return { ejecucion: actual, ocupado: actual?.estado === 'corriendo', cerrar: () => poner(null) };
 }
 
-export function useUltimaEjecucion(): [Ejecucion | null, () => void] {
-  const [, repintar] = useState(0);
-  useEffect(() => {
-    const o = (): void => repintar((n) => n + 1);
-    oyentes.add(o);
-    return () => void oyentes.delete(o);
-  }, []);
-  return [
-    ultima,
-    () => {
-      ultima = null;
-      avisar();
-    },
-  ];
-}
+export const esEsta = (e: Ejecucion | null, a: KitAction): boolean => !!e && e.accion.name === a.name && e.accion.args.join(' ') === a.args.join(' ');
 
-/** Lanza la acción del kit y sigue su salida en vivo; `alTerminar` vuelve a pedir el estado. */
-export async function lanzar(item: InboxItem, alTerminar: () => void): Promise<void> {
-  const action = item.action;
-  if (!action || ejecuciones.get(item.id)?.estado === 'corriendo') return;
-  const base: Ejecucion = { itemId: item.id, label: action.label, estado: 'corriendo', salida: '', codigo: null, mensaje: null };
+export const compilar = (tipo: string | null, titulo?: string): KitAction => (tipo ? { name: 'build', args: [tipo], label: `Compilar ${titulo ?? tipo}` } : { name: 'build', args: ['--all'], label: 'Compilar todo' });
+
+export const comando = (a: KitAction): string => ['handover', a.name === 'extract-facts' ? 'extract facts' : a.name, ...a.args].join(' ');
+
+/** Lanza la acción del kit y sigue su salida en vivo. Devuelve si terminó bien. */
+export function lanzar(accion: KitAction, alTerminar: () => void): Promise<boolean> {
+  if (actual?.estado === 'corriendo') return Promise.resolve(false);
+  const base: Ejecucion = { accion, estado: 'corriendo', salida: '', codigo: null, mensaje: null };
   poner(base);
-  let runId: string;
-  try {
-    runId = (await postAction(action.name, action.args)).runId;
-  } catch (e) {
-    const mensaje = e instanceof ApiFailure ? e.message : 'No se pudo iniciar la acción. Vuelve a intentarlo.';
-    poner({ ...base, estado: 'error', mensaje });
-    return;
-  }
-  let salida = '';
-  const fuente = new EventSource(`/api/actions/${encodeURIComponent(runId)}/stream`);
-  let terminada = false;
-  fuente.onmessage = (ev: MessageEvent<string>) => {
-    const msg = JSON.parse(ev.data) as ActionEvent;
-    if (msg.type === 'output') {
-      salida += msg.text;
-      poner({ ...base, salida });
-    } else {
-      terminada = true;
-      fuente.close();
-      const ok = msg.code === 0;
-      const fin: Ejecucion = { ...base, estado: ok ? 'ok' : 'fallo', salida, codigo: msg.code, mensaje: null };
-      poner(fin);
-      ultima = fin;
-      avisar();
-      alTerminar();
-    }
-  };
-  fuente.onerror = () => {
-    if (terminada) return;
-    fuente.close();
-    poner({ ...base, estado: 'error', salida, mensaje: 'Se cortó la conexión con la salida. Revisa la terminal de `handover ui` y vuelve a intentarlo.' });
-  };
+  return new Promise((resolver) => {
+    const fin = (e: Ejecucion): void => {
+      poner(e);
+      if (e.estado !== 'error') alTerminar();
+      resolver(e.estado === 'ok');
+    };
+    postAction(accion.name, accion.args)
+      .then(({ runId }) => {
+        let salida = '';
+        let terminada = false;
+        const fuente = new EventSource(`/api/actions/${encodeURIComponent(runId)}/stream`);
+        fuente.onmessage = (ev: MessageEvent<string>) => {
+          const msg = JSON.parse(ev.data) as ActionEvent;
+          if (msg.type === 'output') {
+            salida += msg.text;
+            poner({ ...base, salida });
+            return;
+          }
+          terminada = true;
+          fuente.close();
+          fin({ ...base, estado: msg.code === 0 ? 'ok' : 'fallo', salida, codigo: msg.code });
+        };
+        fuente.onerror = () => {
+          if (terminada) return;
+          fuente.close();
+          fin({ ...base, estado: 'error', salida, mensaje: 'Se cortó la conexión con la salida. Revisa la terminal de `handover ui` y vuelve a intentarlo.' });
+        };
+      })
+      .catch((e: unknown) => fin({ ...base, estado: 'error', mensaje: e instanceof ApiFailure ? e.message : 'No se pudo iniciar la acción. Vuelve a intentarlo.' }));
+  });
 }

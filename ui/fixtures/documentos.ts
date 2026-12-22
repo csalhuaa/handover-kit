@@ -59,7 +59,8 @@ export function documento(tipo: string, state: StateResponse): DocumentView | nu
     html,
     lint: esUsuario ? LINT_USUARIO : [],
     build: f.build,
-    pdfUrl: f.build === 'missing' ? null : `/api/asset?path=${encodeURIComponent(`documents/${tipo}/dist/${tipo}.pdf`)}`,
+    pdfUrl: f.pdfUrl,
+    docxUrl: f.docxUrl,
   };
 }
 

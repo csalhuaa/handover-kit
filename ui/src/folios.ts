@@ -26,8 +26,13 @@ export function situacion(f: FolioInfo): Situacion {
     if (marca === 'vigente') marca = 'aviso';
     partes.push(f.pending > 0 ? `${f.pending} por confirmar` : plural(f.lintWarnings, 'aviso', 'avisos'));
   }
+  if (f.content === 'template') {
+    marca = 'viejo';
+    partes.unshift('Sin escribir');
+  }
   const largo = partes.length ? partes.join(', ') : 'Vigente';
-  const corto = f.lintErrors > 0
+  const corto = f.content === 'template' ? 'sin escribir'
+    : f.lintErrors > 0
     ? plural(f.lintErrors, 'error', 'errores')
     : f.build === 'missing' ? 'sin compilar'
     : f.build === 'stale' ? 'desactualizado'

@@ -1,35 +1,63 @@
-import { useEffect } from 'preact/hooks';
+import { useEffect, useState } from 'preact/hooks';
+import type { SetupResponse } from '../../src/ui/contract';
+import { getSetup } from './api';
+import { Buscador } from './buscador';
+import { Consola } from './consola';
 import { DatosCtx, useCargaDatos } from './datos';
-import { Lomo, SECCIONES } from './Lomo';
+import { Lateral, SECCIONES } from './Lateral';
+import { useRecurso } from './recurso';
 import { useRuta } from './router';
+import { Acta } from './vistas/Acta';
 import { Bandeja } from './vistas/Bandeja';
+import { ErrorLectura } from './vistas/comunes';
 import { Datos } from './vistas/Datos';
 import { Evidencia } from './vistas/Evidencia';
 import { Expediente } from './vistas/Expediente';
 import { Hallazgos } from './vistas/Hallazgos';
+import { Inicio } from './vistas/Inicio';
 import { Mesa } from './vistas/Mesa';
-import { Acta } from './vistas/Acta';
-import { Pronto } from './vistas/Pronto';
 
-export function App() {
-  const datos = useCargaDatos();
-  const { vista } = useRuta();
-  const { params } = useRuta();
+const VISTAS = { mesa: Mesa, bandeja: Bandeja, hallazgos: Hallazgos, datos: Datos, evidencia: Evidencia, acta: Acta, expediente: Expediente };
+
+function Taller({ setup }: { setup: SetupResponse }) {
+  const datos = useCargaDatos(setup);
+  const { vista, params } = useRuta();
+  const [buscando, setBuscando] = useState(false);
   const folio = datos.state?.folios.find((f) => f.type === (params.get('doc') ?? datos.state?.folios[0]?.type));
-  const nombre = vista === 'expediente' ? (folio?.title ?? 'Expediente') : (SECCIONES.find((s) => s.vista === vista)?.nombre ?? 'Mesa de entrega');
-  const producto = datos.state ? ` · ${datos.state.product.name} v${datos.state.product.version}` : '';
+  const nombre = vista === 'expediente' ? (folio?.title ?? 'Documento') : (SECCIONES.find((s) => s.vista === vista)?.nombre ?? 'Entrega');
+  const producto = datos.state ? `, ${datos.state.product.name} v${datos.state.product.version}` : '';
+  const Vista = VISTAS[vista];
 
   useEffect(() => {
     document.title = `${nombre}${producto}`;
   }, [nombre, producto]);
+  useEffect(() => {
+    const f = (e: KeyboardEvent): void => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setBuscando(true);
+      }
+    };
+    document.addEventListener('keydown', f);
+    return () => document.removeEventListener('keydown', f);
+  }, []);
 
   return (
     <DatosCtx.Provider value={datos}>
       <button class="saltar" type="button" onClick={() => document.getElementById('contenido')?.focus()}>Saltar al contenido</button>
-      <div class="expediente">
-        <Lomo vista={vista} />
-        {vista === 'mesa' ? <Mesa /> : vista === 'bandeja' ? <Bandeja /> : vista === 'hallazgos' ? <Hallazgos /> : vista === 'datos' ? <Datos /> : vista === 'evidencia' ? <Evidencia /> : vista === 'expediente' ? <Expediente /> : vista === 'acta' ? <Acta /> : <Pronto vista={vista} />}
+      <div class="app">
+        <Lateral vista={vista} alBuscar={() => setBuscando(true)} />
+        <div class="escena"><Vista /></div>
       </div>
+      <Consola />
+      {buscando && <Buscador alCerrar={() => setBuscando(false)} />}
     </DatosCtx.Provider>
   );
+}
+
+export function App() {
+  const setup = useRecurso(getSetup, ['state']);
+  if (setup.datos?.hasPackage) return <Taller setup={setup.datos} />;
+  if (setup.datos) return <Inicio setup={setup.datos} alCrear={setup.recargar} />;
+  return <main class="arranque">{setup.error ? <ErrorLectura error={setup.error} alReintentar={setup.recargar} /> : <p>Abriendo la entrega…</p>}</main>;
 }
