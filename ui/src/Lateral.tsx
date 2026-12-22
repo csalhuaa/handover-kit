@@ -2,7 +2,7 @@ import { useEffect, useState } from 'preact/hooks';
 import { compilar } from './acciones';
 import { BotonAccion } from './consola';
 import { useDatos } from './datos';
-import { situacion, TITULO_MARCA } from './folios';
+import { situacion } from './folios';
 import { Icono, type NombreIcono } from './iconos';
 import { MOVIL, useMedia } from './lista';
 import { useAncho } from './panel';
@@ -18,11 +18,6 @@ export const SECCIONES: Array<{ vista: Vista; nombre: string; icono: NombreIcono
   { vista: 'acta', nombre: 'Aceptación', icono: 'aceptar' },
 ];
 
-const TEMAS: Record<Tema, { sigue: Tema; nombre: string }> = {
-  sistema: { sigue: 'claro', nombre: 'Tema del sistema' },
-  claro: { sigue: 'oscuro', nombre: 'Tema claro' },
-  oscuro: { sigue: 'sistema', nombre: 'Tema oscuro' },
-};
 
 export function Lateral({ vista, alBuscar }: { vista: Vista; alBuscar: () => void }) {
   const { state, items } = useDatos();
@@ -34,7 +29,14 @@ export function Lateral({ vista, alBuscar }: { vista: Vista; alBuscar: () => voi
   const { ancho, tirador } = useAncho('lateral', 'izq', { inicial: 248, min: 200, max: 420 });
   const docActual = vista === 'expediente' ? (params.get('doc') ?? state?.folios[0]?.type) : null;
   const mini = !movil && plegada;
+  const de = (doc: string, owner: 'human' | 'agent'): number => items.filter((i) => i.document === doc && i.owner === owner && !i.reviewId).length;
   const cuentas: Partial<Record<Vista, number>> = { bandeja: items.filter((i) => i.owner === 'human' && !i.reviewId).length, hallazgos: state?.counts.findingsOpen };
+
+  const sistemaOscuro = useMedia('(prefers-color-scheme: dark)');
+  const oscuro = tema === 'sistema' ? sistemaOscuro : tema === 'oscuro';
+  // Cada clic cambia lo que se ve; al volver al tema del sistema, lo sigue otra vez.
+  const cambiarTema = (): void => setTema(!oscuro === sistemaOscuro ? 'sistema' : oscuro ? 'claro' : 'oscuro');
+  const otroTema = oscuro ? 'Cambiar a tema claro' : 'Cambiar a tema oscuro';
 
   useEffect(() => aplicarTema(tema), [tema]);
   useEffect(() => setCajon(false), [vista, docActual]);
@@ -83,8 +85,12 @@ export function Lateral({ vista, alBuscar }: { vista: Vista; alBuscar: () => voi
               const s = situacion(f);
               return (
                 <a key={f.type} class="lat-doc" href={`#/expediente?doc=${encodeURIComponent(f.type)}`} aria-current={f.type === docActual ? 'page' : undefined} onClick={(e) => ir(e, 'expediente', { doc: f.type })}>
-                  <span class={`punto p-${s.marca}`} role="img" aria-label={TITULO_MARCA[s.marca]} title={s.largo} />
                   <span class="lat-nombre">{f.title}</span>
+                  <span class="lat-banderas" title={s.largo}>
+                    {f.content === 'template' && 'Sin escribir'}
+                    {de(f.type, 'human') > 0 && <span><span class="muestra b-falta" aria-hidden="true" />{de(f.type, 'human')}<span class="sr"> por responder</span></span>}
+                    {de(f.type, 'agent') > 0 && f.content !== 'template' && <span><span class="muestra b-aviso" aria-hidden="true" />{de(f.type, 'agent')}<span class="sr"> por corregir</span></span>}
+                  </span>
                 </a>
               );
             })}
@@ -94,7 +100,7 @@ export function Lateral({ vista, alBuscar }: { vista: Vista; alBuscar: () => voi
       </div>
       <div class="lat-pie">
         {!mini && <BotonAccion accion={compilar(null)} icono="compilar" clase="boton sec" />}
-        <button class="solo-icono" type="button" aria-label={`${TEMAS[tema].nombre}. Cambiar`} title={TEMAS[tema].nombre} onClick={() => setTema(TEMAS[tema].sigue)}><Icono n="tema" /></button>
+        <button class="solo-icono" type="button" aria-label={otroTema} title={otroTema} onClick={cambiarTema}><Icono n="tema" /></button>
       </div>
     </>
   );

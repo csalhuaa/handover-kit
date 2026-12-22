@@ -4,6 +4,7 @@ import type { CheckResult } from '../../check.js';
 import { loadDependenciesData } from '../../dependencies.js';
 import { listDiagramSourcesInDir } from '../../diagrams/index.js';
 import { FINDINGS_FILENAME, loadFindings } from '../../findings.js';
+import { loadDocumentSource } from '../../document.js';
 import { readGitInfo, sameCodeTree } from '../../git.js';
 import type { LoadedPackage, ResolvedDocument } from '../../manifest.js';
 import { listRecipeShots } from '../../recapture/run.js';
@@ -32,6 +33,17 @@ function documentContent(doc: ResolvedDocument): FolioInfo['content'] {
   const template = readMarkdownSet(resolveTemplateDir(doc.custom ? 'personalizado' : doc.type));
   const same = own.size === template.size && [...own].every(([name, text]) => template.get(name) === text);
   return same ? 'template' : 'written';
+}
+
+/** Length of each markdown file, in reading order. */
+function documentSources(doc: ResolvedDocument): FolioInfo['sources'] {
+  const lines = new Map<string, number>();
+  try {
+    for (const loc of loadDocumentSource(doc.dir, doc.relDir)?.sourceMap ?? []) lines.set(loc.file, Math.max(lines.get(loc.file) ?? 0, loc.line));
+  } catch {
+    // A document without markdown has no positions.
+  }
+  return [...lines].map(([file, n]) => ({ file, lines: n }));
 }
 
 function safeCountFindings(pkg: LoadedPackage): { total: number; open: number } {
@@ -172,6 +184,7 @@ export async function buildStateResponse(options: {
       lintWarnings,
       lintErrors,
       content: documentContent(doc),
+      sources: documentSources(doc),
       pdfUrl,
       docxUrl,
     };

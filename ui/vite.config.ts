@@ -15,6 +15,8 @@ export default defineConfig({
     emptyOutDir: true,
     // El servidor responde con CSP default-src 'self': nada de data: ni scripts en línea.
     assetsInlineLimit: 0,
+    // Con objetivos más antiguos el compilador reescribe light-dark() y el tema deja de poder elegirse a mano.
+    cssTarget: ['chrome123', 'edge123', 'firefox120', 'safari17.5'],
     modulePreload: { polyfill: false },
   },
 });

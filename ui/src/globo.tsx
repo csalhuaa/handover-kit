@@ -17,7 +17,7 @@ export function Globo({ en, etiqueta, alCerrar, children }: { en: Punto; etiquet
     setPos({ left: Math.max(8, Math.min(en.x - 24, padre.clientWidth - el.offsetWidth - 8)), top: en.y + 8 });
   }, [en.x, en.y]);
   useEffect(() => {
-    if (pos) ref.current?.scrollIntoView({ block: 'nearest' });
+    if (pos) ref.current?.scrollIntoView({ block: 'nearest', behavior: 'instant' });
   }, [pos?.top]);
   useEffect(() => {
     const fuera = (e: PointerEvent): void => {
@@ -45,7 +45,7 @@ export function Globo({ en, etiqueta, alCerrar, children }: { en: Punto; etiquet
 }
 
 /** Campo corto que crece con el texto; Ctrl+Intro envía. */
-export function CampoNota({ etiqueta, ayuda, enviar, boton, alCancelar, enfocar = true }: { etiqueta: string; ayuda?: string; enviar: (texto: string) => Promise<string | null>; boton: string; alCancelar?: () => void; enfocar?: boolean }) {
+export function CampoNota({ etiqueta, ayuda, enviar, boton, alCancelar, enfocar = true }: { etiqueta: string; ayuda?: ComponentChildren; enviar: (texto: string) => Promise<string | null>; boton: string; alCancelar?: () => void; enfocar?: boolean }) {
   const [texto, setTexto] = useState('');
   const [ocupado, setOcupado] = useState(false);
   const [error, setError] = useState<string | null>(null);

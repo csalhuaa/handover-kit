@@ -41,6 +41,8 @@ export interface FolioInfo {
   lintErrors: number;
   /** 'template' while every markdown file is still identical to the kit template (nobody wrote it yet). */
   content: 'template' | 'written';
+  /** Markdown files of the document in reading order, relative to the package dir, with their length: places an item inside the document. */
+  sources: Array<{ file: string; lines: number }>;
   /** GET /api/asset?path= of the built files; null when they do not exist. */
   pdfUrl: string | null;
   docxUrl: string | null;

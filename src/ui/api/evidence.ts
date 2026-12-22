@@ -73,7 +73,7 @@ function readStaticAllowlist(capturesDir: string): Set<string> {
   return allowed;
 }
 
-function readImageDimensions(absPath: string): { width: number | null; height: number | null } {
+export function readImageDimensions(absPath: string): { width: number | null; height: number | null } {
   try {
     const buf = fs.readFileSync(absPath);
     const dims = imageSize(buf);

@@ -103,14 +103,14 @@ describe('interfaz web: entrega', () => {
   it('abrir otro paso cambia el detalle y sus botones llevan a la pantalla', async () => {
     const page = await abrir('#/mesa');
     const paso = (n: string) => camino(page).getByRole('button', { name: new RegExp(`^${n} ?,`) });
-    await camino(page).getByRole('button', { name: 'Empezar a responder' }).waitFor();
+    await camino(page).getByRole('button', { name: 'Guardar y seguir' }).waitFor();
     expect(await paso('Responder').getAttribute('aria-expanded')).toBe('true');
 
     await paso('Compilar').click();
     expect(await paso('Compilar').getAttribute('aria-expanded')).toBe('true');
     expect(await paso('Responder').getAttribute('aria-expanded')).toBe('false');
     await camino(page).getByRole('button', { name: 'Compilar todo' }).waitFor();
-    expect(await camino(page).getByRole('button', { name: 'Empezar a responder' }).count()).toBe(0);
+    expect(await camino(page).getByRole('button', { name: 'Guardar y seguir' }).count()).toBe(0);
 
     await paso('Corregir').click();
     await camino(page).getByText('3 notas tuyas por aplicar y 9 correcciones que marcó la revisión.').waitFor();
@@ -120,6 +120,30 @@ describe('interfaz web: entrega', () => {
     await paso('Probar').click();
     await camino(page).getByRole('button', { name: 'Registrar resultados' }).click();
     await h1(page, 'Aceptación').waitFor();
+  });
+
+  it('la siguiente pregunta se contesta en la portada y pasa a otra', async () => {
+    const page = await abrir('#/mesa');
+    const titulo = camino(page).getByRole('heading', { level: 2 });
+    const primera = await titulo.textContent();
+    await camino(page).getByRole('button', { name: 'Saltar esta' }).click();
+    await expect.poll(() => titulo.textContent()).not.toBe(primera);
+    const segunda = await titulo.textContent();
+    const pedido = page.waitForRequest((q) => q.url().endsWith('/api/review') && q.method() === 'POST');
+    await camino(page).getByRole('textbox', { name: 'Escribe el dato que falta' }).fill('Mesa de ayuda, 8:00 a 17:00');
+    await camino(page).getByRole('button', { name: 'Guardar y seguir' }).click();
+    expect((await pedido).postDataJSON()).toMatchObject({ kind: 'answer', prompt: segunda, reply: 'Mesa de ayuda, 8:00 a 17:00' });
+    await expect.poll(() => titulo.textContent()).not.toBe(segunda);
+    await expect.poll(() => camino(page).getByRole('textbox').inputValue()).toBe('');
+  });
+
+  it('las banderitas de la portada llevan al punto exacto del documento', async () => {
+    const page = await abrir('#/mesa');
+    const b = page.locator('.banderita-tapa').first();
+    const en = new URLSearchParams((await b.getAttribute('href'))!.split('?')[1]).get('en');
+    expect(en).toMatch(/^documents\/.+\.md:\d+$/);
+    await b.click();
+    await page.locator('.documento .resaltado').waitFor();
   });
 
   it('las fichas descargan PDF y Word, pintan la tapa del PDF y abren el documento', async () => {
@@ -373,13 +397,13 @@ describe('interfaz web: lector', () => {
     return page;
   };
 
-  it('en móvil las señales de las notas no tapan el texto', async () => {
+  it('en móvil las banderitas no tapan el texto', async () => {
     const page = await lector({ ancho: 390 });
-    await page.locator('.senal').first().waitFor();
+    await page.locator('.banderita').first().waitFor();
     await expect
       .poll(() => page.evaluate(() => {
         const texto = (document.querySelector('.documento') as HTMLElement).getBoundingClientRect().right;
-        return [...document.querySelectorAll('.senal')].every((s) => s.getBoundingClientRect().left >= texto);
+        return [...document.querySelectorAll('.banderita:not(.despegada)')].every((s) => s.getBoundingClientRect().left >= texto);
       }))
       .toBe(true);
   });
@@ -487,9 +511,47 @@ describe('interfaz web: lector', () => {
   it('un aviso de la revisión ubica su pasaje', async () => {
     const page = await lector();
     await pestana(page, 'Avisos').click();
-    expect(await texto(pestana(page, 'Avisos'))).toBe('Avisos 4');
-    await panel(page).getByRole('button').filter({ hasText: 'marcador' }).click();
-    await expect.poll(() => resaltado(page).textContent()).toContain('[por confirmar]');
+    // Cada aviso tiene su propio destino y siempre responde, también si ya estaba elegido.
+    const avisos = panel(page).locator('.avisos li > button');
+    const n = await avisos.count();
+    expect(n).toBeGreaterThan(3);
+    expect(await texto(pestana(page, 'Avisos'))).toBe(`Avisos ${n}`);
+    for (let i = 0; i < n; i++) {
+      await avisos.nth(i).click();
+      await expect.poll(() => avisos.nth(i).getAttribute('aria-current')).toBe('true');
+      await page.locator('.globo').waitFor();
+      expect(await resaltado(page).evaluate((e) => { const y = e.getBoundingClientRect(); return y.bottom > 0 && y.top < window.innerHeight; })).toBe(true);
+    }
+  });
+
+  it('varios [por confirmar] iguales llevan cada uno al suyo', async () => {
+    const html = Array.from({ length: 12 }, (_, i) => `<p data-src="documents/manual-usuario/manual.md:${10 + i * 2}">Dato ${i}: ${'texto '.repeat(120)} [por confirmar].</p>`).join('');
+    const lint = [10, 20, 32].map((line) => ({ line, file: 'documents/manual-usuario/manual.md', rule: 'unresolved-marker', severity: 'warning', message: 'Marcador sin resolver encontrado: "[por confirmar]".' }));
+    const page = await abrir('#/expediente?doc=manual-usuario', {
+      antes: (p) => p.route('**/api/documents/manual-usuario', async (q) => q.fulfill({ json: { ...(await (await q.fetch()).json()), html, lint } })),
+    });
+    await pestana(page, 'Avisos').click();
+    const avisos = panel(page).locator('.avisos li > button');
+    await expect.poll(() => avisos.count()).toBe(12);
+    for (const i of [11, 0, 6]) {
+      await avisos.nth(i).click();
+      await expect.poll(() => resaltado(page).evaluate((e) => e.closest('p')!.textContent!.split(':')[0])).toBe(`Dato ${i}`);
+    }
+  });
+
+  it('las banderitas se recorren con N y se despegan al responder', async () => {
+    const page = await lector();
+    const pasador = page.getByRole('group', { name: 'Recorrer las banderitas' });
+    const total = await page.locator('.banderita:not(.despegada)').count();
+    await pasador.getByText(`${total} por resolver`).waitFor();
+    await page.keyboard.press('n');
+    await pasador.getByText(`1 de ${total}`).waitFor();
+    await page.keyboard.press('Escape');
+    await page.locator('.banderita.b-falta').first().click();
+    await page.getByRole('dialog', { name: 'Responder el dato que falta' }).getByRole('textbox').fill('8:00');
+    await page.keyboard.press('Control+Enter');
+    await expect.poll(() => page.locator('.banderita.despegada').count()).toBeGreaterThan(0);
+    await expect.poll(() => page.locator('.banderita:not(.despegada)').count()).toBeLessThan(total);
   });
 
   it('la vista PDF muestra las páginas, salta a una y cambia el zoom', async () => {
@@ -554,7 +616,9 @@ describe('interfaz web: capturas y diagramas', () => {
     await visor(page).waitFor();
     await visor(page).locator('img').waitFor();
     await expect.poll(() => visor(page).locator('img').getAttribute('style')).toContain('scale');
-    const ajuste = await zoom(page);
+    // El ajuste a la ventana se calcula al abrirse el diálogo: se espera a que deje de cambiar.
+    let ajuste = -1;
+    await expect.poll(async () => { const antes = ajuste; ajuste = await zoom(page); return ajuste === antes; }, { interval: 200 }).toBe(true);
 
     await visor(page).getByRole('button', { name: 'Acercar' }).click();
     await expect.poll(() => zoom(page)).toBeGreaterThan(ajuste);
@@ -875,6 +939,24 @@ const desbordes = (page: Page) =>
       .filter((e) => e.scrollWidth > e.clientWidth)
       .map((e) => `${e.className || e.tagName}: ${e.scrollWidth} > ${e.clientWidth}`),
   );
+
+describe('interfaz web: elegir el tema', () => {
+  it.each([false, true])('cada clic cambia los colores aunque el sistema diga otra cosa (sistema oscuro: %s)', async (oscuro) => {
+    const page = await abrir('#/mesa', { oscuro });
+    const fondo = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+    const boton = page.getByRole('button', { name: /^Cambiar a tema/ });
+    await boton.waitFor();
+    const inicial = await fondo();
+    await boton.click();
+    await expect.poll(fondo).not.toBe(inicial);
+    const otro = await fondo();
+    await page.reload();
+    await boton.waitFor();
+    expect(await fondo()).toBe(otro);
+    await boton.click();
+    await expect.poll(fondo).toBe(inicial);
+  });
+});
 
 describe('interfaz web: responsive y tema oscuro', () => {
   const casos = [false, true].flatMap((oscuro) => [390, 768, 1024, 1440, 1920].map((ancho) => [ancho, oscuro ? 'oscuro' : 'claro', oscuro] as const));

@@ -23,6 +23,7 @@ const TRAZOS = {
   copiar: <><path d="M5.5 5.500h8v8h-8z" /><path d="M10.5 5.500v-3h-8v8h3" /></>,
   izquierda: <path d="M10 3.5 5.5 8l4.5 4.5" />,
   derecha: <path d="M6 3.5 10.5 8 6 12.5" />,
+  arriba: <path d="M3.5 10 8 5.500 12.500 10" />,
   abajo: <path d="M3.5 6 8 10.5 12.5 6" />,
   fuera: <path d="M9 3h4v4M13 3 7.5 8.500M11 9.500V13H3V5h3.5" />,
   tema: <><circle cx="8" cy="8" r="5.5" /><path d="M8 2.500a5.5 5.5 0 0 1 0 11z" fill="currentColor" /></>,

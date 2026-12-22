@@ -2,6 +2,20 @@
 
 Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). El proyecto sigue [versionado semántico](https://semver.org/lang/es/).
 
+## [2.10.0] - 2026-12-22
+
+### Añadido
+
+- **Banderitas:** cada cosa por resolver asoma por el borde de su página, en la portada y en el lector, con un color según quién la resuelve. Se recorren con N y Mayús+N y se despegan al responder.
+- La siguiente pregunta se contesta en la misma pantalla de Entrega.
+- La barra lateral muestra cuántas cosas faltan en cada documento y de quién dependen.
+
+### Corregido
+
+- **El tema claro u oscuro elegido a mano no cambiaba los colores**: el compilador reescribía `light-dark()` y solo mandaba el tema del sistema.
+- **Los avisos `[por confirmar]` llevaban todos al primero del documento.** Ahora cada uno va al suyo, muestra su frase y abre el campo para responder.
+- El texto saltaba al cargar las imágenes y dejaba el destino fuera de la vista.
+
 ## [2.9.0] - 2026-12-22
 
 ### Añadido

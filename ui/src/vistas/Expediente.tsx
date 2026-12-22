@@ -1,13 +1,14 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { SOURCE_ATTR, type DocumentLintIssue, type DocumentView, type EvidenceItem, type InboxItem, type ReviewItem } from '../../../src/ui/contract';
 import { compilar } from '../acciones';
+import { bloqueEnLinea, NOMBRE_BANDERA, reunirBanderas, type Bandera } from '../banderas';
 import { leerOrigen, MAX_CITA, normalizar, origenDe, recortar, type Ancla, type Seleccion } from '../anclas';
 import { ApiFailure, descarga, getDocument, getEvidence, patchReview, postReview } from '../api';
 import { mostrar, resaltarBorrador, useResaltes, useSeleccion } from '../comentarios';
 import { BotonAccion } from '../consola';
 import { useDatos } from '../datos';
 import { ESTADO_DOC } from '../folios';
-import { fechaBuild, hace, plural, rutaCorta } from '../format';
+import { fechaBuild, hace, rutaCorta } from '../format';
 import { CampoNota, Globo, type Punto } from '../globo';
 import { Icono } from '../iconos';
 import { ANGOSTO, useMedia } from '../lista';
@@ -18,47 +19,7 @@ import { usePreferencia } from '../preferencias';
 import { useRecurso } from '../recurso';
 import { irA, useRuta } from '../router';
 import { Visor } from '../visor';
-import { ErrorLectura } from './comunes';
-
-/** Textos entre comillas o acentos graves del mensaje del lint: lo que se puede buscar en la hoja. */
-export function candidatos(mensaje: string): string[] {
-  const salida: string[] = [];
-  for (const m of mensaje.matchAll(/«([^»]{3,})»|"([^"]{3,})"|“([^”]{3,})”|`([^`]{3,})`|'([^']{3,})'/g)) {
-    const t = (m[1] ?? m[2] ?? m[3] ?? m[4] ?? m[5]).trim();
-    if (t) salida.push(t);
-  }
-  return salida;
-}
-
-/** El bloque más cercano a una línea del archivo: la misma o la última anterior. */
-export function bloqueEnLinea(raiz: HTMLElement, file: string, line: number): HTMLElement | null {
-  let mejor: HTMLElement | null = null;
-  let suya = 0;
-  for (const b of raiz.querySelectorAll<HTMLElement>(`[${SOURCE_ATTR}]`)) {
-    const o = leerOrigen(b.getAttribute(SOURCE_ATTR));
-    if (o && o.file === file && o.line <= line && o.line >= suya) {
-      mejor = b;
-      suya = o.line;
-    }
-  }
-  return mejor;
-}
-
-/** Busca el pasaje de un aviso: un anclaje (#id), un texto citado en el mensaje o su línea. */
-export function ubicar(raiz: HTMLElement, issue: DocumentLintIssue): HTMLElement | null {
-  const ancla = /#([\w-]{2,})/.exec(issue.message);
-  if (ancla) {
-    const el = raiz.querySelector<HTMLElement>(`[id="${CSS.escape(ancla[1])}"]`);
-    if (el) return el;
-  }
-  const bloques = [...raiz.querySelectorAll<HTMLElement>('p, li, td, th, h2, h3, h4, figcaption, aside, pre')];
-  for (const c of candidatos(issue.message)) {
-    const minus = c.toLowerCase();
-    const el = bloques.find((b) => !b.querySelector('p, li, td, th') && (b.textContent ?? '').toLowerCase().includes(minus));
-    if (el) return el;
-  }
-  return issue.file && issue.line ? bloqueEnLinea(raiz, issue.file, issue.line) : null;
-}
+import { conMarcas, ErrorLectura } from './comunes';
 
 /** Convierte cada `[por confirmar]` de la hoja en una marca que se puede pulsar para responderla. */
 function marcarFaltantes(raiz: HTMLElement): void {
@@ -88,6 +49,7 @@ const indicesDeWord = (html: string): Set<string> => new Set([...html.matchAll(/
 type Abierto =
   | { tipo: 'nuevo'; en: Punto; sel: Seleccion }
   | { tipo: 'nota'; en: Punto; id: string }
+  | { tipo: 'aviso'; en: Punto; aviso: DocumentLintIssue }
   | { tipo: 'falta'; en: Punto; file: string; line: number; contexto: string };
 
 const claseNota = (n: ReviewItem): string => (n.status !== 'open' ? 'Resuelta' : n.outdated ? 'El texto cambió después de escribirla' : 'La aplicará el agente');
@@ -107,11 +69,12 @@ function TarjetaNota({ n, alDescartar }: { n: ReviewItem; alDescartar: (n: Revie
 
 type Pestana = 'indice' | 'notas' | 'avisos';
 
-function Lateral({ doc, notas, anclas, seccion, pestana, setPestana, alIndice, alNota, alAviso, alCerrar }: {
-  doc: DocumentView; notas: ReviewItem[]; anclas: Map<string, Ancla>; seccion: string | null; pestana: Pestana; setPestana: (p: Pestana) => void;
-  alIndice: (a: string) => void; alNota: (n: ReviewItem) => void; alAviso: (l: DocumentLintIssue) => boolean; alCerrar: () => void;
+function Lateral({ doc, notas, anclas, banderas, sinUbicar, activa, seccion, pestana, setPestana, alIndice, alNota, alBandera, alCerrar }: {
+  doc: DocumentView; notas: ReviewItem[]; anclas: Map<string, Ancla>; banderas: Bandera[]; sinUbicar: DocumentLintIssue[]; activa: string | null; seccion: string | null; pestana: Pestana; setPestana: (p: Pestana) => void;
+  alIndice: (a: string) => void; alNota: (n: ReviewItem) => void; alBandera: (b: Bandera) => void; alCerrar: () => void;
 }) {
-  const [sinUbicar, setSinUbicar] = useState<number | null>(null);
+  const avisos = banderas.filter((b) => b.tipo !== 'nota' && !b.hecha);
+  const grupos = [['falta', 'Te toca responder'], ['aviso', 'Lo corrige el agente']] as const;
   const abiertas = notas.filter((n) => n.status === 'open');
   const deWord = indicesDeWord(doc.html);
   const indice = doc.outline.filter((o) => !deWord.has(o.anchor));
@@ -129,7 +92,7 @@ function Lateral({ doc, notas, anclas, seccion, pestana, setPestana, alIndice, a
       ))}
     </ul>
   );
-  const tabs: Array<[Pestana, string, number | null]> = [['indice', 'Índice', null], ['notas', 'Notas', abiertas.length], ['avisos', 'Avisos', doc.lint.length]];
+  const tabs: Array<[Pestana, string, number | null]> = [['indice', 'Índice', null], ['notas', 'Notas', abiertas.length], ['avisos', 'Avisos', avisos.length + sinUbicar.length]];
   return (
     <div class="panel-doc">
       <header>
@@ -148,21 +111,31 @@ function Lateral({ doc, notas, anclas, seccion, pestana, setPestana, alIndice, a
           {resueltas.length > 0 && <details open={abiertas.length === 0}><summary>Resueltas ({resueltas.length})</summary>{lista(resueltas)}</details>}
         </>
       )}
-      {pestana === 'avisos' && (doc.lint.length === 0
-        ? <p class="ayuda">La revisión no encontró nada que corregir en este documento.</p>
-        : (
-          <ul class="avisos">
-            {doc.lint.map((l, i) => (
-              <li key={i} class={l.severity}>
-                <button type="button" onClick={() => setSinUbicar(alAviso(l) ? null : i)}>
-                  <span><span class="sr">{l.severity === 'error' ? 'Error: ' : 'Aviso: '}</span>{l.message}</span>
-                  {l.file && <code>{rutaCorta(l.file)}{l.line ? `:${l.line}` : ''}</code>}
-                </button>
-                {sinUbicar === i && <p class="ayuda" role="status">No se pudo ubicar en el texto. Búscalo en el archivo.</p>}
-              </li>
-            ))}
-          </ul>
-        ))}
+      {pestana === 'avisos' && avisos.length + sinUbicar.length === 0 && <p class="ayuda">No queda nada por responder ni por corregir en este documento.</p>}
+      {pestana === 'avisos' && grupos.map(([tipo, titulo]) => {
+        const suyos = avisos.filter((b) => b.tipo === tipo);
+        return suyos.length > 0 && (
+          <section key={tipo} class="avisos" aria-label={titulo}>
+            <h2>{titulo}</h2>
+            <ul>
+              {suyos.map((b) => (
+                <li key={b.id}>
+                  <button type="button" aria-current={activa === b.id ? 'true' : undefined} onClick={() => alBandera(b)}>
+                    <span class={`muestra b-${b.tipo}`} aria-hidden="true" />
+                    <span>{b.aviso?.severity === 'error' && <span class="sr">Error: </span>}{b.tipo === 'falta' ? conMarcas(b.texto) : b.texto}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </section>
+        );
+      })}
+      {pestana === 'avisos' && sinUbicar.length > 0 && (
+        <section class="avisos" aria-label="Sin lugar en el texto">
+          <h2>Sin lugar en el texto</h2>
+          <ul>{sinUbicar.map((a, i) => <li key={i} class="suelto">{a.message}{a.file && <code>{rutaCorta(a.file)}{a.line ? `:${a.line}` : ''}</code>}</li>)}</ul>
+        </section>
+      )}
     </div>
   );
 }
@@ -186,11 +159,12 @@ export function Expediente() {
   const [abierto, setAbierto] = useState<Abierto | null>(null);
   const [imagen, setImagen] = useState<string | null>(null);
   const [seccion, setSeccion] = useState<string | null>(null);
-  const [alturas, setAlturas] = useState<Array<{ n: ReviewItem; y: number }>>([]);
+  const [{ banderas, sinUbicar }, setSenaladas] = useState<{ banderas: Bandera[]; sinUbicar: DocumentLintIssue[] }>({ banderas: [], sinUbicar: [] });
+  const [alturas, setAlturas] = useState<Record<string, number>>({});
+  const [activa, setActiva] = useState<string | null>(null);
 
   const notas = todas.filter((r) => r.target.document === tipo && r.status !== 'dismissed' && r.target.line !== null);
-  const comentarios = notas.filter((n) => n.kind !== 'answer');
-  const clave = `${verPdf}|${doc?.type}|${doc?.html.length ?? 0}|${notas.map((r) => `${r.id}${r.status}${r.target.line}`).join()}`;
+  const clave = `${verPdf}|${doc?.type}|${doc?.html ?? ''}|${notas.map((r) => `${r.id}${r.status}${r.target.line}`).join()}`;
 
   useLayoutEffect(() => {
     const el = raiz.current;
@@ -209,23 +183,29 @@ export function Expediente() {
   }, [clave]);
   const anclas = useResaltes(raiz, notas, clave);
 
-  // Señales junto al borde de la página, a la altura de cada nota.
+  useEffect(() => {
+    setSenaladas(raiz.current && doc ? reunirBanderas(raiz.current, doc.lint, notas, anclas) : { banderas: [], sinUbicar: [] });
+  }, [anclas]);
+
+  // Cada banderita a la altura de lo que señala, sin encimarse con la anterior.
   useEffect(() => {
     const p = pagina.current;
     if (!p) return;
     const medir = (): void => {
       const base = p.getBoundingClientRect().top;
       let ultimo = -100;
-      setAlturas(comentarios.filter((n) => n.status === 'open' && anclas.has(n.id))
-        .map((n) => ({ n, y: (anclas.get(n.id) as Ancla).bloque.getBoundingClientRect().top - base }))
-        .sort((a, b) => a.y - b.y)
-        .map((x) => ({ ...x, y: (ultimo = Math.max(x.y, ultimo + 30)) })));
+      const y: Record<string, number> = {};
+      for (const b of banderas) {
+        const suya = b.el.getBoundingClientRect().top - base - 2;
+        y[b.id] = b.hecha ? suya : (ultimo = Math.max(suya, ultimo + 28));
+      }
+      setAlturas(y);
     };
     medir();
     const o = new ResizeObserver(medir);
     o.observe(p);
     return () => o.disconnect();
-  }, [anclas]);
+  }, [banderas]);
 
   const punto = (el: Element): Punto => {
     const r = el.getBoundingClientRect();
@@ -240,6 +220,7 @@ export function Expediente() {
   useEffect(() => {
     hoja.current?.scrollTo({ top: 0 });
     setAbierto(null);
+    setActiva(null);
     setSeccion(null);
   }, [tipo]);
 
@@ -251,7 +232,10 @@ export function Expediente() {
     const a = params.get('a');
     const o = leerOrigen(params.get('en'));
     const b = a ? el.querySelector<HTMLElement>(`[id="${CSS.escape(a)}"]`) : o ? bloqueEnLinea(el, o.file, o.line) : null;
-    if (b) mostrar(b, true);
+    if (!b) return;
+    mostrar(b, { enfocar: true, directo: true });
+    const falta = o && b.querySelector<HTMLElement>('mark.falta:not(.respondida)');
+    if (falta) abrirFalta(falta);
   }, [destino, doc?.type, verPdf]);
 
   const alDesplazar = (): void => {
@@ -266,11 +250,12 @@ export function Expediente() {
     setSeccion(actual);
   };
 
-  const abrirFalta = (m: HTMLElement): void => {
+  function abrirFalta(m: HTMLElement): void {
     const o = origenDe(m);
     if (!o) return;
     setAbierto({ tipo: 'falta', en: punto(m), file: o.file, line: o.line, contexto: normalizar(m.closest(`[${SOURCE_ATTR}]`)?.textContent ?? '') });
-  };
+    setActiva(banderas.find((b) => b.el === m)?.id ?? null);
+  }
   const abrirImagen = (img: HTMLImageElement): void => {
     const url = img.getAttribute('src') ?? '';
     const e = evidencia.datos?.items.find((x) => x.url === url);
@@ -334,9 +319,50 @@ export function Expediente() {
   const verNota = (n: ReviewItem): void => {
     const a = anclas.get(n.id);
     if (!a) return;
-    mostrar(a.bloque);
+    mostrar(a.bloque, { directo: true });
+    setActiva(n.id);
     setAbierto({ tipo: 'nota', id: n.id, en: punto(a.bloque) });
   };
+
+  const irABandera = (b: Bandera): void => {
+    if (b.nota) return verNota(b.nota);
+    mostrar(b.el, { directo: true });
+    // El aviso se abre junto a su banderita: lo señalado puede ser una figura más alta que la ventana.
+    const alto = b.el.getBoundingClientRect().height > 160;
+    const p = punto(b.el);
+    if (b.aviso) setAbierto({ tipo: 'aviso', en: alto ? { x: pagina.current?.clientWidth ?? p.x, y: b.el.getBoundingClientRect().top - (pagina.current?.getBoundingClientRect().top ?? 0) + 24 } : p, aviso: b.aviso });
+    else abrirFalta(b.el);
+    setActiva(b.id);
+  };
+  const pendientes = banderas.filter((b) => !b.hecha);
+  const cual = pendientes.findIndex((b) => b.id === activa);
+  /** La banderita siguiente o anterior a la activa; sin ninguna activa, desde donde está la lectura. */
+  const recorrer = (d: 1 | -1): void => {
+    if (pendientes.length === 0) return;
+    const desde = banderas.findIndex((b) => b.id === activa);
+    const tope = (hoja.current?.getBoundingClientRect().top ?? 0) + 70;
+    const orden = d > 0 ? banderas : [...banderas].reverse();
+    const pasa = (b: Bandera): boolean => {
+      if (b.hecha) return false;
+      if (desde >= 0) return d > 0 ? banderas.indexOf(b) > desde : banderas.indexOf(b) < desde;
+      const y = b.el.getBoundingClientRect().top;
+      return d > 0 ? y >= tope : y < tope;
+    };
+    irABandera(orden.find(pasa) ?? orden.find((b) => !b.hecha) as Bandera);
+  };
+  const recorrerRef = useRef(recorrer);
+  recorrerRef.current = recorrer;
+  useEffect(() => {
+    if (verPdf) return;
+    const f = (e: KeyboardEvent): void => {
+      const t = e.target as HTMLElement;
+      if (e.key.toLowerCase() !== 'n' || e.ctrlKey || e.metaKey || e.altKey || t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || document.querySelector('dialog[open]')) return;
+      e.preventDefault();
+      recorrerRef.current(e.shiftKey ? -1 : 1);
+    };
+    document.addEventListener('keydown', f);
+    return () => document.removeEventListener('keydown', f);
+  }, [verPdf]);
 
   const imagenes: EvidenceItem[] = (() => {
     const suyas = (evidencia.datos?.items ?? []).filter((e) => e.usedIn.some((u) => u.document === tipo) || e.document === tipo);
@@ -349,10 +375,10 @@ export function Expediente() {
   const cambiarPanel = (v: boolean): void => (angosto ? setPanelAngosto(v) : setPanel(v));
   const lateral = doc && (
     <Lateral
-      doc={doc} notas={notas} anclas={anclas} seccion={seccion} pestana={pestana} setPestana={setPestana}
+      doc={doc} notas={notas} anclas={anclas} banderas={banderas} sinUbicar={sinUbicar} activa={activa} seccion={seccion} pestana={pestana} setPestana={setPestana}
       alIndice={(a) => { const el = raiz.current?.querySelector<HTMLElement>(`[id="${CSS.escape(a)}"]`); if (el) mostrar(el); if (angosto) setPanelAngosto(false); }}
       alNota={(n) => { verNota(n); if (angosto) setPanelAngosto(false); }}
-      alAviso={(l) => { const el = raiz.current ? ubicar(raiz.current, l) : null; if (el) mostrar(el); if (el && angosto) setPanelAngosto(false); return !!el; }}
+      alBandera={(b) => { irABandera(b); if (angosto) setPanelAngosto(false); }}
       alCerrar={() => cambiarPanel(false)}
     />
   );
@@ -406,8 +432,17 @@ export function Expediente() {
             ) : (
               <p class="vacio">Este documento todavía no tiene texto. El agente lo escribe en <code>documents/{doc.type}</code>.</p>
             )}
-            {alturas.map(({ n, y }) => (
-              <button key={n.id} type="button" class={`senal ${n.outdated ? 'cambio' : ''}`} style={{ top: `${y}px` }} aria-label={`Nota: ${recortar(n.prompt, 80)}`} title={recortar(n.prompt, 160)} onClick={() => setAbierto({ tipo: 'nota', id: n.id, en: punto((anclas.get(n.id) as Ancla).bloque) })}><Icono n="comentar" t={14} /></button>
+            {banderas.map((b) => alturas[b.id] !== undefined && (
+              <button
+                key={b.id}
+                type="button"
+                class={`banderita b-${b.tipo} ${b.hecha ? 'despegada' : ''} ${b.nota?.outdated ? 'cambio' : ''}`}
+                style={{ top: `${alturas[b.id]}px` }}
+                aria-current={activa === b.id ? 'true' : undefined}
+                aria-label={`${NOMBRE_BANDERA[b.tipo]}: ${recortar(b.texto, 80)}`}
+                title={recortar(b.texto, 160)}
+                onClick={() => irABandera(b)}
+              >{b.tipo === 'nota' ? <Icono n="comentar" t={13} /> : b.tipo === 'aviso' ? <span aria-hidden="true">!</span> : <span aria-hidden="true">?</span>}</button>
             ))}
             {sel && !abierto && (
               <button
@@ -432,13 +467,25 @@ export function Expediente() {
                 <CampoNota etiqueta={faltaPrevia ? 'Cambiar la respuesta' : 'Escribe el dato que falta'} boton="Responder" enviar={contestar} alCancelar={() => setAbierto(null)} />
               </Globo>
             )}
+            {abierto?.tipo === 'aviso' && (
+              <Globo key={abierto.aviso.message + abierto.aviso.line} en={abierto.en} etiqueta="Aviso de la revisión" alCerrar={() => setAbierto(null)}>
+                <div class="nota-globo">
+                  <p>{abierto.aviso.message}</p>
+                  <p class="ayuda">Va en el encargo del agente.{abierto.aviso.file && <> Está en <code>{rutaCorta(abierto.aviso.file)}{abierto.aviso.line ? `:${abierto.aviso.line}` : ''}</code>.</>}</p>
+                </div>
+              </Globo>
+            )}
             {notaAbierta && abierto && (
               <Globo key={notaAbierta.id} en={abierto.en} etiqueta="Nota" alCerrar={() => setAbierto(null)}><TarjetaNota n={notaAbierta} alDescartar={descartar} /></Globo>
             )}
           </div>
         )}
-        {doc && !verPdf && folio && folio.pending > 0 && (
-          <p class="pie-doc">{plural(folio.pending, 'dato por confirmar', 'datos por confirmar')} en este documento. <button class="enlace" type="button" onClick={() => irA('bandeja', { owner: 'human', doc: doc.type })}>Responderlos en lista</button></p>
+        {doc && !verPdf && pendientes.length > 0 && (
+          <div class="pasador" role="group" aria-label="Recorrer las banderitas">
+            <button class="solo-icono" type="button" aria-label="Banderita anterior" title="Anterior (Mayús+N)" onClick={() => recorrer(-1)}><Icono n="arriba" /></button>
+            <span aria-live="polite">{cual >= 0 ? `${cual + 1} de ${pendientes.length}` : `${pendientes.length} por resolver`}</span>
+            <button class="solo-icono" type="button" aria-label="Banderita siguiente" title="Siguiente (N)" onClick={() => recorrer(1)}><Icono n="abajo" /></button>
+          </div>
         )}
       </main>
       {!angosto && conPanel && !verPdf && lateral && <Panel id="lector" etiqueta="Índice, notas y avisos" inicial={300} min={220} max={560}>{lateral}</Panel>}

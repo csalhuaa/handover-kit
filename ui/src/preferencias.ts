@@ -29,4 +29,8 @@ export type Tema = 'sistema' | 'claro' | 'oscuro';
 
 export function aplicarTema(t: Tema): void {
   document.documentElement.style.colorScheme = t === 'claro' ? 'light' : t === 'oscuro' ? 'dark' : 'light dark';
+  document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]').forEach((m) => {
+    const oscuro = t === 'sistema' ? m.media.includes('dark') : t === 'oscuro';
+    m.content = oscuro ? '#14171B' : '#E6E9ED';
+  });
 }

@@ -17,6 +17,15 @@ Verde, rojo y ámbar quedan para el estado (vigente, error, atención) y siempre
 
 La versión 2.8 usaba un sello, un lomo y tres columnas fijas («expediente foliado»). Se descartó: el adorno ocupaba el lugar del documento y las columnas no se adaptaban a la ventana. No recuperar esos elementos.
 
+## La pieza propia: las banderitas
+
+Como las etiquetas adhesivas de «firme aquí», cada cosa por resolver asoma por el borde de su página, en el punto exacto del documento.
+
+- **Amarilla (?)**: la responde la persona. **Roja (!)**: la corrige el agente. **Azul**: es una nota de la persona.
+- En Entrega asoman por la portada: se ve cuánto falta, dónde y de quién depende. En el lector están a la altura del pasaje y se recorren con N y Mayús+N.
+- Al responder, la banderita se despega. Es el único movimiento con carácter de la interfaz.
+- El color nunca va solo: lleva signo, nombre accesible y leyenda. No usar banderitas como adorno.
+
 ## Reglas de disposición
 
 - Barra lateral (se pliega y se redimensiona), contenido y, **solo si hay algo que mostrar**, un panel derecho redimensionable. Los anchos se recuerdan en el navegador.

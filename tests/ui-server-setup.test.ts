@@ -106,7 +106,7 @@ async function getJson<T>(srv: UiServerHandle, reqPath: string): Promise<T> {
 }
 
 /** Subscribes to /api/events; `waitFor` resolves when a `changed` event includes the area. */
-function subscribe(srv: UiServerHandle): Promise<{ waitFor: (area: string) => Promise<void> }> {
+function subscribe(srv: UiServerHandle): Promise<{ waitFor: (area: string) => Promise<void>; clear: () => void }> {
   const events: PackageEvent[] = [];
   return new Promise((resolve, reject) => {
     const req = http.request(
@@ -119,6 +119,9 @@ function subscribe(srv: UiServerHandle): Promise<{ waitFor: (area: string) => Pr
           }
         });
         resolve({
+          clear: () => {
+            events.length = 0;
+          },
           waitFor: async (area) => {
             const started = Date.now();
             while (!events.some((e) => e.type === 'changed' && (e.areas as string[]).includes(area))) {
@@ -281,7 +284,9 @@ describe('handover ui setup screen', () => {
       ['manual-tecnico', 'template', null, null],
     ]);
     expect((await create(srv)).status).toBe(409);
-    await events.waitFor('state');
+    // Windows also reports the files just created; let that batch pass before editing (Linux sends nothing).
+    await new Promise((r) => setTimeout(r, 700));
+    events.clear();
     fs.appendFileSync(path.join(packageDir, 'documents', 'manual-usuario', 'manual.md'), '\nTexto propio.\n');
     await events.waitFor('inbox');
   }, 30_000);

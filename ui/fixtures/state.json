@@ -32,7 +32,13 @@
       "lintErrors": 0,
       "content": "written",
       "pdfUrl": "/api/asset?path=documents%2Fmanual-usuario%2Fdist%2Fmanual-usuario.pdf",
-      "docxUrl": "/api/asset?path=documents%2Fmanual-usuario%2Fdist%2Fmanual-usuario.docx"
+      "docxUrl": "/api/asset?path=documents%2Fmanual-usuario%2Fdist%2Fmanual-usuario.docx",
+      "sources": [
+        {
+          "file": "documents/manual-usuario/manual.md",
+          "lines": 260
+        }
+      ]
     },
     {
       "order": 2,
@@ -48,7 +54,13 @@
       "lintErrors": 0,
       "content": "written",
       "pdfUrl": "/api/asset?path=documents%2Fmanual-tecnico%2Fdist%2Fmanual-tecnico.pdf",
-      "docxUrl": "/api/asset?path=documents%2Fmanual-tecnico%2Fdist%2Fmanual-tecnico.docx"
+      "docxUrl": "/api/asset?path=documents%2Fmanual-tecnico%2Fdist%2Fmanual-tecnico.docx",
+      "sources": [
+        {
+          "file": "documents/manual-tecnico/01-contenido.md",
+          "lines": 260
+        }
+      ]
     },
     {
       "order": 3,
@@ -64,7 +76,13 @@
       "lintErrors": 0,
       "content": "written",
       "pdfUrl": "/api/asset?path=documents%2Fdiccionario-datos%2Fdist%2Fdiccionario-datos.pdf",
-      "docxUrl": "/api/asset?path=documents%2Fdiccionario-datos%2Fdist%2Fdiccionario-datos.docx"
+      "docxUrl": "/api/asset?path=documents%2Fdiccionario-datos%2Fdist%2Fdiccionario-datos.docx",
+      "sources": [
+        {
+          "file": "documents/diccionario-datos/01-contenido.md",
+          "lines": 260
+        }
+      ]
     },
     {
       "order": 4,
@@ -80,7 +98,13 @@
       "lintErrors": 0,
       "content": "written",
       "pdfUrl": "/api/asset?path=documents%2Fdependencias-licencias%2Fdist%2Fdependencias-licencias.pdf",
-      "docxUrl": "/api/asset?path=documents%2Fdependencias-licencias%2Fdist%2Fdependencias-licencias.docx"
+      "docxUrl": "/api/asset?path=documents%2Fdependencias-licencias%2Fdist%2Fdependencias-licencias.docx",
+      "sources": [
+        {
+          "file": "documents/dependencias-licencias/01-contenido.md",
+          "lines": 260
+        }
+      ]
     },
     {
       "order": 5,
@@ -96,7 +120,13 @@
       "lintErrors": 0,
       "content": "written",
       "pdfUrl": "/api/asset?path=documents%2Fnotas-version%2Fdist%2Fnotas-version.pdf",
-      "docxUrl": "/api/asset?path=documents%2Fnotas-version%2Fdist%2Fnotas-version.docx"
+      "docxUrl": "/api/asset?path=documents%2Fnotas-version%2Fdist%2Fnotas-version.docx",
+      "sources": [
+        {
+          "file": "documents/notas-version/01-contenido.md",
+          "lines": 260
+        }
+      ]
     },
     {
       "order": 6,
@@ -112,7 +142,13 @@
       "lintErrors": 0,
       "content": "written",
       "pdfUrl": "/api/asset?path=documents%2Fpruebas-aceptacion%2Fdist%2Fpruebas-aceptacion.pdf",
-      "docxUrl": "/api/asset?path=documents%2Fpruebas-aceptacion%2Fdist%2Fpruebas-aceptacion.docx"
+      "docxUrl": "/api/asset?path=documents%2Fpruebas-aceptacion%2Fdist%2Fpruebas-aceptacion.docx",
+      "sources": [
+        {
+          "file": "documents/pruebas-aceptacion/01-contenido.md",
+          "lines": 260
+        }
+      ]
     }
   ],
   "counts": {

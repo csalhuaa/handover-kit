@@ -1,7 +1,7 @@
 {
   "name": "handover-kit",
   "displayName": "Handover Kit",
-  "version": "2.9.0",
+  "version": "2.10.0",
   "description": "Prepara paquetes formales de entrega de software en Word y PDF, consistentes entre documentos y verificados contra el repositorio.",
   "author": {
     "name": "csalhuaa"

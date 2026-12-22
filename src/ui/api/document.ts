@@ -3,6 +3,7 @@ import path from 'node:path';
 import { loadApiData, loadApiNotes } from '../../api.js';
 import { checkPackage } from '../../check.js';
 import { loadDependenciesData, loadDependenciesNotes } from '../../dependencies.js';
+import { readImageDimensions } from './evidence.js';
 import { loadDocumentSource, prepareDocument, type DocumentSource } from '../../document.js';
 import { FINDINGS_FILENAME, loadFindings } from '../../findings.js';
 import { getStrings } from '../../i18n.js';
@@ -108,6 +109,17 @@ function figureAssetUrl(pkg: LoadedPackage, doc: ResolvedDocument, imgPath: stri
   return assetUrl(rel);
 }
 
+/** Tallest a figure is shown in the reader; matches `.documento figure img` in the stylesheet. */
+const MAX_FIGURE_HEIGHT = 620;
+
+/** Displayed size of the image, so the text does not jump when a lazy image finishes loading. */
+function sizeAttrs(abs: string): string {
+  const { width, height } = readImageDimensions(abs);
+  if (!width || !height) return '';
+  const scale = Math.min(1, MAX_FIGURE_HEIGHT / height);
+  return ` width="${Math.round(width * scale)}" height="${Math.round(height * scale)}"`;
+}
+
 function srcAttr(source: DocumentSource, line: number | undefined): string {
   if (line === undefined || line < 1) return '';
   const loc = source.mapLine(line);
@@ -127,7 +139,7 @@ function renderFigureInner(
     .map((img) => {
       const url = figureAssetUrl(pkg, doc, img.path);
       if (!url) return '';
-      return `<img src="${escapeHtml(url)}" alt="${escapeHtml(block.caption)}" loading="lazy" />`;
+      return `<img src="${escapeHtml(url)}" alt="${escapeHtml(block.caption)}"${sizeAttrs(resolveFigureImagePath(doc.dir, img.path))} loading="lazy" />`;
     })
     .filter(Boolean)
     .join('');

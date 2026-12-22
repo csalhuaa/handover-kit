@@ -40,5 +40,3 @@ export function situacion(f: FolioInfo): Situacion {
 }
 
 export const ESTADO_DOC = { draft: 'borrador', review: 'en revisión', final: 'final' } as const;
-
-export const TITULO_MARCA: Record<Marca, string> = { vigente: 'Vigente', aviso: 'Con observaciones', viejo: 'Desactualizado', error: 'Con errores' };

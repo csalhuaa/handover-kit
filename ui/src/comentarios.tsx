@@ -95,11 +95,20 @@ export function useResaltes(raiz: { current: HTMLElement | null }, items: Review
   return anclas;
 }
 
-/** Lleva la hoja a un bloque y lo deja marcado hasta que se elija otro. */
-export function mostrar(el: HTMLElement, enfocar = false): void {
+/** Lleva la hoja a un bloque y lo deja marcado hasta que se elija otro. Con `directo` no hay recorrido animado. */
+export function mostrar(el: HTMLElement, { enfocar = false, directo = false } = {}): void {
   document.querySelectorAll('.documento .resaltado').forEach((x) => x.classList.remove('resaltado'));
+  void el.offsetWidth; // reinicia el destello aunque ya estuviera marcado: cada clic tiene respuesta
   el.classList.add('resaltado');
-  el.scrollIntoView({ block: /^H\d$/.test(el.tagName) ? 'start' : 'center', behavior: reducido() ? 'auto' : 'smooth' });
+  const block = /^H\d$/.test(el.tagName) || el.getBoundingClientRect().height > window.innerHeight * 0.6 ? 'start' : 'center';
+  const lejos = Math.abs(el.getBoundingClientRect().top) > window.innerHeight * 2;
+  const salto = directo || lejos || reducido();
+  el.scrollIntoView({ block, behavior: salto ? 'instant' : 'smooth' });
+  // Las imágenes que cargan al llegar mueven el texto: si el destino quedó fuera, se corrige.
+  window.setTimeout(() => {
+    const r = el.getBoundingClientRect();
+    if (el.isConnected && el.classList.contains('resaltado') && (r.bottom < 60 || r.top > window.innerHeight)) el.scrollIntoView({ block, behavior: 'instant' });
+  }, 450);
   if (enfocar) {
     el.tabIndex = -1;
     el.focus({ preventScroll: true });

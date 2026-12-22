@@ -34,6 +34,7 @@ function Lienzo({ e, vista, setVista, ajuste, setAjuste }: { e: EvidenceItem; vi
     if (!el || !natural) return;
     let previo = -1;
     const medir = (): void => {
+      if (!el.clientWidth || !el.clientHeight) return; // el diálogo todavía no se abre
       const nuevo = Math.min((el.clientWidth - 48) / natural.w, (el.clientHeight - 48) / natural.h, 2);
       const antes = previo;
       previo = nuevo;
