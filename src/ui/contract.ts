@@ -96,7 +96,19 @@ export interface ReviewTarget {
   file: string | null;
   line: number | null;
   sha256: string | null;
+  /** Last source line of the commented passage (anchored comments spanning several blocks). */
+  lineEnd?: number | null;
+  /** Exact text the person selected in the reader (rendered text, not markdown); max 500 chars. */
+  quote?: string | null;
 }
+
+/**
+ * Anchored comments: in DocumentView.html every block element that comes from a source line
+ * (h2–h4, p, li, tr, figure, aside, pre) carries `data-src="<file relative to the package dir>:<line>"`,
+ * e.g. data-src="documents/manual-despliegue/03-despliegue.md:41". Blocks produced by data blocks
+ * ([[VARIABLES]] …) carry the line of the block marker.
+ */
+export const SOURCE_ATTR = 'data-src';
 
 export interface ReviewItem {
   id: string;
