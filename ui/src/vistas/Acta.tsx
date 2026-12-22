@@ -422,7 +422,7 @@ export function Acta() {
 
           {resp && !resp.available && (
             <div class="vacio">
-              <p>El documento de pruebas de aceptación no tiene casos todavía. Crea el documento con <code>handover new pruebas-aceptacion</code> y escribe en su sección 5 los casos <code>PA-001</code>, <code>PA-002</code>…; aquí aparecerán para marcarlos como conformes o no.</p>
+              <p>Los casos salen de la sección 5 del documento de pruebas de aceptación, numerados <code>PA-001</code>, <code>PA-002</code>… Cuando el agente los escriba, aquí los marcas como conformes o no conformes.</p>
               <button class="boton sec" type="button" onClick={() => irA('expediente', { doc: 'pruebas-aceptacion' })}>Abrir el documento</button>
             </div>
           )}

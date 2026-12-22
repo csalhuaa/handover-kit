@@ -85,7 +85,7 @@ export function useResaltes(raiz: { current: HTMLElement | null }, items: Review
       const a = ubicadas.get(it.id);
       if (!a || it.status !== 'open') continue; // los resueltos se pueden visitar, pero no se marcan
       if (a.rango && reg) rangos.push(a.rango);
-      else a.bloque.classList.add('ancla-marca');
+      else if (it.kind !== 'answer') a.bloque.classList.add('ancla-marca'); // la respuesta ya se ve en su [por confirmar]
     }
     const H = (window as unknown as { Highlight?: new (...r: Range[]) => unknown }).Highlight;
     if (reg && H && rangos.length > 0) reg.set('ancla', new H(...rangos));

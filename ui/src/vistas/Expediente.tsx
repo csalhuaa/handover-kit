@@ -82,6 +82,9 @@ function marcarFaltantes(raiz: HTMLElement): void {
   }
 }
 
+/** Títulos cuyo único contenido es un índice que arma Word: en la vista de texto no dicen nada. */
+const indicesDeWord = (html: string): Set<string> => new Set([...html.matchAll(/<h\d[^>]*\bid="([^"]+)"[^>]*>(?:(?!<\/h\d>).)*<\/h\d>\s*<p class="indice-generado"/g)].map((m) => m[1]));
+
 type Abierto =
   | { tipo: 'nuevo'; en: Punto; sel: Seleccion }
   | { tipo: 'nota'; en: Punto; id: string }
@@ -110,6 +113,8 @@ function Lateral({ doc, notas, anclas, seccion, pestana, setPestana, alIndice, a
 }) {
   const [sinUbicar, setSinUbicar] = useState<number | null>(null);
   const abiertas = notas.filter((n) => n.status === 'open');
+  const deWord = indicesDeWord(doc.html);
+  const indice = doc.outline.filter((o) => !deWord.has(o.anchor));
   const resueltas = notas.filter((n) => n.status === 'resolved');
   const lista = (items: ReviewItem[]) => (
     <ul class="notas-doc">
@@ -133,9 +138,9 @@ function Lateral({ doc, notas, anclas, seccion, pestana, setPestana, alIndice, a
         </div>
         <button class="solo-icono" type="button" aria-label="Cerrar el panel" onClick={alCerrar}><Icono n="cerrar" /></button>
       </header>
-      {pestana === 'indice' && (doc.outline.length === 0
+      {pestana === 'indice' && (indice.length === 0
         ? <p class="ayuda">El documento no tiene títulos todavía.</p>
-        : <ol class="indice-doc">{doc.outline.map((o) => <li key={o.anchor} class={`nivel-${o.level}`}><button type="button" aria-current={seccion === o.anchor ? 'location' : undefined} onClick={() => alIndice(o.anchor)}>{o.text}</button></li>)}</ol>)}
+        : <ol class="indice-doc">{indice.map((o) => <li key={o.anchor} class={`nivel-${o.level}`}><button type="button" aria-current={seccion === o.anchor ? 'location' : undefined} onClick={() => alIndice(o.anchor)}>{o.text}</button></li>)}</ol>)}
       {pestana === 'notas' && (
         <>
           {notas.length === 0 && <p class="ayuda">Selecciona un pasaje del texto y pulsa «Comentar», o la tecla C. También puedes pulsar un [por confirmar] para responderlo.</p>}

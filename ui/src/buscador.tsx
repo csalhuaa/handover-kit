@@ -11,6 +11,8 @@ interface Entrada { id: string; icono: NombreIcono; texto: string; detalle: stri
 
 const llano = (t: string): string => t.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 const MAX = 40;
+/** Los documentos ya leídos, para que al volver a abrir el buscador esté listo desde la primera tecla. */
+let leidos: DocumentView[] = [];
 
 /** Ctrl+K: ir a cualquier pantalla, documento, apartado, pendiente o hallazgo, y lanzar acciones. */
 export function Buscador({ alCerrar }: { alCerrar: () => void }) {
@@ -20,13 +22,17 @@ export function Buscador({ alCerrar }: { alCerrar: () => void }) {
   const lista = useRef<HTMLUListElement>(null);
   const [q, setQ] = useState('');
   const [marcada, setMarcada] = useState(0);
-  const [docs, setDocs] = useState<DocumentView[]>([]);
+  const [docs, setDocs] = useState<DocumentView[]>(leidos);
+  const [leyendo, setLeyendo] = useState(true);
   const [hallazgos, setHallazgos] = useState<FindingView[]>([]);
 
   useEffect(() => {
     ref.current?.showModal();
     let vigente = true;
-    state?.folios.forEach((f) => void getDocument(f.type).then((d) => vigente && setDocs((x) => [...x, d])).catch(() => {}));
+    void Promise.all((state?.folios ?? []).map((f) => getDocument(f.type).then((d) => {
+      leidos = [...leidos.filter((x) => x.type !== d.type), d];
+      if (vigente) setDocs(leidos);
+    }).catch(() => {}))).then(() => vigente && setLeyendo(false));
     getFindings().then((r) => vigente && setHallazgos(r.findings)).catch(() => {});
     return () => {
       vigente = false;
@@ -96,7 +102,8 @@ export function Buscador({ alCerrar }: { alCerrar: () => void }) {
             </li>
           ))}
         </ul>
-        {visibles.length === 0 && <p class="vacio">Nada coincide con «{q}».</p>}
+        {visibles.length === 0 && !leyendo && <p class="vacio">Nada coincide con «{q}».</p>}
+        {leyendo && q && <p class="buscador-pie" role="status">Buscando dentro de los documentos…</p>}
         {todos.length > MAX && <p class="buscador-pie">Hay {todos.length - MAX} resultados más. Escribe otra palabra para acotar.</p>}
       </div>
     </dialog>

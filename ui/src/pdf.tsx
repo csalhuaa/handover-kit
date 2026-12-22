@@ -1,17 +1,21 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import type { PDFDocumentLoadingTask, PDFDocumentProxy } from 'pdfjs-dist';
+import type { PDFDocumentLoadingTask, PDFDocumentProxy, PDFWorker } from 'pdfjs-dist';
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { Icono } from './iconos';
 import { usePreferencia } from './preferencias';
 
 type Lib = typeof import('pdfjs-dist');
 let lib: Promise<Lib> | null = null;
+let trabajador: PDFWorker | null = null;
 /** PDF.js pesa: se carga solo cuando hay un PDF que mostrar. */
 const cargarLib = (): Promise<Lib> =>
   (lib ??= import('pdfjs-dist').then((m) => {
     m.GlobalWorkerOptions.workerSrc = workerUrl;
     return m;
   }));
+
+/** Un solo worker para todos los PDF: pesa más de 1 MB y no hace falta cargarlo por documento. */
+const abrir = (m: Lib, url: string): PDFDocumentLoadingTask => m.getDocument({ url, worker: (trabajador ??= new m.PDFWorker()), verbosity: m.VerbosityLevel.ERRORS });
 
 const conVersion = (url: string, version: string | null): string => (version ? `${url}&v=${encodeURIComponent(version)}` : url);
 
@@ -38,7 +42,7 @@ function pedirTapa(clave: string): Promise<HTMLCanvasElement> {
     const ya = tapas.get(clave);
     if (ya) return ya;
     const m = await cargarLib();
-    const carga = m.getDocument({ url: clave });
+    const carga = abrir(m, clave);
     try {
       const c = document.createElement('canvas');
       await pintar(await carga.promise, 1, c, 260);
@@ -124,7 +128,7 @@ export function LectorPdf({ url, version, titulo }: { url: string; version: stri
     (async () => {
       const m = await cargarLib();
       if (!vigente) return;
-      carga = m.getDocument({ url: clave });
+      carga = abrir(m, clave);
       const d = await carga.promise;
       const v = (await d.getPage(1)).getViewport({ scale: 1 });
       if (!vigente) return;

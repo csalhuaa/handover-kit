@@ -17,13 +17,19 @@ import { ErrorLectura } from './comunes';
 /** El número y su sustantivo no se separan al cortar la línea. */
 const unido = (texto: string): string => texto.replace(' ', '\u00a0');
 
-export function veredicto(s: StateResponse['seal']): string {
+export function veredicto(s: StateResponse['seal'], folios: FolioInfo[] = []): string {
+  const faltan = folios.filter((f) => f.content === 'template').length;
+  if (folios.length > 0 && faltan === folios.length) return 'El paquete está creado. Falta escribirlo';
+  if (faltan > 0) return `Falta escribir ${unido(plural(faltan, 'documento', 'documentos'))}`;
   if (s.readyToSign) return 'Lista para firmar';
   if (s.state === 'blocked') return `${unido(plural(s.blocking, 'error impide', 'errores impiden'))} entregar`;
   if (s.blocking > 0) return `${unido(plural(s.blocking, 'punto', 'puntos'))} por cerrar antes de firmar`;
   if (s.warnings > 0) return `Se puede entregar, con ${unido(plural(s.warnings, 'aviso', 'avisos'))}`;
   return 'Todo en orden para entregar';
 }
+
+/** Un `<Nombre de…>` que la plantilla del manifiesto deja por llenar. */
+const hueco = (t: string): boolean => /^<.*>$/.test(t.trim());
 
 interface Paso { id: string; nombre: string; hecho: boolean; dato: string; cuerpo: ComponentChildren }
 
@@ -118,6 +124,9 @@ export function Mesa() {
   const ahora = useAhora();
   const actas = useRecurso(getAcceptance, ['acceptance']);
 
+  const commit = state?.seal.deliveredCommit;
+  const fijado = commit && !hueco(commit) ? commit : null;
+
   const pasos = (s: StateResponse): Paso[] => {
     const { sinEscribir, abiertas, pendientes } = trabajoAgente(datos);
     const total = s.folios.length;
@@ -133,8 +142,9 @@ export function Mesa() {
           : <p>Todos los documentos tienen contenido propio. Ábrelos abajo para leerlos y comentarlos.</p>,
       },
       {
-        id: 'responder', nombre: 'Responder', hecho: tuyos.length === 0, dato: tuyos.length ? plural(tuyos.length, 'dato tuyo', 'datos tuyos') : 'Nada pendiente',
+        id: 'responder', nombre: 'Responder', hecho: tuyos.length === 0 && sinEscribir.length === 0, dato: tuyos.length ? plural(tuyos.length, 'dato tuyo', 'datos tuyos') : sinEscribir.length ? 'Después de escribir' : 'Nada pendiente',
         cuerpo: tuyos.length ? <><p>Hay {plural(tuyos.length, 'dato que', 'datos que')} no están en el repositorio y solo tú conoces. Respóndelos uno tras otro.</p><p><button class="boton" type="button" onClick={() => irA('bandeja', { owner: 'human' })}>Empezar a responder</button></p></>
+          : sinEscribir.length ? <p>Al escribir, el agente deja como [por confirmar] lo que no pueda comprobar en el código. Esas preguntas aparecerán aquí.</p>
           : <p>Respondiste todo lo que dependía de ti.</p>,
       },
       {
@@ -153,7 +163,7 @@ export function Mesa() {
           : <p>Los casos salen del documento de pruebas de aceptación. {s.folios.some((f) => f.type === 'pruebas-aceptacion') ? 'El documento existe, pero todavía no tiene casos PA-001, PA-002…' : 'Agrégalo al paquete para registrar la aceptación.'}</p>,
       },
       {
-        id: 'firmar', nombre: 'Firmar', hecho: s.seal.readyToSign, dato: s.seal.readyToSign ? 'Lista' : s.seal.blocking ? `${s.seal.blocking} por cerrar` : 'Falta aceptar',
+        id: 'firmar', nombre: 'Firmar', hecho: s.seal.readyToSign, dato: s.seal.readyToSign ? 'Lista' : sinEscribir.length ? 'Al final' : s.seal.blocking ? `${s.seal.blocking} por cerrar` : 'Falta aceptar',
         cuerpo: s.seal.readyToSign ? <p>La aceptación está completa. Descarga el acta y fírmala con el cliente.</p>
           : <><p>Para firmar no pueden quedar errores en la revisión final{s.seal.blocking ? `: hay ${s.seal.blocking}` : ''}, y los casos críticos deben estar conformes.</p><p><button class="boton sec" type="button" onClick={() => irA('acta')}>Ver qué falta</button></p></>,
       },
@@ -168,11 +178,11 @@ export function Mesa() {
         {state && (
           <>
             <header class="mesa-cabeza">
-              <h1>{veredicto(state.seal)}</h1>
+              <h1>{veredicto(state.seal, state.folios)}</h1>
               <p class="mesa-meta">
-                <span>{state.product.name} {state.product.version}{state.product.client ? ` para ${state.product.client}` : ''}</span>
-                <span>{state.seal.deliveredCommit ? <>Commit <code>{corto(state.seal.deliveredCommit)}</code>{state.seal.sameCodeTree === true ? ', igual al código actual' : ''}</> : 'Sin commit entregado'}</span>
-                {state.seal.sameCodeTree === false && <span class="aviso-txt">El código cambió después de ese commit</span>}
+                <span>{state.product.name} {state.product.version}{state.product.client && !hueco(state.product.client) ? ` para ${state.product.client}` : ''}</span>
+                <span>{fijado ? <>Commit <code>{corto(fijado)}</code>{state.seal.sameCodeTree === true ? ', igual al código actual' : ''}</> : 'El commit entregado se fija al cerrar la entrega'}</span>
+                {fijado && state.seal.sameCodeTree === false && <span class="aviso-txt">El código cambió después de ese commit</span>}
                 {state.seal.dirty && <span class="aviso-txt">Hay cambios sin confirmar en el repositorio</span>}
                 <span>Revisado {hace(state.seal.checkedAt, ahora)}</span>
               </p>

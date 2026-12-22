@@ -6,6 +6,7 @@ import { suscribir } from './eventos';
 
 export interface Datos {
   state: StateResponse | null;
+  /** Sin los huecos de las plantillas: mientras nadie escriba el documento no son preguntas para la persona. */
   items: InboxItem[];
   /** Respuestas, comentarios y pedidos de cambio de todo el paquete. */
   notas: ReviewItem[];
@@ -14,9 +15,11 @@ export interface Datos {
   error: string | null;
   cargando: boolean;
   recargar: () => void;
+  /** Marca un pendiente como respondido sin esperar a la siguiente lectura de la bandeja. */
+  respondido: (id: string, nota: ReviewItem) => void;
 }
 
-export const DatosCtx = createContext<Datos>({ state: null, items: [], notas: [], notasEtag: null, setup: null, error: null, cargando: true, recargar: () => {} });
+export const DatosCtx = createContext<Datos>({ state: null, items: [], notas: [], notasEtag: null, setup: null, error: null, cargando: true, recargar: () => {}, respondido: () => {} });
 export const useDatos = (): Datos => useContext(DatosCtx);
 
 /** Estado y bandeja, con recarga cuando el servidor avisa de cambios en el paquete (GET /api/events). */
@@ -67,5 +70,13 @@ export function useCargaDatos(setup: SetupResponse | null): Datos {
     });
   }, [recargar]);
 
-  return { state, items, notas: revision.items, notasEtag: revision.etag, setup, error, cargando, recargar };
+  const respondido = useCallback((id: string, nota: ReviewItem) => {
+    setItems((x) => x.map((i) => (i.id === id ? { ...i, reviewId: nota.id } : i)));
+    setRevision((r) => (r.items.some((n) => n.id === nota.id) ? r : { ...r, items: [...r.items, nota] }));
+  }, []);
+
+  const plantillas = new Set(state?.folios.filter((f) => f.content === 'template').map((f) => f.type));
+  const visibles = plantillas.size ? items.filter((i) => i.owner !== 'human' || !i.document || !plantillas.has(i.document)) : items;
+
+  return { state, items: visibles, respondido, notas: revision.items, notasEtag: revision.etag, setup, error, cargando, recargar };
 }

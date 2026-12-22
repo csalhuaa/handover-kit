@@ -171,6 +171,8 @@ function Detalle({ e, alIrse }: { e: EvidenceItem; alIrse: () => void }) {
 /** Visor a pantalla completa para capturas y diagramas. */
 export function Visor({ items, inicial, alCerrar }: { items: EvidenceItem[]; inicial: string; alCerrar: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
+  // El navegador no permite pantalla completa sobre un <dialog>: se amplía su contenido.
+  const marco = useRef<HTMLDivElement>(null);
   const [archivo, setArchivo] = useState(inicial);
   const [vista, setVista] = useState<Vista>({ escala: 1, x: 0, y: 0 });
   const [ajuste, setAjuste] = useState(1);
@@ -196,7 +198,7 @@ export function Visor({ items, inicial, alCerrar }: { items: EvidenceItem[]; ini
     return { escala, x: v.x * (escala / v.escala), y: v.y * (escala / v.escala) };
   });
   const encajar = (): void => setVista(() => ({ escala: ajuste, x: 0, y: 0 }));
-  const pantalla = (): void => void (document.fullscreenElement ? document.exitFullscreen() : ref.current?.requestFullscreen())?.catch(() => {});
+  const pantalla = (): void => void (document.fullscreenElement ? document.exitFullscreen() : marco.current?.requestFullscreen())?.catch(() => {});
   const teclas = (ev: KeyboardEvent): void => {
     if (['TEXTAREA', 'INPUT'].includes((ev.target as HTMLElement).tagName) || ev.ctrlKey || ev.metaKey || ev.altKey) return;
     const accion: Record<string, () => void> = {
@@ -210,6 +212,7 @@ export function Visor({ items, inicial, alCerrar }: { items: EvidenceItem[]; ini
 
   return (
     <dialog ref={ref} class="visor" aria-label={`Visor: ${e.usedIn[0]?.caption ?? e.file}`} onClose={alCerrar} onKeyDown={teclas}>
+      <div class="visor-marco" ref={marco}>
       <header class="visor-barra">
         <p class="visor-nombre">{e.usedIn[0]?.caption ?? e.file.split('/').pop()}</p>
         <div class="visor-grupo" role="toolbar" aria-label="Zoom">
@@ -237,6 +240,7 @@ export function Visor({ items, inicial, alCerrar }: { items: EvidenceItem[]; ini
           )}
         </div>
         {detalle && <Detalle e={e} alIrse={() => ref.current?.close()} />}
+      </div>
       </div>
     </dialog>
   );

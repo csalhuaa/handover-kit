@@ -34,7 +34,7 @@ export function Lateral({ vista, alBuscar }: { vista: Vista; alBuscar: () => voi
   const { ancho, tirador } = useAncho('lateral', 'izq', { inicial: 248, min: 200, max: 420 });
   const docActual = vista === 'expediente' ? (params.get('doc') ?? state?.folios[0]?.type) : null;
   const mini = !movil && plegada;
-  const cuentas: Partial<Record<Vista, number>> = { bandeja: items.filter((i) => i.owner === 'human').length, hallazgos: state?.counts.findingsOpen };
+  const cuentas: Partial<Record<Vista, number>> = { bandeja: items.filter((i) => i.owner === 'human' && !i.reviewId).length, hallazgos: state?.counts.findingsOpen };
 
   useEffect(() => aplicarTema(tema), [tema]);
   useEffect(() => setCajon(false), [vista, docActual]);

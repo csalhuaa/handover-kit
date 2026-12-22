@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'preact/hooks';
-import type { InboxItem, Owner } from '../../src/ui/contract';
+import type { InboxItem, Owner, ReviewItem } from '../../src/ui/contract';
 import { ApiFailure, getFile, postReview } from './api';
 import { comando } from './acciones';
 import { BotonAccion } from './consola';
@@ -19,15 +19,16 @@ interface Fragmento {
 }
 
 /** Guarda la respuesta a un dato que falta; devuelve el mensaje de error o null. */
-export async function responder(destino: { document: string | null; file: string | null; line: number | null; sha256?: string | null }, pregunta: string, respuesta: string, inboxId?: string): Promise<string | null> {
+export async function responder(destino: { document: string | null; file: string | null; line: number | null; sha256?: string | null }, pregunta: string, respuesta: string, inboxId?: string, alGuardar?: (n: ReviewItem) => void): Promise<string | null> {
   try {
-    await postReview({
+    const nota = await postReview({
       kind: 'answer',
       target: { document: destino.document, file: destino.file, line: destino.line, sha256: destino.sha256 ?? null },
       prompt: pregunta,
       reply: respuesta,
       ...(inboxId ? { inboxId } : {}),
     });
+    alGuardar?.(nota);
     return null;
   } catch (e) {
     return `${e instanceof ApiFailure ? e.message : 'No se pudo hablar con handover.'} No se guardó tu respuesta; vuelve a intentarlo.`;
@@ -36,7 +37,7 @@ export async function responder(destino: { document: string | null; file: string
 
 /** El detalle de un pendiente: de dónde sale, el texto alrededor y la respuesta o la acción. */
 export function DetallePendiente({ item, alResolver }: { item: InboxItem; alResolver?: () => void }) {
-  const { recargar, state, notas } = useDatos();
+  const { recargar, respondido, state, notas } = useDatos();
   const [frag, setFrag] = useState<Fragmento | null>(null);
   const folio = state?.folios.find((f) => f.type === item.document);
   const nota = item.reviewId ? notas.find((n) => n.id === item.reviewId) : undefined;
@@ -54,7 +55,7 @@ export function DetallePendiente({ item, alResolver }: { item: InboxItem; alReso
   }, [item.id, item.file, item.line]);
 
   const enviar = async (texto: string): Promise<string | null> => {
-    const fallo = await responder({ ...item, sha256: frag?.sha256 }, item.title, texto, item.id);
+    const fallo = await responder({ ...item, sha256: frag?.sha256 }, item.title, texto, item.id, (n) => respondido(item.id, n));
     if (!fallo) {
       recargar();
       alResolver?.();
@@ -68,29 +69,6 @@ export function DetallePendiente({ item, alResolver }: { item: InboxItem; alReso
       <p class={`dueno ${item.owner}`}>{DUENO[item.owner]}</p>
       <h2>{conMarcas(item.title)}</h2>
       {item.detail && <p>{item.detail}</p>}
-
-      {(hayFragmento || item.excerpt) && (
-        <blockquote class="fragmento" aria-label="Fragmento del archivo">
-          {hayFragmento
-            ? frag.lineas.map((l, k) => {
-                const n = frag.inicio + k;
-                return (
-                  <div class={`linea ${n === item.line ? 'foco' : ''}`} key={n}>
-                    <span class="num" aria-hidden="true">{n}</span>
-                    <span class="txt">{conMarcas(l) || ' '}</span>
-                  </div>
-                );
-              })
-            : <div class="linea foco"><span class="txt">{conMarcas(item.excerpt ?? '')}</span></div>}
-        </blockquote>
-      )}
-      {frag?.error && <p class="ayuda mal">{frag.error} Se muestra el texto guardado.</p>}
-      {(item.file || folio) && (
-        <p class="ref">
-          {item.file && <code title={item.file}>{rutaCorta(item.file)}{item.line ? `:${item.line}` : ''}</code>}
-          {folio && <button class="enlace" type="button" onClick={() => irA('expediente', { doc: folio.type, ...(item.file && item.line ? { en: `${item.file}:${item.line}` } : {}) })}>Ver en {folio.title}</button>}
-        </p>
-      )}
 
       {nota && <p class="anotada"><strong>Tu respuesta:</strong> {nota.reply ?? nota.prompt} <span class="ayuda">Falta que el agente la lleve al documento.</span></p>}
 
@@ -110,6 +88,30 @@ export function DetallePendiente({ item, alResolver }: { item: InboxItem; alReso
           <BotonAccion accion={item.action} clase="boton" />
           <code>{comando(item.action)}</code>
         </div>
+      )}
+
+      {(hayFragmento || item.excerpt) && (
+        <blockquote class="fragmento" aria-label="Fragmento del archivo">
+          {hayFragmento
+            ? frag.lineas.map((l, k) => {
+                if (!l.trim()) return null;
+                const n = frag.inicio + k;
+                return (
+                  <div class={`linea ${n === item.line ? 'foco' : ''}`} key={n}>
+                    <span class="num" aria-hidden="true">{n}</span>
+                    <span class="txt">{conMarcas(l) || ' '}</span>
+                  </div>
+                );
+              })
+            : <div class="linea foco"><span class="txt">{conMarcas(item.excerpt ?? '')}</span></div>}
+        </blockquote>
+      )}
+      {frag?.error && <p class="ayuda mal">{frag.error} Se muestra el texto guardado.</p>}
+      {(item.file || folio) && (
+        <p class="ref">
+          {item.file && <code title={item.file}>{rutaCorta(item.file)}{item.line ? `:${item.line}` : ''}</code>}
+          {folio && <button class="enlace" type="button" onClick={() => irA('expediente', { doc: folio.type, ...(item.file && item.line ? { en: `${item.file}:${item.line}` } : {}) })}>Ver en {folio.title}</button>}
+        </p>
       )}
     </div>
   );

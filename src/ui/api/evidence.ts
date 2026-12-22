@@ -7,14 +7,16 @@ import {
   isDiagramSource,
   listDiagramSourcesInDir,
 } from '../../diagrams/index.js';
-import { loadDocumentSource } from '../../document.js';
-import type { LoadedPackage } from '../../manifest.js';
+import { buildVariableContext, loadDocumentSource, resolveVariables, type DocumentSource } from '../../document.js';
+import { FINDINGS_FILENAME, loadFindings, type Finding } from '../../findings.js';
+import type { LoadedPackage, ResolvedDocument } from '../../manifest.js';
 import {
   parseManual,
   resolveFigureImagePath,
   resolveFigureSourcePath,
 } from '../../manual/parse.js';
 import { listRecipeShots } from '../../recapture/run.js';
+import { loadAllResults, type StoredTestResult } from '../../results.js';
 import type { EvidenceItem, EvidenceResponse } from '../contract.js';
 import { assetUrl } from './asset.js';
 import { isDeniedSecretPath } from './file.js';
@@ -97,6 +99,18 @@ function readDiagramText(pkgDir: string, absSource: string): string | null {
   }
 }
 
+/** The document text with its variables resolved, line by line; the raw text when the package data cannot be read. */
+function readMarkdown(pkg: LoadedPackage, doc: ResolvedDocument, source: DocumentSource): string {
+  if (!source.markdown.includes('{{')) return source.markdown;
+  try {
+    const findings: Finding[] = loadFindings(path.join(pkg.dir, FINDINGS_FILENAME), pkg.config.locale);
+    const results: StoredTestResult[] = loadAllResults(pkg.dir, pkg.config.locale);
+    return resolveVariables(source, buildVariableContext(pkg, doc, findings, results), pkg.config.locale).markdown;
+  } catch {
+    return source.markdown;
+  }
+}
+
 export async function buildEvidenceResponse(pkg: LoadedPackage): Promise<EvidenceResponse> {
   const locale = pkg.config.locale;
   const referencedPaths = new Set<string>();
@@ -121,7 +135,7 @@ export async function buildEvidenceResponse(pkg: LoadedPackage): Promise<Evidenc
   for (const doc of pkg.documents) {
     const source = loadDocumentSource(doc.dir, doc.relDir);
     if (!source) continue;
-    const parsed = parseManual(source.markdown);
+    const parsed = parseManual(readMarkdown(pkg, doc, source));
     for (const block of parsed.blocks) {
       if (block.type !== 'figure') continue;
       for (const img of block.images) {

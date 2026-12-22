@@ -36,6 +36,7 @@ export function Bandeja() {
   const filas = grupos.flatMap((g) => g.lista);
   const sel = useLista(filas.map((i) => i.id));
   const actual = filas.find((i) => i.id === sel.elegido) ?? null;
+  const sinEscribir = state?.folios.filter((f) => f.content === 'template').length ?? 0;
   const contestadas = propios.filter((i) => i.reviewId).length;
   const filtrar = (owner: string, documento: string): void => irA('bandeja', { owner, doc: documento }, true);
 
@@ -60,7 +61,7 @@ export function Bandeja() {
             <div class="pestanas" role="group" aria-label="Responsable">
               {DUENOS.map((d) => (
                 <button key={d.id} type="button" aria-pressed={dueno === d.id} onClick={() => filtrar(d.id, doc)}>
-                  {d.nombre} <span class="cuenta">{items.filter((i) => i.owner === d.id && enDoc(i)).length}</span>
+                  {d.nombre} <span class="cuenta">{items.filter((i) => i.owner === d.id && !i.reviewId && enDoc(i)).length}</span>
                 </button>
               ))}
             </div>
@@ -75,6 +76,7 @@ export function Bandeja() {
           </div>
           <p class="explica" aria-live="polite">
             {cargando && !state ? 'Leyendo la entrega…' : propios.length ? info.explica : doc ? `${info.vacio.replace('.', '')} en este documento.` : info.vacio}
+            {dueno === 'human' && sinEscribir > 0 && ` ${sinEscribir === 1 ? 'Un documento sigue' : `${sinEscribir} documentos siguen`} sin escribir; sus preguntas aparecerán cuando el agente los redacte.`}
             {dueno === 'human' && contestadas > 0 && ` Ya respondiste ${contestadas} de ${propios.length}.`}
           </p>
           {dueno === 'agent' && propios.length > 0 && <Encargo />}
