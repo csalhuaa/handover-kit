@@ -5,10 +5,34 @@ import { loadDependenciesData } from '../../dependencies.js';
 import { listDiagramSourcesInDir } from '../../diagrams/index.js';
 import { FINDINGS_FILENAME, loadFindings } from '../../findings.js';
 import { readGitInfo, sameCodeTree } from '../../git.js';
-import { getDocumentOutputFilename, type LoadedPackage } from '../../manifest.js';
+import type { LoadedPackage, ResolvedDocument } from '../../manifest.js';
 import { listRecipeShots } from '../../recapture/run.js';
 import { loadAllResults } from '../../results.js';
+import { resolveTemplateDir } from '../../scaffold.js';
 import type { FolioInfo, Freshness, InboxResponse, SealState, StateResponse } from '../contract.js';
+import { builtDocumentFiles } from './asset.js';
+
+function readMarkdownSet(dir: string): Map<string, string> {
+  const files = new Map<string, string>();
+  try {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (!entry.isFile() || !entry.name.toLowerCase().endsWith('.md')) continue;
+      files.set(entry.name, fs.readFileSync(path.join(dir, entry.name), 'utf8').replace(/\r\n?/g, '\n'));
+    }
+  } catch {
+    // A missing folder has no markdown.
+  }
+  return files;
+}
+
+/** 'template' while the markdown files are still those of the kit template (or there are none yet). */
+function documentContent(doc: ResolvedDocument): FolioInfo['content'] {
+  const own = readMarkdownSet(doc.dir);
+  if (own.size === 0) return 'template';
+  const template = readMarkdownSet(resolveTemplateDir(doc.custom ? 'personalizado' : doc.type));
+  const same = own.size === template.size && [...own].every(([name, text]) => template.get(name) === text);
+  return same ? 'template' : 'written';
+}
 
 function safeCountFindings(pkg: LoadedPackage): { total: number; open: number } {
   if (pkg.mode !== 'manifest') return { total: 0, open: 0 };
@@ -114,8 +138,7 @@ export async function buildStateResponse(options: {
   }
 
   const folios: FolioInfo[] = pkg.documents.map((doc, idx) => {
-    const outFileName = getDocumentOutputFilename(doc, pkg.mode);
-    const outPath = path.join(doc.dir, 'dist', outFileName);
+    const { docxPath: outPath, docxUrl, pdfUrl } = builtDocumentFiles(doc, pkg.mode);
     const docIssues = issuesByArea.get(doc.type) ?? [];
 
     let lastBuildAt: string | null = null;
@@ -148,6 +171,9 @@ export async function buildStateResponse(options: {
       pending: pendingByDoc.get(doc.type) ?? 0,
       lintWarnings,
       lintErrors,
+      content: documentContent(doc),
+      pdfUrl,
+      docxUrl,
     };
   });
 

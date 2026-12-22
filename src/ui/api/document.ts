@@ -6,7 +6,7 @@ import { loadDependenciesData, loadDependenciesNotes } from '../../dependencies.
 import { loadDocumentSource, prepareDocument, type DocumentSource } from '../../document.js';
 import { FINDINGS_FILENAME, loadFindings } from '../../findings.js';
 import { getStrings } from '../../i18n.js';
-import { getDocumentOutputFilename, type LoadedPackage, type ResolvedDocument } from '../../manifest.js';
+import type { LoadedPackage, ResolvedDocument } from '../../manifest.js';
 import { lintManual } from '../../manual/lint.js';
 import {
   resolveFigureImagePath,
@@ -23,6 +23,7 @@ import {
   type Freshness,
   type OutlineEntry,
 } from '../contract.js';
+import { assetUrl, builtDocumentFiles } from './asset.js';
 
 export interface DocumentHttpResult {
   status: number;
@@ -104,7 +105,7 @@ function figureAssetUrl(pkg: LoadedPackage, doc: ResolvedDocument, imgPath: stri
   if (!isInsidePkg(pkg.dir, abs)) return null;
   const rel = path.relative(pkg.dir, abs).replace(/\\/g, '/');
   if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return null;
-  return `/api/asset?path=${encodeURIComponent(rel)}`;
+  return assetUrl(rel);
 }
 
 function srcAttr(source: DocumentSource, line: number | undefined): string {
@@ -345,15 +346,7 @@ export async function getDocumentResponse(
     return { status: 404, body: { error: ui.documentNotFound(docType) } satisfies ApiError };
   }
 
-  const outFileName = getDocumentOutputFilename(doc, pkg.mode);
-  const outPath = path.join(doc.dir, 'dist', outFileName);
-  const pdfName = /\.pdf$/i.test(outFileName)
-    ? outFileName
-    : outFileName.replace(/\.docx$/i, '.pdf');
-  const pdfAbs = path.join(doc.dir, 'dist', pdfName);
-  const pdfUrl = fs.existsSync(pdfAbs)
-    ? `/api/asset?path=${encodeURIComponent(`${doc.relDir}/dist/${pdfName}`)}`
-    : null;
+  const { docxPath: outPath, docxUrl, pdfUrl } = builtDocumentFiles(doc, pkg.mode);
 
   const source = loadDocumentSource(doc.dir, doc.relDir);
   if (!source) {
@@ -368,6 +361,7 @@ export async function getDocumentResponse(
       lint: [],
       build: fs.existsSync(outPath) ? 'stale' : 'missing',
       pdfUrl,
+      docxUrl,
     };
     return { status: 200, body: view };
   }
@@ -474,6 +468,7 @@ export async function getDocumentResponse(
     lint,
     build,
     pdfUrl,
+    docxUrl,
   };
   return { status: 200, body: view };
 }

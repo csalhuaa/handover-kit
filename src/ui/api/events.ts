@@ -89,6 +89,8 @@ export interface EventHub {
   /** Announces areas right away, without invalidating anything (the data is already fresh). */
   announce: (areas: ChangeArea[]) => void;
   emitAction: (runId: string, name: string, state: 'started' | 'finished') => void;
+  /** Watches the package folder again: call it after creating a folder that did not exist. */
+  rewatchPackage: () => void;
   close: () => void;
 }
 
@@ -101,6 +103,7 @@ export function createEventHub(packageDir: string, repoDir: string, options: Eve
   const clients = new Set<http.ServerResponse>();
   const watchers: fs.FSWatcher[] = [];
   let pollTimer: NodeJS.Timeout | null = null;
+  let packageWatcher: fs.FSWatcher | null = null;
   let debounceTimer: NodeJS.Timeout | null = null;
   const pendingAreas = new Set<ChangeArea>();
   let closed = false;
@@ -156,7 +159,11 @@ export function createEventHub(packageDir: string, repoDir: string, options: Eve
   };
 
   // Watch package directory (recursive where supported; poll every 2s fallback).
-  if (fs.existsSync(packageDir)) {
+  const watchPackage = () => {
+    if (!fs.existsSync(packageDir)) {
+      startPollingPackage();
+      return;
+    }
     try {
       const watcher = fs.watch(packageDir, { recursive: true }, (_event, filename) => {
         if (!filename) {
@@ -169,13 +176,32 @@ export function createEventHub(packageDir: string, repoDir: string, options: Eve
         watcher.close();
         startPollingPackage();
       });
-      watchers.push(watcher);
+      packageWatcher = watcher;
     } catch {
       startPollingPackage();
     }
-  } else {
-    startPollingPackage();
-  }
+  };
+
+  const unwatchPackage = () => {
+    try {
+      packageWatcher?.close();
+    } catch {
+      // ignore
+    }
+    packageWatcher = null;
+    if (pollTimer) {
+      clearInterval(pollTimer);
+      pollTimer = null;
+    }
+  };
+
+  const rewatchPackage = () => {
+    if (closed) return;
+    unwatchPackage();
+    watchPackage();
+  };
+
+  watchPackage();
 
   // Watch .git/HEAD and .git/refs for commit/branch changes.
   const gitDir = resolveGitDir(repoDir);
@@ -247,10 +273,7 @@ export function createEventHub(packageDir: string, repoDir: string, options: Eve
       clearTimeout(debounceTimer);
       debounceTimer = null;
     }
-    if (pollTimer) {
-      clearInterval(pollTimer);
-      pollTimer = null;
-    }
+    unwatchPackage();
     clearInterval(heartbeatTimer);
     for (const w of watchers) {
       try {
@@ -270,5 +293,5 @@ export function createEventHub(packageDir: string, repoDir: string, options: Eve
     clients.clear();
   };
 
-  return { subscribe, emitChanged, announce, emitAction, close };
+  return { subscribe, emitChanged, announce, emitAction, rewatchPackage, close };
 }

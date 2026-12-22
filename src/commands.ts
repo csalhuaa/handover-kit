@@ -21,7 +21,6 @@ import {
 import { API_REL_PATH, apiNotesSchema, extractApi, loadApiData, loadApiNotes, type ApiData, type ApiNotes } from './api.js';
 import { extractSchema, loadSchemaData, loadSchemaNotes, SCHEMA_REL_PATH, schemaNotesSchema, type SchemaData, type SchemaNotes } from './schema.js';
 import {
-  listDocumentMarkdownFiles,
   loadDocumentSource,
   prepareDocument,
 } from './document.js';
@@ -43,14 +42,16 @@ import { readGitInfo } from './git.js';
 import { findGuideTopic, formatGuideList, listGuideTopics } from './guide.js';
 import { runSync as runSyncExtractors, SYNC_EXTRACTORS, type SyncDeps } from './sync.js';
 import { defaultDoctorProbes, formatDoctorReport, runDoctorChecks, type DoctorProbes } from './doctor.js';
+import { scaffoldDocument, scaffoldPackage } from './scaffold.js';
+import { setupRepoDir } from './ui/api/setup.js';
 import { buildInitManifest, detectRepoFacts, type GitProbe } from './init-detect.js';
 import {
   addDocumentToManifest,
+  hasPackageManifest,
   buildManifestYamlFromLegacy,
   DEFAULT_MANIFEST_YAML,
   CUSTOM_DOCUMENT_TYPE,
   customDocumentProblems,
-  DOCUMENT_CATALOG,
   type DocumentEntry,
   DOCUMENT_TYPES,
   getDocumentOutputFilename,
@@ -147,70 +148,6 @@ export function defaultPackageDir(startDir: string = process.cwd()): string {
   }
 }
 
-const EXAMPLE_LOGIN_RECIPE = `// Receta especial de inicio de sesión para handover recapture.
-// Firma requerida: export async function login(page, { user, password })
-// Las credenciales llegan desde las variables de entorno definidas en handover.yaml.
-// Si la aplicación no requiere inicio de sesión (recetas sin "role", o rol sin userEnv/passwordEnv),
-// este archivo no es necesario.
-//
-// EJEMPLO A ADAPTAR: la ruta, las etiquetas y el botón son inventados. Cámbielos por los de la
-// pantalla de acceso real y borre la línea "throw" de abajo.
-export async function login(page, { user, password }) {
-  throw new Error('Adapte _login.capture.mjs a la pantalla de acceso real');
-  await page.goto('/login');
-  await page.getByLabel('Usuario').fill(user);
-  await page.getByLabel('Contraseña').fill(password);
-  await page.getByRole('button', { name: 'Ingresar' }).click();
-  await page.waitForLoadState('networkidle');
-}
-`;
-
-const EXAMPLE_CAPTURE_RECIPE = `// Ejemplo de receta de captura para handover recapture.
-// Este archivo termina en .example, por lo que handover recapture y lint lo ignoran.
-// Copie o renombre este archivo a "<modulo>.capture.mjs" para activarlo.
-//
-// Si usa "role" y ese rol define userEnv y passwordEnv en handover.yaml,
-// handover recapture ejecuta primero login(page, { user, password }) desde _login.capture.mjs.
-// Si la aplicación no tiene login, omita "role" (o defina un rol sin userEnv/passwordEnv).
-export default {
-  // Opcional: id del rol en config.app.roles. Omita esta línea para capturas sin sesión.
-  role: 'admin',
-  shots: [
-    {
-      // Nombre del archivo de salida: documents/manual-usuario/assets/admin-panel.png
-      name: 'admin-panel',
-      // Ruta relativa a app.baseUrl
-      path: '/dashboard',
-      // Opcional: acciones antes de la captura (abrir menú, pestaña, filtro, etc.)
-      async before(page) {
-        await page.getByRole('button', { name: 'Mes' }).click();
-      },
-      // Opcional: espera adicional (ms) tras before() y networkidle (por defecto: 300)
-      waitMs: 500,
-    },
-    {
-      name: 'admin-filtro-detalle',
-      path: '/dashboard',
-      // Opcional: recorte por locator de Playwright (NO use { x, y, width, height } ni string)
-      clip: { locator: '[role="listbox"]', padding: 16 },
-      // Opcional: selectores CSS/Playwright para ocultar datos sensibles
-      mask: ['.dato-sensible'],
-      // Opcional: captura de página completa (por defecto: false)
-      // fullPage: false,
-    },
-  ],
-};
-`;
-
-const HANDOVER_GITIGNORE = `documents/*/dist/
-`;
-
-const EXAMPLE_STATIC_TXT = `# Lista de imágenes estáticas (diagramas, logos, etc.) que no tienen receta en captures/.
-# Un nombre de archivo por línea; las líneas que comienzan con # se ignoran.
-# logo.png
-# diagrama-flujo.png
-`;
-
 /** Build metadata injected by tsup (see tsup.config.ts); absent when running from sources. */
 declare const __HANDOVER_BUILD__: { commit?: string; date?: string } | undefined;
 
@@ -227,17 +164,6 @@ function readPackageVersion(): string {
   return pkg.version ?? '0.0.0';
 }
 
-function resolveTemplateDir(type: string): string {
-  const here = path.dirname(fileURLToPath(import.meta.url));
-  return path.resolve(here, '..', 'templates', type);
-}
-
-function resolveTemplateManualPath(override?: string): string {
-  if (override) {
-    return path.resolve(override);
-  }
-  return path.join(resolveTemplateDir('manual-usuario'), 'manual.md');
-}
 
 function formatIssue(issue: Issue): string {
   const loc = issue.line !== undefined ? `${issue.file}:${issue.line}` : issue.file;
@@ -753,63 +679,6 @@ function warnIfLegacy(pkg: LoadedPackage, io: CliIo): void {
   }
 }
 
-function copyDirNoOverwrite(
-  srcDir: string,
-  destDir: string,
-  cli: ReturnType<typeof getStrings>['cli'],
-  io: CliIo,
-): { created: number; skipped: number } {
-  let created = 0;
-  let skipped = 0;
-  fs.mkdirSync(destDir, { recursive: true });
-
-  for (const entry of fs.readdirSync(srcDir, { withFileTypes: true })) {
-    const srcPath = path.join(srcDir, entry.name);
-    const destPath = path.join(destDir, entry.name);
-    if (entry.isDirectory()) {
-      const sub = copyDirNoOverwrite(srcPath, destPath, cli, io);
-      created += sub.created;
-      skipped += sub.skipped;
-    } else if (entry.isFile()) {
-      if (fs.existsSync(destPath)) {
-        io.log(cli.initSkipped(destPath));
-        skipped++;
-      } else {
-        fs.copyFileSync(srcPath, destPath);
-        io.log(cli.initCreated(destPath));
-        created++;
-      }
-    }
-  }
-
-  return { created, skipped };
-}
-
-function buildMinimalSkeleton(type: keyof typeof DOCUMENT_CATALOG, locale: Locale): string {
-  const strings = getStrings(locale);
-  const title = DOCUMENT_CATALOG[type].titles[locale];
-  const { purpose, contents, references } = strings.newSkeleton;
-  return `# ${title}
-# {{product.name}}
-
-[[TOC]]
-
-## 1. ${purpose.title}
-
-<!-- ${purpose.guide} -->
-
-## 2. ${contents.title}
-
-<!-- ${contents.guide} -->
-
-## 3. ${references.title}
-
-<!-- ${references.guide} -->
-
-${references.block}
-`;
-}
-
 export async function runInit(args: string[], deps: CliDeps = {}): Promise<number> {
   const io = deps.io ?? DEFAULT_IO;
   const { dir, help } = parseDirOnlyArgs('init', args, 'es');
@@ -822,45 +691,16 @@ export async function runInit(args: string[], deps: CliDeps = {}): Promise<numbe
   const locale = detectLocaleFromDir(configDir);
   const cli = getStrings(locale).cli;
 
-  const manualDir = path.join(configDir, 'documents', 'manual-usuario');
-  const assetsDir = path.join(manualDir, 'assets');
-  const capturesDir = path.join(manualDir, 'captures');
-
-  fs.mkdirSync(assetsDir, { recursive: true });
-  fs.mkdirSync(capturesDir, { recursive: true });
-
-  const templateManualPath = resolveTemplateManualPath(deps.templatePath);
-  const templateContent = fs.readFileSync(templateManualPath, 'utf8');
-
-  const filesToWrite: Array<{ target: string; content: string }> = [
-    {
-      target: path.join(configDir, MANIFEST_FILENAME),
-      content: buildInitManifest(
-        DEFAULT_MANIFEST_YAML,
-        detectRepoFacts(path.resolve(configDir, '..', '..'), deps.gitProbe),
-      ),
-    },
-    { target: path.join(configDir, '.gitignore'), content: HANDOVER_GITIGNORE },
-    { target: path.join(manualDir, 'manual.md'), content: templateContent },
-    { target: path.join(capturesDir, '_login.capture.mjs'), content: EXAMPLE_LOGIN_RECIPE },
-    { target: path.join(capturesDir, 'ejemplo.capture.mjs.example'), content: EXAMPLE_CAPTURE_RECIPE },
-    { target: path.join(capturesDir, 'static.txt'), content: EXAMPLE_STATIC_TXT },
-  ];
-
-  let created = 0;
-  let skipped = 0;
-
-  for (const item of filesToWrite) {
-    if (fs.existsSync(item.target)) {
-      io.log(cli.initSkipped(item.target));
-      skipped++;
-    } else {
-      fs.mkdirSync(path.dirname(item.target), { recursive: true });
-      fs.writeFileSync(item.target, item.content, 'utf8');
-      io.log(cli.initCreated(item.target));
-      created++;
-    }
-  }
+  const { created, skipped } = scaffoldPackage({
+    configDir,
+    manifest: buildInitManifest(
+      DEFAULT_MANIFEST_YAML,
+      detectRepoFacts(path.resolve(configDir, '..', '..'), deps.gitProbe),
+    ),
+    templatePath: deps.templatePath,
+    locale,
+    io,
+  });
 
   io.log(cli.initDone(created, skipped));
   if (created > 0) {
@@ -943,31 +783,7 @@ export async function runNew(args: string[], deps: CliDeps = {}): Promise<number
       return 1;
     }
   }
-  const docDir = path.join(configDir, 'documents', key);
-  const assetsDir = path.join(docDir, 'assets');
-  fs.mkdirSync(assetsDir, { recursive: true });
-
-  let created = 0;
-  let skipped = 0;
-
-  const templateDir = resolveTemplateDir(type);
-  if (fs.existsSync(templateDir) && fs.statSync(templateDir).isDirectory()) {
-    const res = copyDirNoOverwrite(templateDir, docDir, pkgCli, io);
-    created += res.created;
-    skipped += res.skipped;
-  } else {
-    io.warn(pkgCli.newNoTemplateNotice(key));
-    const existingMd = listDocumentMarkdownFiles(docDir);
-    const targetMd = path.join(docDir, 'manual.md');
-    if (existingMd.length > 0 || fs.existsSync(targetMd)) {
-      io.log(pkgCli.initSkipped(targetMd));
-      skipped++;
-    } else {
-      fs.writeFileSync(targetMd, buildMinimalSkeleton(type as keyof typeof DOCUMENT_CATALOG, pkg.config.locale), 'utf8');
-      io.log(pkgCli.initCreated(targetMd));
-      created++;
-    }
-  }
+  const { created, skipped } = scaffoldDocument({ configDir, type, key, locale: pkg.config.locale, io });
 
   const added = addDocumentToManifest(pkg.configPath, {
     type: type as DocumentEntry['type'],
@@ -2671,17 +2487,20 @@ export async function runUi(args: string[], deps: CliDeps = {}): Promise<number>
   }
 
   const pkgDir = path.resolve(dir);
-  const pkg = loadPackage(pkgDir);
-  const locale = pkg.config.locale;
+  // Without a manifest the interface starts on the setup screen; an invalid one still fails here.
+  const pkg = hasPackageManifest(pkgDir) ? loadPackage(pkgDir) : null;
+  const locale = pkg?.config.locale ?? 'es';
   const uiStrings = getStrings(locale).ui;
-  const sourceRepo = pkg.manifest?.delivery.source?.repo;
-  const repoDir = sourceRepo
-    ? path.resolve(pkg.dir, sourceRepo)
-    : fs.existsSync(path.join(pkg.dir, '..', '..', '.git'))
-      ? path.resolve(pkg.dir, '..', '..')
-      : pkg.dir;
+  const sourceRepo = pkg?.manifest?.delivery.source?.repo;
+  const repoDir = !pkg
+    ? setupRepoDir(pkgDir)
+    : sourceRepo
+      ? path.resolve(pkg.dir, sourceRepo)
+      : fs.existsSync(path.join(pkg.dir, '..', '..', '.git'))
+        ? path.resolve(pkg.dir, '..', '..')
+        : pkg.dir;
 
-  const uiServer = await startUiServer({ packageDir: pkg.dir, repoDir, port, locale, warmChecks: true });
+  const uiServer = await startUiServer({ packageDir: pkgDir, repoDir, port, locale, warmChecks: true });
   io.log(uiStrings.started(uiServer.url));
   io.log(uiStrings.stopHint);
 

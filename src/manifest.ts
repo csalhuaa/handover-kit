@@ -534,6 +534,11 @@ export function manifestToConfig(manifest: HandoverManifest): HandoverConfig {
   };
 }
 
+/** True when the folder has a manifest (current or legacy), valid or not. */
+export function hasPackageManifest(dir: string): boolean {
+  return [MANIFEST_FILENAME, LEGACY_CONFIG_FILENAME].some((name) => fs.existsSync(path.join(path.resolve(dir), name)));
+}
+
 export function loadPackage(dir: string): LoadedPackage {
   const packageDir = path.resolve(dir);
   const manifestPath = path.join(packageDir, MANIFEST_FILENAME);

@@ -16,6 +16,12 @@ import {
 } from '../../manual/parse.js';
 import { listRecipeShots } from '../../recapture/run.js';
 import type { EvidenceItem, EvidenceResponse } from '../contract.js';
+import { assetUrl } from './asset.js';
+import { isDeniedSecretPath } from './file.js';
+
+const MAX_SOURCE_CHARS = 20_000;
+
+type Usage = EvidenceItem['usedIn'][number];
 
 const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg']);
 
@@ -78,13 +84,35 @@ function readImageDimensions(absPath: string): { width: number | null; height: n
   }
 }
 
-function assetUrl(relPath: string): string {
-  return `/api/asset?path=${encodeURIComponent(relPath)}`;
+/** The diagram source text, only when its real path stays inside the package and is not a secret. */
+function readDiagramText(pkgDir: string, absSource: string): string | null {
+  try {
+    const realPkg = fs.realpathSync.native(pkgDir);
+    const real = fs.realpathSync.native(absSource);
+    const rel = path.relative(realPkg, real);
+    if (!rel || rel.startsWith('..') || path.isAbsolute(rel) || isDeniedSecretPath(real)) return null;
+    return fs.readFileSync(real, 'utf8').slice(0, MAX_SOURCE_CHARS);
+  } catch {
+    return null;
+  }
 }
 
 export async function buildEvidenceResponse(pkg: LoadedPackage): Promise<EvidenceResponse> {
   const locale = pkg.config.locale;
   const referencedPaths = new Set<string>();
+  const usages = new Map<string, Usage[]>();
+  const addUsage = (absPath: string, usage: Usage): void => {
+    const key = normalizeFsPath(absPath);
+    usages.set(key, [...(usages.get(key) ?? []), usage]);
+  };
+  /** Figures using any of these files (a diagram can be referenced by its source or its PNG), once per line. */
+  const usedIn = (...absPaths: string[]): Usage[] => {
+    const found = new Map<string, Usage>();
+    for (const abs of absPaths) {
+      for (const u of usages.get(normalizeFsPath(abs)) ?? []) found.set(`${u.document}\0${u.file}\0${u.line}`, u);
+    }
+    return [...found.values()];
+  };
 
   if (pkg.config.brand.logo) {
     referencedPaths.add(normalizeFsPath(path.resolve(pkg.dir, pkg.config.brand.logo)));
@@ -101,6 +129,12 @@ export async function buildEvidenceResponse(pkg: LoadedPackage): Promise<Evidenc
         referencedPaths.add(normalizeFsPath(resolvedImg));
         const resolvedSrc = resolveFigureSourcePath(doc.dir, img.path);
         referencedPaths.add(normalizeFsPath(resolvedSrc));
+
+        const loc = source.mapLine(block.line);
+        const caption = block.inlines.map((n) => n.text).join('').trim() || block.caption.trim() || null;
+        const usage: Usage = { document: doc.type, file: loc.file, line: loc.line ?? block.line ?? 1, caption };
+        addUsage(resolvedImg, usage);
+        if (normalizeFsPath(resolvedSrc) !== normalizeFsPath(resolvedImg)) addUsage(resolvedSrc, usage);
       }
     }
   }
@@ -170,6 +204,9 @@ export async function buildEvidenceResponse(pkg: LoadedPackage): Promise<Evidenc
         missingRecipe,
         width: dims.width,
         height: dims.height,
+        usedIn: usedIn(absAsset),
+        sourceFile: null,
+        sourceText: null,
       });
     }
 
@@ -208,6 +245,9 @@ export async function buildEvidenceResponse(pkg: LoadedPackage): Promise<Evidenc
           missingRecipe,
           width: dims.width,
           height: dims.height,
+          usedIn: usedIn(absCap),
+          sourceFile: null,
+          sourceText: null,
         });
       }
     }
@@ -230,6 +270,9 @@ export async function buildEvidenceResponse(pkg: LoadedPackage): Promise<Evidenc
           missingRecipe: false,
           width: null,
           height: null,
+          usedIn: usedIn(expectedAbs),
+          sourceFile: null,
+          sourceText: null,
         });
       }
     }
@@ -244,6 +287,7 @@ export async function buildEvidenceResponse(pkg: LoadedPackage): Promise<Evidenc
         !referencedPaths.has(normalizeFsPath(absSource)) &&
         !referencedPaths.has(normalizeFsPath(pngAbs));
       const dims = state === 'missing' ? { width: null, height: null } : readImageDimensions(pngAbs);
+      const sourceText = readDiagramText(pkg.dir, absSource);
 
       docItems.push({
         kind: 'diagram',
@@ -256,6 +300,9 @@ export async function buildEvidenceResponse(pkg: LoadedPackage): Promise<Evidenc
         missingRecipe: false,
         width: dims.width,
         height: dims.height,
+        usedIn: usedIn(absSource, pngAbs),
+        sourceFile: sourceText === null ? null : sourceRel,
+        sourceText,
       });
     }
 

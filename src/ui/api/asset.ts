@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { getDocumentOutputFilename, type LoadedPackage, type ResolvedDocument } from '../../manifest.js';
 import { isDeniedSecretPath } from './file.js';
 
 export const ASSET_MIME_TYPES: Readonly<Record<string, string>> = {
@@ -10,9 +11,35 @@ export const ASSET_MIME_TYPES: Readonly<Record<string, string>> = {
   '.webp': 'image/webp',
   '.svg': 'image/svg+xml',
   '.pdf': 'application/pdf',
+  '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
 };
 
 export const SVG_CSP_VALUE = "default-src 'none'; style-src 'unsafe-inline'";
+
+/** GET /api/asset URL of a package-relative path. */
+export function assetUrl(relPath: string): string {
+  return `/api/asset?path=${encodeURIComponent(relPath)}`;
+}
+
+/** The built Word and PDF files of a document; the URLs are null when the file does not exist. */
+export function builtDocumentFiles(
+  doc: ResolvedDocument,
+  mode: LoadedPackage['mode'],
+): { docxPath: string; docxUrl: string | null; pdfUrl: string | null } {
+  const docxName = getDocumentOutputFilename(doc, mode);
+  const pdfName = docxName.replace(/\.docx$/i, '.pdf');
+  const urlOf = (name: string): string | null =>
+    fs.existsSync(path.join(doc.dir, 'dist', name)) ? assetUrl(`${doc.relDir}/dist/${name}`) : null;
+  return { docxPath: path.join(doc.dir, 'dist', docxName), docxUrl: urlOf(docxName), pdfUrl: urlOf(pdfName) };
+}
+
+/** `Content-Disposition` for a download; the name is percent-encoded (RFC 5987), so it cannot inject headers. */
+export function attachmentDisposition(filePath: string): string {
+  // Round trip through UTF-8 replaces lone surrogates, which encodeURIComponent rejects.
+  const name = Buffer.from(path.basename(filePath), 'utf8').toString('utf8');
+  const encoded = encodeURIComponent(name).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+  return `attachment; filename*=UTF-8''${encoded}`;
+}
 
 function normalizeForCompare(p: string): string {
   const resolved = path.resolve(p);
@@ -40,6 +67,8 @@ export interface ResolvedAsset {
   realPath: string;
   contentType: string;
   isSvg: boolean;
+  /** Only offered as a download, never shown inline. */
+  downloadOnly: boolean;
   size: number;
 }
 
@@ -100,6 +129,7 @@ export function resolvePackageAsset(packageDir: string, reqPath: string | null):
     realPath: realTarget,
     contentType,
     isSvg: targetExt === '.svg',
+    downloadOnly: targetExt === '.docx',
     size: stat.size,
   };
 }

@@ -1,0 +1,235 @@
+/**
+ * Creation of the package and of its documents, shared by `handover init`, `handover new`
+ * and the setup screen of `handover ui`. Never overwrites existing files.
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import type { Locale } from './config.js';
+import { listDocumentMarkdownFiles } from './document.js';
+import { getStrings } from './i18n.js';
+import { DOCUMENT_CATALOG, MANIFEST_FILENAME, type DocumentType } from './manifest.js';
+
+export interface ScaffoldLog {
+  log: (message: string) => void;
+  warn: (message: string) => void;
+}
+
+export interface ScaffoldCounts {
+  created: number;
+  skipped: number;
+}
+
+const EXAMPLE_LOGIN_RECIPE = `// Receta especial de inicio de sesión para handover recapture.
+// Firma requerida: export async function login(page, { user, password })
+// Las credenciales llegan desde las variables de entorno definidas en handover.yaml.
+// Si la aplicación no requiere inicio de sesión (recetas sin "role", o rol sin userEnv/passwordEnv),
+// este archivo no es necesario.
+//
+// EJEMPLO A ADAPTAR: la ruta, las etiquetas y el botón son inventados. Cámbielos por los de la
+// pantalla de acceso real y borre la línea "throw" de abajo.
+export async function login(page, { user, password }) {
+  throw new Error('Adapte _login.capture.mjs a la pantalla de acceso real');
+  await page.goto('/login');
+  await page.getByLabel('Usuario').fill(user);
+  await page.getByLabel('Contraseña').fill(password);
+  await page.getByRole('button', { name: 'Ingresar' }).click();
+  await page.waitForLoadState('networkidle');
+}
+`;
+
+const EXAMPLE_CAPTURE_RECIPE = `// Ejemplo de receta de captura para handover recapture.
+// Este archivo termina en .example, por lo que handover recapture y lint lo ignoran.
+// Copie o renombre este archivo a "<modulo>.capture.mjs" para activarlo.
+//
+// Si usa "role" y ese rol define userEnv y passwordEnv en handover.yaml,
+// handover recapture ejecuta primero login(page, { user, password }) desde _login.capture.mjs.
+// Si la aplicación no tiene login, omita "role" (o defina un rol sin userEnv/passwordEnv).
+export default {
+  // Opcional: id del rol en config.app.roles. Omita esta línea para capturas sin sesión.
+  role: 'admin',
+  shots: [
+    {
+      // Nombre del archivo de salida: documents/manual-usuario/assets/admin-panel.png
+      name: 'admin-panel',
+      // Ruta relativa a app.baseUrl
+      path: '/dashboard',
+      // Opcional: acciones antes de la captura (abrir menú, pestaña, filtro, etc.)
+      async before(page) {
+        await page.getByRole('button', { name: 'Mes' }).click();
+      },
+      // Opcional: espera adicional (ms) tras before() y networkidle (por defecto: 300)
+      waitMs: 500,
+    },
+    {
+      name: 'admin-filtro-detalle',
+      path: '/dashboard',
+      // Opcional: recorte por locator de Playwright (NO use { x, y, width, height } ni string)
+      clip: { locator: '[role="listbox"]', padding: 16 },
+      // Opcional: selectores CSS/Playwright para ocultar datos sensibles
+      mask: ['.dato-sensible'],
+      // Opcional: captura de página completa (por defecto: false)
+      // fullPage: false,
+    },
+  ],
+};
+`;
+
+const HANDOVER_GITIGNORE = `documents/*/dist/
+`;
+
+const EXAMPLE_STATIC_TXT = `# Lista de imágenes estáticas (diagramas, logos, etc.) que no tienen receta en captures/.
+# Un nombre de archivo por línea; las líneas que comienzan con # se ignoran.
+# logo.png
+# diagrama-flujo.png
+`;
+
+export function resolveTemplateDir(type: string): string {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  return path.resolve(here, '..', 'templates', type);
+}
+
+function resolveTemplateManualPath(override?: string): string {
+  if (override) {
+    return path.resolve(override);
+  }
+  return path.join(resolveTemplateDir('manual-usuario'), 'manual.md');
+}
+
+function copyDirNoOverwrite(
+  srcDir: string,
+  destDir: string,
+  cli: ReturnType<typeof getStrings>['cli'],
+  io: ScaffoldLog,
+): { created: number; skipped: number } {
+  let created = 0;
+  let skipped = 0;
+  fs.mkdirSync(destDir, { recursive: true });
+
+  for (const entry of fs.readdirSync(srcDir, { withFileTypes: true })) {
+    const srcPath = path.join(srcDir, entry.name);
+    const destPath = path.join(destDir, entry.name);
+    if (entry.isDirectory()) {
+      const sub = copyDirNoOverwrite(srcPath, destPath, cli, io);
+      created += sub.created;
+      skipped += sub.skipped;
+    } else if (entry.isFile()) {
+      if (fs.existsSync(destPath)) {
+        io.log(cli.initSkipped(destPath));
+        skipped++;
+      } else {
+        fs.copyFileSync(srcPath, destPath);
+        io.log(cli.initCreated(destPath));
+        created++;
+      }
+    }
+  }
+
+  return { created, skipped };
+}
+
+function buildMinimalSkeleton(type: keyof typeof DOCUMENT_CATALOG, locale: Locale): string {
+  const strings = getStrings(locale);
+  const title = DOCUMENT_CATALOG[type].titles[locale];
+  const { purpose, contents, references } = strings.newSkeleton;
+  return `# ${title}
+# {{product.name}}
+
+[[TOC]]
+
+## 1. ${purpose.title}
+
+<!-- ${purpose.guide} -->
+
+## 2. ${contents.title}
+
+<!-- ${contents.guide} -->
+
+## 3. ${references.title}
+
+<!-- ${references.guide} -->
+
+${references.block}
+`;
+}
+
+/** The manifest, .gitignore and (unless `userManual` is false) the user manual with its example capture recipes. */
+export function scaffoldPackage(options: {
+  configDir: string;
+  manifest: string;
+  userManual?: boolean;
+  templatePath?: string;
+  locale: Locale;
+  io: ScaffoldLog;
+}): ScaffoldCounts {
+  const { configDir, manifest, io } = options;
+  const userManual = options.userManual ?? true;
+  const cli = getStrings(options.locale).cli;
+  const manualDir = path.join(configDir, 'documents', 'manual-usuario');
+  const capturesDir = path.join(manualDir, 'captures');
+
+  const manualFiles: Array<{ target: string; content: string }> = [];
+  if (userManual) {
+    fs.mkdirSync(path.join(manualDir, 'assets'), { recursive: true });
+    fs.mkdirSync(capturesDir, { recursive: true });
+    const templateContent = fs.readFileSync(resolveTemplateManualPath(options.templatePath), 'utf8');
+    manualFiles.push(
+      { target: path.join(manualDir, 'manual.md'), content: templateContent },
+      { target: path.join(capturesDir, '_login.capture.mjs'), content: EXAMPLE_LOGIN_RECIPE },
+      { target: path.join(capturesDir, 'ejemplo.capture.mjs.example'), content: EXAMPLE_CAPTURE_RECIPE },
+      { target: path.join(capturesDir, 'static.txt'), content: EXAMPLE_STATIC_TXT },
+    );
+  }
+
+  // The manifest goes last: it is what makes the folder a package.
+  const filesToWrite = [
+    { target: path.join(configDir, '.gitignore'), content: HANDOVER_GITIGNORE },
+    ...manualFiles,
+    { target: path.join(configDir, MANIFEST_FILENAME), content: manifest },
+  ];
+
+  let created = 0;
+  let skipped = 0;
+  for (const item of filesToWrite) {
+    if (fs.existsSync(item.target)) {
+      io.log(cli.initSkipped(item.target));
+      skipped++;
+    } else {
+      fs.mkdirSync(path.dirname(item.target), { recursive: true });
+      fs.writeFileSync(item.target, item.content, 'utf8');
+      io.log(cli.initCreated(item.target));
+      created++;
+    }
+  }
+  return { created, skipped };
+}
+
+/** documents/<key>/ with its assets/ folder, filled from the kit template of `type` (a minimal skeleton without one). */
+export function scaffoldDocument(options: {
+  configDir: string;
+  type: string;
+  key: string;
+  locale: Locale;
+  io: ScaffoldLog;
+}): ScaffoldCounts {
+  const { configDir, type, key, locale, io } = options;
+  const cli = getStrings(locale).cli;
+  const docDir = path.join(configDir, 'documents', key);
+  fs.mkdirSync(path.join(docDir, 'assets'), { recursive: true });
+
+  const templateDir = resolveTemplateDir(type);
+  if (fs.existsSync(templateDir) && fs.statSync(templateDir).isDirectory()) {
+    return copyDirNoOverwrite(templateDir, docDir, cli, io);
+  }
+
+  io.warn(cli.newNoTemplateNotice(key));
+  const existingMd = listDocumentMarkdownFiles(docDir);
+  const targetMd = path.join(docDir, 'manual.md');
+  if (existingMd.length > 0 || fs.existsSync(targetMd)) {
+    io.log(cli.initSkipped(targetMd));
+    return { created: 0, skipped: 1 };
+  }
+  fs.writeFileSync(targetMd, buildMinimalSkeleton(type as DocumentType, locale), 'utf8');
+  io.log(cli.initCreated(targetMd));
+  return { created: 1, skipped: 0 };
+}
