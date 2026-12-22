@@ -32,7 +32,9 @@ export interface LintStrings {
     brokenAnchor: (anchor: string) => string;
     pendingVerification: (missing: string) => string;
     unresolvedVariable: (varPath: string) => string;
-    unresolvedRef: (ref: string, reason: 'doc' | 'anchor' | 'number', docKey: string, anchor: string) => string;
+    unresolvedRef: (ref: string, reason: 'doc' | 'excluded' | 'anchor' | 'number', docKey: string, anchor: string) => string;
+    citesExcludedDoc: (varPath: string, docType: string) => string;
+    notApplicable: string;
     refText: (number: string, title: string) => string;
     unresolvedVariableMissingDoc: (varPath: string, docType: string) => string;
     multilineVariableValue: (varPath: string) => string;
@@ -381,6 +383,7 @@ export interface CheckStrings {
   traceInconsistent: (caseId: string, featureId: string) => string;
   traceFeatureUntested: (featureId: string) => string;
   traceManualRefMissing: (ref: string, where: string) => string;
+  traceManualExcluded: string;
 }
 
 export interface CliStrings {
@@ -492,6 +495,10 @@ export interface CliStrings {
   newManifestExists: (type: string, manifestPath: string) => string;
   newNoTemplateNotice: (type: string) => string;
   newDone: (type: string, created: number, skipped: number) => string;
+    documentIncluded: (type: string) => string;
+    documentExcluded: (type: string) => string;
+    documentAlready: (type: string, included: boolean) => string;
+    documentUnknown: (type: string, known: string[]) => string;
     newVariantOnlyDeployment: string;
     newVariantInvalid: (variant: string, valid: string[]) => string;
     newVariantWritten: (docDir: string) => string;
@@ -680,6 +687,28 @@ export interface UiStrings {
   actionBusy: string;
   actionInvalid: (detail: string) => string;
   setupRequired: string;
+  decisionNeedsOpenFinding: string;
+  deliveryData: {
+    title: string;
+    missing: (n: number) => string;
+    other: (placeholder: string) => string;
+    commit: string;
+    conflict: string;
+    invalid: (details: string) => string;
+    badDate: (value: string) => string;
+    required: (key: string) => string;
+    badPrefix: string;
+    badText: string;
+  };
+  activity: {
+    findings: string;
+    delivery: string;
+    notes: string;
+    results: string;
+    acceptance: string;
+    data: string;
+    other: string;
+  };
   setupExists: string;
   setupInvalid: (field: string) => string;
   setupBlocked: (path: string) => string;
@@ -694,6 +723,7 @@ export interface UiStrings {
     stillAsked: (id: string, places: string[]) => string;
     missingId: string;
     outdated: string;
+    decisions: { agent: string; person: string };
   };
   actions: {
     sync: string;
@@ -1212,6 +1242,7 @@ const STRINGS: Record<Locale, I18nStrings> = {
         `La trazabilidad del caso "${caseId}" nombra ${featureId}, pero ${featureId} no lista a "${caseId}" en la sección 4.`,
       traceFeatureUntested: (featureId) =>
         `La característica ${featureId} no tiene casos de prueba asociados en la sección 4.`,
+      traceManualExcluded: 'La trazabilidad cita el manual de usuario, que está fuera de la entrega. Vuelva a incluirlo con "handover include manual-usuario" o quite esas citas de los casos.',
       traceManualRefMissing: (ref, where) =>
         `La referencia al manual "${ref}" (${where}) no coincide con ningún encabezado de manual-usuario.`,
     },
@@ -1308,8 +1339,13 @@ const STRINGS: Record<Locale, I18nStrings> = {
         openQuestion: (question) => `Pregunta sin responder: "${question}". Complételo con la respuesta de la persona.`,
         pendingVerification: (missing) =>
           `Falta verificar: "${missing}". Complételo comprobándolo, o escríbalo como limitación.`,
+        notApplicable: 'No aplica',
+        citesExcludedDoc: (varPath, docType) =>
+          `"{{${varPath}}}": cita el documento ${docType}, que está fuera de la entrega. Vuelva a incluirlo con "handover include ${docType}" o quite la referencia.`,
         unresolvedRef: (ref, reason, docKey, anchor) =>
-          reason === 'doc'
+          reason === 'excluded'
+            ? `"{{${ref}}}": cita el documento ${docKey}, que está fuera de la entrega. Vuelva a incluirlo con "handover include ${docKey}" o quite la referencia.`
+            : reason === 'doc'
             ? `"{{${ref}}}": el documento "${docKey}" no existe en el paquete.`
             : reason === 'anchor'
               ? `"{{${ref}}}": el documento "${docKey}" no tiene un encabezado con el ancla "#${anchor}". Use el formato {{ref:documento#ancla}}.`
@@ -1443,6 +1479,20 @@ const STRINGS: Record<Locale, I18nStrings> = {
       actionBusy: 'Ya hay una acción ejecutándose. Espera a que termine.',
       actionInvalid: (detail) => `Acción no permitida: ${detail}`,
       setupRequired: 'Todavía no hay un paquete de entrega: créalo primero desde la pantalla de inicio.',
+      decisionNeedsOpenFinding: 'Solo se puede decidir sobre un hallazgo que exista y siga abierto. Recarga la página.',
+      deliveryData: {
+        title: 'Datos de la entrega',
+        missing: (n) => (n === 1 ? 'Falta 1 dato' : `Faltan ${n} datos`),
+        other: (p) => `Falta un dato de la entrega: ${p}`,
+        commit: 'Falta fijar el commit que se entrega',
+        conflict: 'handover.yaml cambió desde que lo leíste. No se guardó; revisa y guarda otra vez.',
+        invalid: (d) => `No se guardó: ${d}`,
+        badDate: (v) => `"${v}" no es una fecha válida. Usa año-mes-día, por ejemplo 2026-03-05.`,
+        required: (key) => `${key} es obligatorio: no se puede marcar como «No aplica».`,
+        badPrefix: 'Las siglas son de 2 a 6 letras mayúsculas o números.',
+        badText: 'Escribe el dato tal cual, en una sola línea y sin marcadores como <…> o [por confirmar].',
+      },
+      activity: { findings: 'hallazgos', delivery: 'datos de la entrega', notes: 'notas', results: 'resultados de pruebas', acceptance: 'aceptación', data: 'datos extraídos', other: 'otros archivos' },
       setupExists: 'El paquete de entrega ya existe.',
       setupInvalid: (field) => `Dato no válido para crear el paquete: ${field}`,
       setupBlocked: (path) => `No se puede crear el paquete: "${path}" existe y no es una carpeta.`,
@@ -1459,6 +1509,10 @@ const STRINGS: Record<Locale, I18nStrings> = {
           `${id} no se cerró: la misma pregunta sigue en ${places.join(', ')}. Escriba ahí la respuesta y vuelva a intentarlo.`,
         missingId: 'Debe indicar el identificador de la nota (por ejemplo, R-0001).',
         outdated: 'el texto cambió desde la anotación',
+        decisions: {
+          agent: 'Decisión: la persona aprobó que el agente lo corrija en el código del producto.',
+          person: 'Decisión: la persona lo corrige. No lo cambie en el código.',
+        },
       },
       actions: {
         sync: 'Actualizar datos (sync)',
@@ -1631,6 +1685,10 @@ const STRINGS: Record<Locale, I18nStrings> = {
         `"${type}" ya está listado en ${manifestPath}.`,
       newNoTemplateNotice: (type) =>
         `Aviso: el tipo "${type}" aún no tiene una plantilla específica; se creó un esqueleto genérico.`,
+      documentIncluded: (type) => `El documento "${type}" vuelve a estar en la entrega, con su texto.`,
+      documentExcluded: (type) => `El documento "${type}" queda fuera de la entrega. Sus archivos se conservan; vuelva a incluirlo con "handover include ${type}".`,
+      documentAlready: (type, included) => `El documento "${type}" ya está ${included ? 'en la' : 'fuera de la'} entrega.`,
+      documentUnknown: (type, known) => `El manifiesto no lista el documento "${type}". Documentos: ${known.join(', ')}.`,
       newDone: (type, created, skipped) =>
         `Documento "${type}" listo: ${created} archivo(s) creado(s), ${skipped} omitido(s).`,
       migrateNoLegacyConfig: (legacyPath) =>
@@ -1701,6 +1759,8 @@ const STRINGS: Record<Locale, I18nStrings> = {
 Comandos:
   init [--dir docs/handover]                                Crea handover.yaml y plantilla inicial
   new <tipo> [--dir docs/handover]                          Crea documents/<tipo>/ y lo agrega al manifiesto
+  exclude <tipo> [--dir docs/handover]                      Deja un documento fuera de la entrega (sus archivos se conservan)
+  include <tipo> [--dir docs/handover]                      Vuelve a incluirlo
   new manual-despliegue [--variant servidor|movil]           Elige la variante (movil: app sin servidor propio)
   new personalizado --id <id> --title <título> --code <SIGLA> [--chapter-page-break true|false]
                                                             Crea un documento fuera del catálogo (plan de capacitación, etc.)
@@ -2213,6 +2273,7 @@ Comandos:
         `Case "${caseId}" references ${featureId} in Traceability, but ${featureId} does not list "${caseId}" back in section 4.`,
       traceFeatureUntested: (featureId) =>
         `Feature ${featureId} has no test cases linked in section 4.`,
+      traceManualExcluded: 'Traceability cites the user manual, which is out of the delivery. Bring it back with "handover include manual-usuario" or remove those citations from the cases.',
       traceManualRefMissing: (ref, where) =>
         `Manual reference "${ref}" (${where}) does not match any heading in manual-usuario.`,
     },
@@ -2309,8 +2370,13 @@ Comandos:
         openQuestion: (question) => `Unanswered question: "${question}". Resolve it with the person's answer.`,
         pendingVerification: (missing) =>
           `Not verified yet: "${missing}". Resolve it by checking it, or state it as a limitation.`,
+        notApplicable: 'Not applicable',
+        citesExcludedDoc: (varPath, docType) =>
+          `"{{${varPath}}}": cites document ${docType}, which is out of the delivery. Bring it back with "handover include ${docType}" or remove the reference.`,
         unresolvedRef: (ref, reason, docKey, anchor) =>
-          reason === 'doc'
+          reason === 'excluded'
+            ? `"{{${ref}}}": cites document ${docKey}, which is out of the delivery. Bring it back with "handover include ${docKey}" or remove the reference.`
+            : reason === 'doc'
             ? `"{{${ref}}}": document "${docKey}" does not exist in the package.`
             : reason === 'anchor'
               ? `"{{${ref}}}": document "${docKey}" has no heading with anchor "#${anchor}". Use the format {{ref:document#anchor}}.`
@@ -2444,6 +2510,20 @@ Comandos:
       actionBusy: 'Another action is already running. Wait for it to finish.',
       actionInvalid: (detail) => `Action not allowed: ${detail}`,
       setupRequired: 'There is no delivery package yet: create it first from the start screen.',
+      decisionNeedsOpenFinding: 'A decision needs a finding that exists and is still open. Reload the page.',
+      deliveryData: {
+        title: 'Delivery data',
+        missing: (n) => (n === 1 ? '1 value missing' : `${n} values missing`),
+        other: (p) => `Missing delivery data: ${p}`,
+        commit: 'The delivered commit is not set yet',
+        conflict: 'handover.yaml changed since you read it. Nothing was saved; check and save again.',
+        invalid: (d) => `Not saved: ${d}`,
+        badDate: (v) => `"${v}" is not a valid date. Use year-month-day, for example 2026-03-05.`,
+        required: (key) => `${key} is required: it cannot be marked as not applicable.`,
+        badPrefix: 'The prefix is 2 to 6 capital letters or digits.',
+        badText: 'Write the value itself, on one line, without markers such as <…> or [por confirmar].',
+      },
+      activity: { findings: 'findings', delivery: 'delivery data', notes: 'notes', results: 'test results', acceptance: 'acceptance', data: 'extracted data', other: 'other files' },
       setupExists: 'The delivery package already exists.',
       setupInvalid: (field) => `Invalid value to create the package: ${field}`,
       setupBlocked: (path) => `Cannot create the package: "${path}" exists and is not a folder.`,
@@ -2460,6 +2540,10 @@ Comandos:
           `${id} was not closed: the same question is still in ${places.join(', ')}. Write the answer there and try again.`,
         missingId: 'Please provide the review item id (for example, R-0001).',
         outdated: 'the text changed since this note was written',
+        decisions: {
+          agent: 'Decision: the person approved that the agent fixes it in the product code.',
+          person: 'Decision: the person fixes it. Do not change it in the code.',
+        },
       },
       actions: {
         sync: 'Refresh data (sync)',
@@ -2632,6 +2716,10 @@ Comandos:
         `"${type}" is already listed in ${manifestPath}.`,
       newNoTemplateNotice: (type) =>
         `Notice: document type "${type}" does not have a specific template yet; created a generic skeleton.`,
+      documentIncluded: (type) => `Document "${type}" is back in the delivery, with its text.`,
+      documentExcluded: (type) => `Document "${type}" is out of the delivery. Its files are kept; bring it back with "handover include ${type}".`,
+      documentAlready: (type, included) => `Document "${type}" is already ${included ? 'in' : 'out of'} the delivery.`,
+      documentUnknown: (type, known) => `The manifest does not list document "${type}". Documents: ${known.join(', ')}.`,
       newDone: (type, created, skipped) =>
         `Document "${type}" ready: ${created} file(s) created, ${skipped} skipped.`,
       migrateNoLegacyConfig: (legacyPath) =>
@@ -2702,6 +2790,8 @@ Comandos:
 Commands:
   init [--dir docs/handover]                                Create handover.yaml and starter template
   new <type> [--dir docs/handover]                          Create documents/<type>/ and add it to the manifest
+  exclude <type> [--dir docs/handover]                      Leave a document out of the delivery (its files are kept)
+  include <type> [--dir docs/handover]                      Bring it back
   new manual-despliegue [--variant servidor|movil]           Pick the variant (movil: app with no server of its own)
   new personalizado --id <id> --title <title> --code <CODE> [--chapter-page-break true|false]
                                                             Create a document outside the catalog (training plan, etc.)

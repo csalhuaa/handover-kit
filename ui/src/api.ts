@@ -1,5 +1,9 @@
 import type {
   AcceptanceResponse,
+  ActivityResponse,
+  DeliveryResponse,
+  DocumentListResponse,
+  DeliveryUpdate,
   ActionStart,
   ApiError,
   CaseUpdate,
@@ -153,6 +157,14 @@ export const patchNotes = (kind: NotesKind, etag: string | null, cambio: NotesUp
 
 export const patchLicense = (etag: string | null, cambio: LicenseUpdate) =>
   patchConEtag<LicenseUpdate>('/api/notes/dependencies', etag, cambio);
+
+export const getActivity = (): Promise<ActivityResponse> => request('/api/activity');
+export const getDelivery = (): Promise<DeliveryResponse> => request('/api/delivery');
+export const patchDelivery = (etag: string, cambios: DeliveryUpdate) => patchConEtag<DeliveryResponse>('/api/delivery', etag, cambios);
+
+export const getDocuments = (): Promise<DocumentListResponse> => request('/api/documents');
+export const patchDocument = (type: string, etag: string, included: boolean) =>
+  patchConEtag<DocumentListResponse>(`/api/documents/${encodeURIComponent(type)}`, etag, { included });
 
 export const getTools = (refresh = false): Promise<ToolsResponse> => request(`/api/tools${refresh ? '?refresh=1' : ''}`);
 

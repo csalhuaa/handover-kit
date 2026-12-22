@@ -44,12 +44,23 @@ Como las etiquetas adhesivas de «firme aquí», cada cosa por resolver asoma po
 | Por resolver | ¿Qué depende de mí, del agente o del kit? |
 | Documento | Texto para comentar y responder; PDF para ver lo que recibirá el cliente |
 | Hallazgos y pruebas | ¿Qué falla y qué lo demuestra? |
+| Datos de la entrega | ¿Quién es el cliente, quién aprueba, quién entrega y cuándo? Un formulario que se guarda por partes |
 | Datos y licencias | ¿Qué fila falta describir? |
 | Capturas y diagramas | ¿Está vigente, dónde aparece y cómo se genera? |
 | Aceptación | ¿Qué probó el cliente y qué falta para firmar? |
 | Herramientas | ¿Qué falta instalar en este equipo y para qué? |
 
 Un documento que sigue con el texto de la plantilla no genera errores ni preguntas para la persona: se muestra como «Sin escribir» y la acción es copiar el encargo para el agente.
+
+## Lo que decide la persona
+
+Todo lo que necesita a la persona está en la interfaz. Un hallazgo grave abierto pregunta «¿Qué hacemos con esto?» con cuatro salidas excluyentes (que lo corrija el agente, lo corrijo yo, entregar así, no es un problema). Se cuentan aparte decisiones, datos y preguntas, y la cuenta va en el título de la pestaña. La actividad del agente se infiere de los archivos y se dice así («parece estar trabajando»), sin fingir una conexión.
+
+Dejar un documento fuera de la entrega es un solo concepto (no hay «pausar» ni «borrar»): sus archivos se conservan y queda en el grupo plegado «Fuera de la entrega», con «Volver a incluir». Una plantilla sale al momento y se puede deshacer; un documento escrito, o uno del que dependen otras cosas, pide confirmar y dice qué deja de funcionar.
+
+Nada se envía solo al agente. Mientras haya respuestas, comentarios o correcciones aprobadas sin aplicar, una franja al pie (no tapa ni toma el foco) lo dice y ofrece copiar el aviso para la conversación abierta o el encargo completo.
+
+El titular y el paso abierto coinciden: con documentos sin escribir y sin decisiones pendientes se habla de escribir. Un dato opcional sin contestar dice «Sin responder» y admite «No aplica».
 
 ## Color
 

@@ -4,6 +4,8 @@ import { ApiFailure, getFile, postReview } from './api';
 import { comando } from './acciones';
 import { BotonAccion } from './consola';
 import { useDatos } from './datos';
+import { FormEntrega } from './entrega';
+import { FichaHallazgo } from './hallazgo';
 import { rutaCorta, tituloPendiente } from './format';
 import { CampoNota } from './globo';
 import { irA } from './router';
@@ -40,7 +42,7 @@ export async function responder(destino: { document: string | null; file: string
 
 /** El detalle de un pendiente: de dónde sale, el texto alrededor y la respuesta o la acción. */
 export function DetallePendiente({ item, alResolver }: { item: InboxItem; alResolver?: () => void }) {
-  const { recargar, respondido, state, notas } = useDatos();
+  const { recargar, respondido, state, notas, hallazgos } = useDatos();
   const [frag, setFrag] = useState<Fragmento | null>(null);
   const folio = state?.folios.find((f) => f.type === item.document);
   const nota = item.reviewId ? notas.find((n) => n.id === item.reviewId) : undefined;
@@ -67,6 +69,24 @@ export function DetallePendiente({ item, alResolver }: { item: InboxItem; alReso
   };
 
   const hayFragmento = frag && frag.lineas.length > 0;
+  const hallazgo = item.finding ? hallazgos?.findings.find((f) => f.id === item.finding) : undefined;
+  if (hallazgo) {
+    return (
+      <div class="detalle">
+        <p class={`dueno ${item.owner}`}>{DUENO[item.owner]}</p>
+        <FichaHallazgo key={hallazgo.id} f={hallazgo} etag={hallazgos?.etag ?? null} alGuardar={recargar} alRecargar={recargar} alDecidir={() => alResolver?.()} />
+      </div>
+    );
+  }
+  if (item.rule === 'delivery-data') {
+    return (
+      <div class="detalle">
+        <p class={`dueno ${item.owner}`}>{DUENO[item.owner]}</p>
+        <h2>{item.title}</h2>
+        <FormEntrega />
+      </div>
+    );
+  }
   return (
     <div class="detalle">
       <p class={`dueno ${item.owner}`}>{DUENO[item.owner]}</p>

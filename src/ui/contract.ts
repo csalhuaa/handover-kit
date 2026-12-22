@@ -87,6 +87,10 @@ export interface InboxItem {
   action?: KitAction;
   /** Open review.yaml entry already attached to this item. */
   reviewId?: string;
+  /** Id of the finding this item is about (rule 'blocker-finding-open'). */
+  finding?: string;
+  /** Set by the interface from review.yaml: what the person decided about the finding. */
+  decision?: FindingDecision;
 }
 
 export interface InboxResponse {
@@ -113,7 +117,16 @@ export interface ReviewTarget {
   lineEnd?: number | null;
   /** Exact text the person selected in the reader (rendered text, not markdown); max 500 chars. */
   quote?: string | null;
+  /** Finding (H-001) a decision is about; document and line are null then. */
+  finding?: string | null;
 }
+
+/**
+ * The person's decision about an open finding, stored as a review item: 'agent' approves fixing it in the product code,
+ * 'person' says they fix it themselves. "Deliver as a known limitation" and "not a problem" are not review items:
+ * they change the finding's status in findings.yaml.
+ */
+export type FindingDecision = 'agent' | 'person';
 
 /**
  * Anchored comments: in DocumentView.html every block element that comes from a source line
@@ -133,6 +146,8 @@ export interface ReviewItem {
   createdAt: string;
   resolvedAt: string | null;
   resolution: string | null;
+  /** Only on decisions about a finding (target.finding). */
+  decision?: FindingDecision;
   /** Computed by the server: the targeted text changed since the note was written. */
   outdated?: boolean;
 }
@@ -144,6 +159,8 @@ export interface NewReviewRequest {
   reply?: string;
   /** InboxItem this review answers, if any. */
   inboxId?: string;
+  /** Requires target.finding, an open finding; it replaces any earlier open decision about it. */
+  decision?: FindingDecision;
 }
 
 export interface ActionStart {
@@ -230,6 +247,76 @@ export interface ResultSuiteView {
 
 export interface ResultsResponse {
   suites: ResultSuiteView[];
+}
+
+// ---------------------------------------------------------------------------
+// Documentos dentro y fuera de la entrega
+
+export interface DocumentEntryInfo {
+  type: string;
+  title: string;
+  code: string | null;
+  included: boolean;
+  /** Titles of the included documents whose text cites this one. */
+  citedBy: string[];
+}
+
+/** GET /api/documents, and the answer of PATCH /api/documents/:type `{included}` (If-Match: etag of handover.yaml). */
+export interface DocumentListResponse {
+  documents: DocumentEntryInfo[];
+  etag: string;
+}
+
+// ---------------------------------------------------------------------------
+// Datos de la entrega
+
+export type DeliveryKey =
+  | 'codePrefix'
+  | 'product.name'
+  | 'product.version'
+  | 'client.organization'
+  | 'client.taxId'
+  | 'client.address'
+  | 'client.representative.name'
+  | 'client.representative.role'
+  | 'approver.name'
+  | 'approver.role'
+  | 'provider.name'
+  | 'dates.delivery'
+  | 'dates.signature';
+
+export interface DeliveryField {
+  key: DeliveryKey;
+  /** null when absent or still the template placeholder. */
+  value: string | null;
+  /** handover.yaml still has the template placeholder: check reports it. */
+  missing: boolean;
+}
+
+/** GET /api/delivery; etag is the sha256 of handover.yaml. */
+export interface DeliveryResponse {
+  fields: DeliveryField[];
+  etag: string;
+}
+
+/** PATCH /api/delivery with If-Match: only the DeliveryKey fields; null or '' puts the placeholder back. */
+export interface DeliveryUpdate {
+  /** Optional fields that do not apply: their key is removed from handover.yaml and stops counting as missing. */
+  notApplicable?: DeliveryKey[];
+  values: Partial<Record<DeliveryKey, string | null>>;
+}
+
+// ---------------------------------------------------------------------------
+// Actividad
+
+/** GET /api/activity: package files changed in the last minutes by something other than this interface. */
+export interface ActivityResponse {
+  /** Time of the latest such change; null when there is none. */
+  at: string | null;
+  /** What changed, in words ("Manual de usuario", "hallazgos"). */
+  changes: string[];
+  /** How long a change counts as recent. */
+  windowMs: number;
 }
 
 // ---------------------------------------------------------------------------

@@ -2,6 +2,26 @@
 
 Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). El proyecto sigue [versionado semántico](https://semver.org/lang/es/).
 
+## [2.13.0] - 2026-12-22
+
+### Añadido
+
+- Los hallazgos abiertos bloqueantes y altos se deciden en la interfaz («¿Qué hacemos con esto?»): que lo corrija el agente, lo corrijo yo, entregar así como limitación conocida o no es un problema. El encargo lleva aparte los que aprobaste corregir en el código.
+- «Datos de la entrega»: un solo formulario para los marcadores de `handover.yaml`, que se guarda por partes y conserva los comentarios.
+- Aviso de actividad en la portada y la barra lateral, deducido de los cambios en los archivos del paquete.
+- Aviso al pie con las respuestas, comentarios y correcciones aprobadas que el agente todavía no ha aplicado, con un texto para copiar a la conversación abierta. Nada se envía solo.
+- «No aplica» en los datos opcionales de la entrega: se quita la clave de `handover.yaml`, deja de contar como falta y los documentos no dejan rótulos sueltos; sin fecha de firma, el acta deja la línea en blanco para el cliente.
+- La pestaña del navegador muestra cuántas cosas dependen de ti.
+- «Dejar fuera de la entrega» y «Volver a incluir» en Entrega y en la vista del documento, y los comandos `handover exclude <tipo>` e `include <tipo>` (`included: false` en `documents`). Un documento fuera conserva sus archivos, no se revisa ni se compila y no renumera a los demás; si otro lo cita, `check` lo dice.
+
+### Cambiado
+
+- La portada y el camino distinguen decisiones, datos y preguntas.
+- Con documentos sin escribir y sin decisiones pendientes, el titular habla de escribir, igual que el paso abierto; los errores que impiden entregar se ven también cuando el titular es «Te toca a ti».
+- Crear el paquete desde la interfaz no se toma por actividad del agente.
+- `[[PARTES]]` incluye la fila de firma del cliente aunque no haya representante nombrado.
+- Las skills y las guías indican que todo lo que necesite a la persona va en el paquete, y que el código del producto solo se cambia por hallazgos aprobados.
+
 ## [2.12.1] - 2026-12-22
 
 ### Corregido

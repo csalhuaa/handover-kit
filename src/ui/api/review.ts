@@ -1,5 +1,7 @@
+import { FINDINGS_FILENAME, loadFindings } from '../../findings.js';
 import { getStrings } from '../../i18n.js';
 import type { Locale } from '../../config.js';
+import path from 'node:path';
 import {
   addReviewItem,
   loadReviewFile,
@@ -57,6 +59,17 @@ export function postReviewResponse(options: {
       .map((i) => `${i.path.join('.') || '<root>'}: ${i.message}`)
       .join('; ');
     return { status: 400, body: { error: ui.reviewInvalidBody(details) } satisfies ApiError };
+  }
+  const { decision, target } = parsed.data;
+  if (decision || target.finding) {
+    // A decision only makes sense about a finding that exists and is still open.
+    let open = false;
+    try {
+      open = loadFindings(path.join(pkgDir, FINDINGS_FILENAME), locale).some((f) => f.id === target.finding && f.status === 'open');
+    } catch {
+      open = false;
+    }
+    if (!decision || !open) return { status: 400, body: { error: ui.decisionNeedsOpenFinding } satisfies ApiError };
   }
   try {
     const result = addReviewItem({ pkgDir, request: parsed.data, locale, repoDir });

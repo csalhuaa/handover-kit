@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Plugin } from 'vite';
-import type { AcceptanceCase, AcceptanceObservation, AcceptanceResponse, ActionEvent, ActionStart, ApiError, FindingUpdate, FindingView, FindingsResponse, LicenseUpdate, NewReviewRequest, NotesKind, NotesUpdate, ReviewItem } from '../src/ui/contract';
+import type { AcceptanceCase, AcceptanceObservation, AcceptanceResponse, ActionEvent, ActionStart, ApiError, DocumentListResponse, FindingUpdate, FindingView, FindingsResponse, LicenseUpdate, NewReviewRequest, NotesKind, NotesUpdate, ReviewItem } from '../src/ui/contract';
 import { casosIniciales, finalCheckInicial, observacionesIniciales, trazabilidadInicial } from './fixtures/aceptacion';
 import { notasIniciales, pagina } from './fixtures/datos';
 import { herramientas } from './fixtures/herramientas';
@@ -61,6 +61,7 @@ function actaRespuesta(): AcceptanceResponse {
   };
 }
 let notas = notasIniciales();
+const fueraDeEntrega = new Set<string>();
 const tipos: NotesKind[] = ['dependencies', 'schema', 'api'];
 
 const sinComillas = (v: string | string[] | undefined): string => String(Array.isArray(v) ? v[0] : v ?? '').replace(/^"|"$/g, '');
@@ -82,6 +83,7 @@ function reiniciar(): void {
   notas = notasIniciales();
   runs.clear();
   respondidos.clear();
+  fueraDeEntrega.clear();
 }
 
 async function handle(req: IncomingMessage, res: ServerResponse, next: Next): Promise<void> {
@@ -168,6 +170,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, next: Next): Pr
     etagHallazgos = `e${++version}`;
     return json(res, 200, nuevo, { ETag: `"${etagHallazgos}"` });
   }
+  if (method === 'GET' && p === '/api/activity') return json(res, 200, { at: null, changes: [], windowMs: 600_000 });
   if (method === 'GET' && p === '/api/results') return json(res, 200, results);
   if (method === 'GET' && p === '/api/tools') return json(res, 200, herramientas());
   if (method === 'GET' && p === '/api/evidence') return json(res, 200, evidence);
@@ -207,7 +210,19 @@ async function handle(req: IncomingMessage, res: ServerResponse, next: Next): Pr
     notas.etag = `n${++version}`;
     return json(res, 200, { key: cambio.key, field: cambio.field, value: cambio.value }, { ETag: `"${notas.etag}"` });
   }
+  const listaDocumentos = (): DocumentListResponse => ({
+    etag: `d${fueraDeEntrega.size}`,
+    documents: freshState().folios.map((f) => ({ type: f.type, title: f.title, code: f.code, included: !fueraDeEntrega.has(f.type), citedBy: f.type === 'manual-usuario' ? ['Manual técnico'] : [] })),
+  });
+  if (method === 'GET' && p === '/api/documents') return json(res, 200, listaDocumentos());
   const doc = /^\/api\/documents\/([^/]+)$/.exec(p);
+  if (method === 'PATCH' && doc) {
+    const { included } = JSON.parse((await readBody(req)) || '{}') as { included: boolean };
+    const tipo = decodeURIComponent(doc[1]);
+    if (included) fueraDeEntrega.delete(tipo);
+    else fueraDeEntrega.add(tipo);
+    return json(res, 200, listaDocumentos(), { ETag: `"${listaDocumentos().etag}"` });
+  }
   if (method === 'GET' && doc) {
     const d = documento(decodeURIComponent(doc[1]), freshState());
     return d ? json(res, 200, d) : json(res, 404, { error: `No existe el documento ${doc[1]}.` } satisfies ApiError);
@@ -236,7 +251,9 @@ async function handle(req: IncomingMessage, res: ServerResponse, next: Next): Pr
       createdAt: new Date().toISOString(),
       resolvedAt: null,
       resolution: null,
+      ...(body.decision ? { decision: body.decision } : {}),
     };
+    if (body.target.finding) for (const r of revisiones) if (r.target.finding === body.target.finding) r.status = 'dismissed';
     revisiones.push(item);
     if (body.inboxId) respondidos.set(body.inboxId, item.id);
     return json(res, 201, item);

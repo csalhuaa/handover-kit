@@ -189,6 +189,8 @@ export interface VariableContext {
     }
   >;
   rawFindings?: Finding[];
+  /** Documents left out of the delivery: citing one has its own message. */
+  excludedDocs?: string[];
   rawResults?: StoredTestResult[];
   dependencies?: DependenciesData;
   dependencyNotes?: DependenciesNotes;
@@ -207,7 +209,7 @@ export interface VariableContext {
   resolveRef?: (
     docKey: string,
     anchor: string,
-  ) => { ok: true; number: string; title: string } | { ok: false; reason: 'doc' | 'anchor' | 'number' };
+  ) => { ok: true; number: string; title: string } | { ok: false; reason: 'doc' | 'excluded' | 'anchor' | 'number' };
 }
 
 const REF_HEADING_NUM_RE = /^(\d+(?:\.\d+)*)\.?\s/;
@@ -232,7 +234,7 @@ function buildRefResolver(pkg: LoadedPackage): NonNullable<VariableContext['reso
   };
   return (docKey, anchor) => {
     const doc = pkg.documents.find((d) => d.type === docKey);
-    if (!doc) return { ok: false, reason: 'doc' };
+    if (!doc) return { ok: false, reason: pkg.excluded.some((d) => d.type === docKey) ? 'excluded' : 'doc' };
     const anchors = anchorsOf(doc);
     if (!anchors || !anchors.has(anchor)) return { ok: false, reason: 'anchor' };
     const number = anchors.get(anchor)!;
@@ -289,6 +291,7 @@ export function buildVariableContext(
     },
     docs: docsMap,
     documents: pkg.mode === 'manifest' ? pkg.documents : [],
+    excludedDocs: pkg.excluded.map((d) => d.type),
     findings: {
       total: summary.total,
       open: summary.open,
@@ -380,7 +383,7 @@ function missingDocTypeForVariable(varPath: string, context: VariableContext): s
   if (parts.length !== 3 || parts[0] !== 'docs') return undefined;
   const [, docType, field] = parts;
   if (field !== 'code' && field !== 'version' && field !== 'title') return undefined;
-  if (!isDocumentType(docType)) return undefined;
+  if (!isDocumentType(docType) && !context.excludedDocs?.includes(docType)) return undefined;
   if (Object.prototype.hasOwnProperty.call(context.docs, docType)) return undefined;
   return docType;
 }
@@ -518,7 +521,9 @@ function replaceVariablesOnLine(
               line: loc.line,
               path: rawPath,
               message: missingDocType
-                ? lintStrings.messages.unresolvedVariableMissingDoc(rawPath, missingDocType)
+                ? context.excludedDocs?.includes(missingDocType)
+                  ? lintStrings.messages.citesExcludedDoc(rawPath, missingDocType)
+                  : lintStrings.messages.unresolvedVariableMissingDoc(rawPath, missingDocType)
                 : lintStrings.messages.unresolvedVariable(rawPath),
             });
             out += line.slice(i, closeIdx + 2);
@@ -550,6 +555,46 @@ function resolveFieldText(
   return replaceVariablesOnLine(text, () => ({ file: fieldLabel }), context, locale, target);
 }
 
+/** Delivery variables a manifest can leave out ("No aplica" in the interface). */
+function absentOptionalVariables(delivery: VariableContext['delivery']): string[] {
+  if (!delivery) return [];
+  const values: Record<string, unknown> = {
+    'client.taxId': delivery.client.taxId,
+    'client.address': delivery.client.address,
+    'client.representative.name': delivery.client.representative?.name,
+    'client.representative.role': delivery.client.representative?.role,
+    'approver.name': delivery.approver?.name,
+    'approver.role': delivery.approver?.role,
+    'dates.signature': delivery.dates.signature,
+  };
+  return Object.keys(values).filter((key) => values[key] === undefined);
+}
+
+/**
+ * Rewrites a line that cites an absent optional datum so no label or punctuation is left hanging: its parenthesis,
+ * its "— x" or ", x" and its "Label: x." sentence go away; a cell or a mention that stays says it does not apply.
+ * An absent signature date is a blank line for the client to write on.
+ */
+function tidyAbsent(line: string, absent: string[], notApplicable: string): string {
+  let out = line;
+  for (const key of absent) {
+    const token = String.raw`\{\{\s*${key.replace(/\./g, String.raw`\.`)}\s*\}\}`;
+    if (!new RegExp(token).test(out)) continue;
+    if (key === 'dates.signature') {
+      out = out.replace(new RegExp(token, 'g'), '…'.repeat(10));
+      continue;
+    }
+    out = out
+      .replace(new RegExp(String.raw`[ \t]*\(${token}\)`, 'g'), '')
+      .replace(new RegExp(String.raw`(?<=\.)[ \t]+[^.|:*{}]{1,40}:[ \t]*${token}\.?`, 'g'), '')
+      .replace(new RegExp(String.raw`(?:[ \t]+—|,)[ \t]*${token}`, 'g'), '')
+      .replace(new RegExp(String.raw`(?<=\|)[ \t]*${token}[ \t]*(?=\|)`, 'g'), ` ${notApplicable} `)
+      .replace(new RegExp(token, 'g'), notApplicable);
+  }
+  // A cell emptied by the removals above.
+  return out === line || !/^\s*\|/.test(out) ? out : out.replace(/\|[ \t]*(?=\|)/g, `| ${notApplicable} `);
+}
+
 export function resolveVariables(
   source: DocumentSource,
   context: VariableContext,
@@ -563,6 +608,8 @@ export function resolveVariables(
   let codeFenceLen = 0;
   let fenceVars = false;
   const commentState = { inComment: false };
+  const absent = absentOptionalVariables(context.delivery);
+  const notApplicable = getStrings(locale).lint.messages.notApplicable;
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
@@ -598,7 +645,7 @@ export function resolveVariables(
     const lineNum = i + 1;
     outLines.push(
       replaceVariablesOnLine(
-        line,
+        codeFenceChar ? line : tidyAbsent(line, absent, notApplicable),
         () => {
           const loc = source.mapLine(lineNum);
           return { file: loc.file, line: loc.line ?? lineNum };
@@ -1035,7 +1082,8 @@ export function resolveDataBlocks(
       // Tax data goes under the party name (extra lines render smaller and grey in the table).
       const partyCell = (name: string, taxId?: string, address?: string) =>
         [name, taxId ? `${bStrings.taxIdLabel}: ${taxId}` : '', address ?? ''].filter(Boolean).join('\n');
-      if (delivery?.client.representative) {
+      if (delivery) {
+        // The client signs even without a named representative: the name is then written by hand.
         const rep = delivery.client.representative;
         rows.push([
           partyCell(
@@ -1043,10 +1091,10 @@ export function resolveDataBlocks(
             delivery.client.taxId ? rManifest(delivery.client.taxId, 'delivery.client.taxId') : undefined,
             delivery.client.address ? rManifest(delivery.client.address, 'delivery.client.address') : undefined,
           ),
-          rep.role
+          rep?.role
             ? rManifest(rep.role, 'delivery.client.representative.role')
             : bStrings.defaultClientRole,
-          rManifest(rep.name, 'delivery.client.representative.name'),
+          rep ? rManifest(rep.name, 'delivery.client.representative.name') : '',
           '',
           '',
         ]);

@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import YAML, { isSeq, YAMLMap, YAMLSeq } from 'yaml';
+import YAML, { isSeq, YAMLMap, YAMLSeq, isMap, isScalar } from 'yaml';
 import { z } from 'zod';
 import {
   useValidationLanguage,
@@ -392,6 +392,8 @@ export const documentEntrySchema = z.object({
   id: z.string().optional(),
   /** Only for `type: personalizado`: short uppercase sigla used in the document code. */
   code: z.string().optional(),
+  /** false: the document is out of this delivery. Its files stay; nothing builds, checks or cites it. */
+  included: z.boolean().optional(),
 });
 
 export function createManifestSchema(locale: Locale) {
@@ -481,7 +483,10 @@ export interface LoadedPackage {
   configPath: string;
   manifest?: HandoverManifest;
   config: HandoverConfig;
+  /** The documents of the delivery, in order. */
   documents: ResolvedDocument[];
+  /** Listed in the manifest with `included: false`. */
+  excluded: ResolvedDocument[];
 }
 
 export function loadManifest(manifestPath: string): HandoverManifest {
@@ -545,7 +550,7 @@ export function loadPackage(dir: string): LoadedPackage {
   if (fs.existsSync(manifestPath)) {
     const manifest = loadManifest(manifestPath);
     const config = manifestToConfig(manifest);
-    const documents: ResolvedDocument[] = manifest.documents.map((doc) => {
+    const resolved = manifest.documents.map((doc) => {
       const r = resolveDocumentEntry(doc, manifest.locale);
       return {
         type: r.key,
@@ -558,6 +563,7 @@ export function loadPackage(dir: string): LoadedPackage {
         chapterPageBreak: r.chapterPageBreak,
         dir: path.join(packageDir, 'documents', r.key),
         relDir: `documents/${r.key}`,
+        included: doc.included !== false,
       };
     });
     return {
@@ -567,7 +573,8 @@ export function loadPackage(dir: string): LoadedPackage {
       configPath: manifestPath,
       manifest,
       config,
-      documents,
+      documents: resolved.filter((d) => d.included).map(({ included: _, ...d }) => d),
+      excluded: resolved.filter((d) => !d.included).map(({ included: _, ...d }) => d),
     };
   }
 
@@ -580,6 +587,7 @@ export function loadPackage(dir: string): LoadedPackage {
       configFile: LEGACY_CONFIG_FILENAME,
       configPath: legacyPath,
       config,
+      excluded: [],
       documents: [
         {
           type: 'manual-usuario',
@@ -682,6 +690,51 @@ export function addDocumentToManifest(
 
   fs.writeFileSync(resolved, doc.toString(), 'utf8');
   return true;
+}
+
+/**
+ * Takes a document out of the delivery or brings it back, by editing only its entry in `documents:`, so comments,
+ * alignment and line endings stay. `key` is the built-in type or the id of a custom document.
+ */
+export function setDocumentIncluded(manifestPath: string, key: string, included: boolean): 'changed' | 'unchanged' | 'unknown' {
+  const content = fs.readFileSync(manifestPath, 'utf8');
+  const doc = YAML.parseDocument(content);
+  const list = doc.get('documents', true);
+  if (doc.errors.length > 0 || !isSeq(list)) return 'unknown';
+  const item = list.items.find(
+    (i): i is YAMLMap => isMap(i) && (i.get('type') === CUSTOM_DOCUMENT_TYPE ? i.get('id') : i.get('type')) === key,
+  );
+  if (!item?.range) return 'unknown';
+  if ((item.get('included') !== false) === included) return 'unchanged';
+
+  const [start, valueEnd] = item.range;
+  const entry = content.slice(start, valueEnd);
+  const eol = content.includes('\r\n') ? '\r\n' : '\n';
+  let next: string;
+  const current = item.get('included', true);
+  if (isScalar(current) && current.range) {
+    // Back in: the flag is removed when it can be cut cleanly, else it just says true.
+    const cut = item.flow ? entry.replace(/,\s*included\s*:\s*false/, '') : entry.replace(/\r?\n[ \t]+included[ \t]*:[ \t]*false(?=[ \t]*(?:\r?\n|$))/, '');
+    next =
+      included && cut !== entry
+        ? content.slice(0, start) + cut + content.slice(valueEnd)
+        : content.slice(0, current.range[0]) + String(included) + content.slice(current.range[1]);
+  } else if (item.flow) {
+    const brace = start + entry.lastIndexOf('}');
+    const head = content.slice(0, brace).replace(/\s+$/, '');
+    next = `${head}, included: false${content.slice(head.length)}`;
+  } else {
+    const lineStart = content.lastIndexOf('\n', start) + 1;
+    const indent = ' '.repeat(start - lineStart);
+    // After the last value of the entry, keeping a comment on that line where it is.
+    const last = start + entry.replace(/\s+$/, '').length;
+    const newline = content.indexOf('\n', last);
+    const at = newline < 0 ? content.length : newline + 1;
+    next = `${content.slice(0, at)}${newline < 0 ? eol : ''}${indent}included: false${eol}${content.slice(at)}`;
+  }
+  createManifestSchema(doc.get('locale') === 'en' ? 'en' : 'es').parse(YAML.parse(next));
+  fs.writeFileSync(manifestPath, next, 'utf8');
+  return 'changed';
 }
 
 export const DEFAULT_MANIFEST_YAML = `# Manifiesto de entrega de handover-kit

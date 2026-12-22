@@ -4,6 +4,8 @@ description: The findings.yaml format: fields, ids, severities, statuses and an 
 
 # findings.yaml
 
+The person decides about open findings in `handover ui`, which may be all they look at: a product decision is a finding, not a chat question, with a `title` that stands alone and, in `note`, what happens to the user. Change product code only for findings the person approved (`handover review list --open`, `handover guide review`).
+
 `docs/handover/findings.yaml` is the single list of defects, risks and pending product decisions. Documents cite it with `[[HALLAZGOS]]`, `{{findings.*}}` or an id (`H-001`); they never copy it by hand. The file is a YAML list; with nothing to record it contains `[]`.
 
 | Field | Content |

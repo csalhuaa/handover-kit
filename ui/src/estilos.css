@@ -99,7 +99,13 @@ h2 > .cuenta { margin-left: 8px; }
 
 /* Armazón */
 .app { display: flex; height: 100%; }
-.escena { flex: 1; min-width: 0; display: flex; }
+.cuerpo { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.escena { flex: 1; min-width: 0; min-height: 0; display: flex; }
+.aviso-agente { flex: none; padding: 8px clamp(12px, 3vw, 24px); border-top: 1px solid var(--borde); background: var(--hoja); font-size: 13px; }
+.aviso-agente p { margin: 0 0 4px; }
+.aviso-agente div { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.aviso-agente .boton { min-height: 30px; font-size: 13px; }
+.mientras { margin: 8px 0 0; }
 .hoja { flex: 1; min-width: 0; height: 100%; overflow: auto; background: var(--hoja); scrollbar-gutter: stable; }
 .hoja-int { max-width: 1000px; padding: 32px clamp(16px, 4vw, 44px) 96px; }
 .hoja-int.ancha { max-width: 1560px; }
@@ -571,6 +577,7 @@ dialog { border: 0; color: var(--tinta); }
   .tapa-blanca { font-size: 11px; }
   .tapa-blanca small { font-size: 10px; }
   .ficha-texto { margin-top: 0; }
+  .documento-ficha .ficha-acciones { grid-column: 1 / -1; }
   .pagina { width: 100%; margin: 0; padding: 28px 18px 64px; box-shadow: none; }
   .pagina:has(> .banderita) { padding-right: 44px; }
   .banderita { right: 0; width: 32px; padding-left: 8px; background: linear-gradient(90deg, color-mix(in srgb, var(--color) 38%, transparent) 8px, var(--color) 8px); }
@@ -591,3 +598,37 @@ dialog { border: 0; color: var(--tinta); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
 }
+
+/* Decisión sobre un hallazgo, datos de la entrega y actividad */
+.gravedad-frase { font-size: 13px; font-weight: 650; }
+p.gravedad-frase.g-blocker, p.gravedad-frase.g-high { color: var(--rojo); }
+.hechos { margin: 0 0 16px; }
+.hechos dt { font-size: 13px; color: var(--gris); }
+.hechos dd { margin: 0 0 8px; white-space: pre-line; overflow-wrap: anywhere; }
+.decision { display: grid; gap: 10px; justify-items: start; margin-bottom: 12px; }
+.decision fieldset, .ficha-entrega fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+.decision fieldset { display: grid; gap: 6px; width: 100%; }
+.decision legend, .ficha-entrega legend { padding: 0; margin-bottom: 8px; font-weight: 650; }
+.decision fieldset label { display: flex; align-items: flex-start; gap: 10px; padding: 9px 11px; border: 1px solid var(--borde); border-radius: 8px; cursor: pointer; }
+.decision fieldset label.elegida { border-color: var(--azul); box-shadow: 0 0 0 1px var(--azul); }
+.decision fieldset input[type='radio'] { flex: none; width: 17px; height: 17px; min-height: 0; margin: 2px 0 0; accent-color: var(--azul); }
+.decision fieldset label > span { display: grid; gap: 2px; min-width: 0; }
+.decision-texto { display: grid; gap: 4px; width: 100%; }
+.decision textarea, .dato input { width: 100%; font: inherit; color: var(--tinta); background: var(--hoja); border: 1px solid var(--borde); border-radius: 8px; padding: 8px 10px; }
+.mas-edicion summary { cursor: pointer; margin-bottom: 10px; color: var(--azul); }
+.ficha-entrega { display: grid; gap: 20px; max-width: 520px; }
+.dato { display: grid; gap: 4px; margin-bottom: 12px; }
+.dato .opcional { color: var(--gris); font-weight: 400; }
+.dato .falta { margin-left: 8px; font-size: 12px; color: var(--ambar); font-weight: 600; }
+.ficha-pie { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.actividad { margin: 12px 0 16px; padding: 12px 14px; border: 1px solid var(--borde); border-left: 4px solid var(--ambar); border-radius: 8px; background: var(--hoja); }
+.actividad p { margin: 0; }
+.lat-actividad { margin: 0; padding: 6px 18px; font-size: 13px; color: var(--ambar); }
+/* Documentos fuera de la entrega */
+.confirmar { display: grid; gap: 6px; max-width: 320px; padding: 10px 12px; border: 1px solid var(--borde); border-radius: 8px; background: var(--hoja); font-size: 13px; text-align: left; }
+.confirmar p { margin: 0; }
+.deshacer { margin: 14px 0 0; }
+.fuera { margin-top: 16px; }
+.fuera summary { cursor: pointer; font-weight: 550; }
+.fuera ul { list-style: none; margin: 0; padding: 0; max-width: 520px; }
+.fuera li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--borde); }

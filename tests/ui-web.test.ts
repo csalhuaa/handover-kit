@@ -84,15 +84,15 @@ describe('interfaz web: entrega', () => {
 
   it('da el veredicto, el commit entregado y el camino de seis pasos con sus datos', async () => {
     const page = await abrir('#/mesa');
-    await h1(page, /por cerrar antes de firmar/).waitFor();
-    expect(await texto(h1(page, /./))).toBe('3 puntos por cerrar antes de firmar');
+    await h1(page, /^Te toca a ti/).waitFor();
+    expect(await texto(h1(page, /./))).toBe('Te toca a ti: 1 pregunta y 9 pendientes más');
     await page.getByText('AppExplorer 2.0 para Municipalidad de Arequipa').waitFor();
     await page.getByText(/Commit 55dc362.*igual al código actual/).waitFor();
 
     const pasos = camino(page).getByRole('listitem').getByRole('button');
     await expect.poll(async () => (await pasos.allTextContents()).map((t) => t.replace(/\s+/g, ' '))).toEqual([
       'Escribir, hecho6 de 6 documentos',
-      'Responder, es lo que sigue10 datos tuyos',
+      'Responder, es lo que sigue1 pregunta, 9 pendientes más',
       'Corregir, pendiente12 para el agente',
       'Compilar, pendiente5 de 6 al día',
       'Probar, pendiente4 de 8 casos',
@@ -192,7 +192,13 @@ describe('interfaz web: entrega', () => {
     await cambiado.getByText('El código cambió después de ese commit').waitFor();
     await cambiado.getByText('Hay cambios sin confirmar en el repositorio').waitFor();
 
-    const bloqueado = await abrir('#/mesa', { antes: conSello({ state: 'blocked', errors: 2, blocking: 2 }) });
+    // Con algo pendiente de la persona el titular es suyo; sin nada, es el veredicto de la revisión.
+    const bloqueado = await abrir('#/mesa', {
+      antes: async (page) => {
+        await page.route('**/api/inbox', (route) => route.fulfill({ json: { items: [] } }));
+        await conSello({ state: 'blocked', errors: 2, blocking: 2 })(page);
+      },
+    });
     await h1(bloqueado, /impiden/).waitFor();
     expect(await texto(h1(bloqueado, /./))).toBe('2 errores impiden entregar');
   });
@@ -222,7 +228,7 @@ describe('interfaz web: entrega', () => {
     expect(await alerta.textContent()).toContain('La sesión caducó');
     falla = false;
     await alerta.getByRole('button', { name: 'Reintentar' }).click();
-    await h1(page, /por cerrar/).waitFor();
+    await h1(page, /^Te toca a ti/).waitFor();
     expect(await page.getByRole('alert').count()).toBe(0);
   });
 });
@@ -908,6 +914,7 @@ describe('interfaz web: hallazgos y pruebas', () => {
 
   it('si el archivo cambió afuera conserva lo escrito y ofrece cargar la versión actual', async () => {
     const page = await abrirHallazgos({ tolerar: /status of 409/ });
+    await detalle(page).getByText('Editar estado, commit y nota').click();
     const nota = detalle(page).getByLabel('Nota', { exact: true });
     await nota.fill('Mi nota a medias');
     const { etag } = (await (await fetch(`${base}api/findings`)).json()) as { etag: string };
@@ -917,6 +924,125 @@ describe('interfaz web: hallazgos y pruebas', () => {
     expect(await nota.inputValue()).toBe('Mi nota a medias');
     await detalle(page).getByRole('button', { name: 'Cargar la versión actual y descartar mis cambios' }).click();
     await expect.poll(() => nota.inputValue()).toBe('Nota de otra persona');
+  });
+});
+
+describe('interfaz web: decisiones, datos y documentos', () => {
+  it('decide un hallazgo bloqueante: el motivo es obligatorio y la decisión queda a la vista', async () => {
+    const page = await abrir('#/hallazgos');
+    const panel = page.getByRole('complementary', { name: 'Detalle' });
+    await panel.getByText('Bloqueante: no se puede entregar mientras siga abierto').waitFor();
+    const guardar = panel.getByRole('button', { name: 'Guardar decisión' });
+    expect(await panel.getByRole('radio').count()).toBe(4);
+    expect(await guardar.isDisabled()).toBe(true);
+
+    await panel.getByRole('radio', { name: /^Entregar así/ }).check();
+    expect(await guardar.isDisabled()).toBe(true);
+    await panel.getByRole('radio', { name: /^Que lo corrija el agente/ }).check();
+    await panel.getByLabel('Comentario para el agente (opcional)').fill('Antes del viernes');
+    const pedido = page.waitForRequest((q) => q.url().endsWith('/api/review') && q.method() === 'POST');
+    await guardar.click();
+    expect((await pedido).postDataJSON()).toMatchObject({ kind: 'edit-request', decision: 'agent', target: { finding: 'H-001' }, reply: 'Antes del viernes' });
+    await panel.getByRole('status').filter({ hasText: 'Decidiste: que lo corrija el agente.' }).waitFor();
+  });
+
+  it('guarda por partes los datos de la entrega y, si el archivo cambió, conserva lo escrito', async () => {
+    const claves = ['client.organization', 'client.taxId', 'client.address', 'client.representative.name', 'client.representative.role', 'approver.name', 'approver.role', 'provider.name', 'dates.delivery', 'dates.signature', 'product.name', 'product.version', 'codePrefix'];
+    const enviados: unknown[] = [];
+    const page = await abrir('#/ficha', {
+      tolerar: /status of 409/,
+      antes: (p) =>
+        p.route('**/api/delivery', (route) => {
+          const fields = claves.map((key) => ({ key, value: null, missing: true }));
+          if (route.request().method() === 'GET') return route.fulfill({ json: { etag: 'a', fields } });
+          enviados.push(route.request().postDataJSON());
+          return route.fulfill({ status: 409, json: { error: 'x', etag: 'a', current: { etag: 'a', fields } } });
+        }),
+    });
+    await page.getByText('Faltan 13 datos.').waitFor();
+    const campo = page.getByLabel('Nombre de la organización');
+    await campo.fill('Municipalidad Demo');
+    await page.getByRole('button', { name: 'Guardar datos' }).click();
+    await page.getByRole('alert').filter({ hasText: 'lo que escribiste sigue aquí' }).waitFor();
+    expect(enviados).toEqual([{ values: { 'client.organization': 'Municipalidad Demo' } }]);
+    expect(await campo.inputValue()).toBe('Municipalidad Demo');
+  });
+
+  it('deja un documento escrito fuera de la entrega con confirmación y lo vuelve a incluir, también a 375 px', async () => {
+    const page = await abrir('#/mesa', { ancho: 375, alto: 800 });
+    const docs = page.getByRole('region', { name: 'Documentos' });
+    const boton = docs.getByRole('button', { name: 'Dejar Manual de usuario fuera de la entrega' });
+    await boton.focus();
+    await page.keyboard.press('Enter');
+    const confirmar = docs.getByRole('group', { name: /Confirmar que Manual de usuario/ });
+    await confirmar.getByText('Su texto se conserva').waitFor();
+    await confirmar.getByText('Lo cita: Manual técnico.', { exact: false }).waitFor();
+    await confirmar.getByRole('button', { name: 'Dejar fuera' }).click();
+
+    await docs.getByRole('status').filter({ hasText: 'quedó fuera de la entrega' }).waitFor();
+    await expect.poll(() => docs.getByRole('heading', { name: 'Manual de usuario' }).count()).toBe(0);
+    await docs.getByText('Fuera de la entrega (1)').click();
+    await docs.getByRole('button', { name: 'Volver a incluir Manual de usuario' }).click();
+    await docs.getByRole('heading', { name: 'Manual de usuario' }).waitFor();
+    expect(await docs.getByText('Fuera de la entrega (1)').count()).toBe(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  });
+});
+
+describe('interfaz web: qué pasa con lo respondido', () => {
+  it('tras guardar avisa que el agente no lo ha aplicado, ofrece copiar el aviso y no roba el foco a 375 px', async () => {
+    const page = await abrir('#/mesa', { ancho: 375, alto: 800 });
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+    const aviso = page.getByRole('region', { name: 'Para el agente' });
+    const campo = page.getByRole('textbox', { name: 'Escribe el dato que falta' });
+    await campo.fill('Mesa de ayuda');
+    await page.getByRole('button', { name: 'Guardar y seguir' }).click();
+    await aviso.getByRole('status').filter({ hasText: /respuesta.*todavía no .* ha aplicado.*No se le envía nada automáticamente/ }).waitFor();
+    await expect.poll(() => page.evaluate(() => document.activeElement?.outerHTML.slice(0, 120))).toContain('<textarea');
+    const caja = (await campo.boundingBox())!;
+    expect(caja.y + caja.height).toBeLessThanOrEqual((await aviso.boundingBox())!.y);
+
+    await aviso.getByRole('button', { name: 'Copiar aviso para el agente' }).click();
+    const copiado = await page.evaluate(() => navigator.clipboard.readText());
+    expect(copiado).toContain('handover review list --open');
+    expect(copiado).toContain('handover build --all');
+    await aviso.getByRole('button', { name: 'Copiar el encargo completo' }).waitFor();
+  });
+
+  it('con documentos sin escribir y sin decisiones el titular habla de escribir y ofrece completar los datos', async () => {
+    const page = await abrir('#/mesa', {
+      antes: async (p) => {
+        await p.route('**/api/state', async (route) => {
+          const res = await route.fetch();
+          const s = (await res.json()) as StateResponse;
+          for (const f of s.folios) f.content = 'template';
+          await route.fulfill({ response: res, json: s });
+        });
+        await p.route('**/api/delivery', (route) => route.fulfill({ json: { etag: 'a', fields: ['client.organization', 'client.taxId', 'client.address', 'client.representative.name', 'client.representative.role', 'approver.name', 'approver.role', 'provider.name', 'dates.delivery', 'dates.signature', 'product.name', 'product.version', 'codePrefix'].map((key) => ({ key, value: null, missing: true })) } }));
+        await p.route('**/api/inbox', (route) => route.fulfill({ json: { items: [{ id: 'd', owner: 'human', rule: 'delivery-data', document: null, title: 'Datos de la entrega', detail: null, file: 'handover.yaml', line: null, excerpt: null, occurrences: 11 }] } }));
+      },
+    });
+    await h1(page, 'El paquete está creado. Falta escribirlo').waitFor();
+    expect(await page.getByRole('button', { name: /^Escribir/ }).getAttribute('aria-expanded')).toBe('true');
+    await page.getByRole('link', { name: 'completar los datos de la entrega' }).click();
+    await h1(page, 'Datos de la entrega').waitFor();
+  });
+
+  it('un dato opcional se marca «No aplica» y se envía como tal', async () => {
+    const enviados: unknown[] = [];
+    const page = await abrir('#/ficha', {
+      antes: (p) =>
+        p.route('**/api/delivery', (route) => {
+          const claves = ['client.organization', 'client.taxId', 'client.address', 'client.representative.name', 'client.representative.role', 'approver.name', 'approver.role', 'provider.name', 'dates.delivery', 'dates.signature', 'product.name', 'product.version', 'codePrefix'];
+          if (route.request().method() !== 'GET') enviados.push(route.request().postDataJSON());
+          return route.fulfill({ json: { etag: 'a', fields: claves.map((key) => ({ key, value: null, missing: true })) } });
+        }),
+    });
+    await page.getByRole('button', { name: 'No aplica: Identificador fiscal' }).click();
+    await page.getByRole('button', { name: 'La escribe el cliente al firmar: Fecha de firma' }).click();
+    expect(await page.locator('label[for="dat-client-taxId"]').textContent()).toContain('Sin responder');
+    await page.getByRole('button', { name: 'Guardar datos' }).click();
+    await expect.poll(() => enviados).toEqual([{ values: {}, notApplicable: ['client.taxId', 'dates.signature'] }]);
   });
 });
 

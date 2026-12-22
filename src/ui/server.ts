@@ -6,12 +6,16 @@ import type { Locale } from '../config.js';
 import { getStrings } from '../i18n.js';
 import { hasPackageManifest, loadPackage, type LoadedPackage } from '../manifest.js';
 import { kitRoot } from '../sbom-hints.js';
+import { dismissDecisions } from '../review.js';
 import type { ApiError } from './contract.js';
 import { ActionApiError, createActionRunner } from './api/actions.js';
+import { createActivity } from './api/activity.js';
+import { getDeliveryResponse, patchDeliveryResponse } from './api/delivery.js';
 import { getAcceptanceResponse, getTraceabilityResponse, patchCaseResponse, patchObservationResponse, postObservationResponse, type AcceptanceHttpResult } from './api/acceptance.js';
 import { attachmentDisposition, resolvePackageAsset, SVG_CSP_VALUE } from './api/asset.js';
 import { getDataResponse, patchNotesResponse } from './api/data.js';
 import { getDocumentResponse } from './api/document.js';
+import { getDocumentListResponse, patchDocumentResponse } from './api/inclusion.js';
 import { createEventHub, type ChangeArea } from './api/events.js';
 import { buildEvidenceResponse } from './api/evidence.js';
 import { FileApiError, parseFileQuery, readRepoFileSnippet } from './api/file.js';
@@ -368,11 +372,16 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServerH
     },
   });
   if (options.warmChecks && hasPackageManifest(packageDir)) bundleCache.warm();
+  const activity = createActivity(packageDir);
+  const actionStarts = new Map<string, number>();
   const actionRunner = createActionRunner({
     packageDir,
     repoDir,
     ...(options.cliEntry ? { cliEntry: options.cliEntry } : {}),
     onActionState: ({ runId, name, state }) => {
+      // What a build or sync of the interface writes is not somebody else working.
+      if (state === 'started') actionStarts.set(runId, Date.now());
+      else activity.claim(actionStarts.get(runId) ?? Date.now());
       eventsHub.emitAction(runId, name, state);
     },
   });
@@ -401,6 +410,17 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServerH
       }
 
       const { pathname, searchParams } = parsedUrl;
+
+      // What the interface saves is claimed as its own, so it does not count as activity.
+      if (MUTATING_METHODS.has(method) && pathname !== '/api/actions') {
+        // Creating the package copies templates with their old file times: everything there is the interface's.
+        const since = pathname === '/api/setup' ? 0 : Date.now();
+        const end = res.end.bind(res);
+        res.end = ((...args: Parameters<typeof end>) => {
+          if (res.statusCode < 300) activity.claim(since);
+          return end(...args);
+        }) as typeof res.end;
+      }
 
       // Token exchange: GET /?t=<token> -> set HttpOnly SameSite=Strict cookie & redirect to /
       if (method === 'GET' && pathname === '/' && searchParams.has('t')) {
@@ -468,6 +488,68 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServerH
           } catch (err) {
             sendError(res, 400, err instanceof Error ? err.message : String(err));
           }
+          return;
+        }
+
+        if (method === 'GET' && pathname === '/api/activity') {
+          sendJson(res, 200, activity.read(loadFreshPackage(packageDir)));
+          return;
+        }
+
+        const inclusionMatch = /^\/api\/documents\/([^/]+)$/.exec(pathname);
+        if ((pathname === '/api/documents' && method === 'GET') || (inclusionMatch && method === 'PATCH')) {
+          const pkg = loadFreshPackage(packageDir);
+          if (!inclusionMatch) {
+            const list = getDocumentListResponse(pkg);
+            sendJson(res, list.status, list.body, { ETag: `"${list.etag}"` });
+            return;
+          }
+          let id: string;
+          try {
+            id = decodeURIComponent(inclusionMatch[1]);
+          } catch {
+            sendError(res, 400, getStrings(pkg.config.locale).ui.invalidQuery('type'));
+            return;
+          }
+          let payload: unknown;
+          try {
+            payload = await readJsonBody(req, pkg.config.locale);
+          } catch (err) {
+            if (err instanceof BodyError) {
+              sendError(res, err.status, err.message);
+              return;
+            }
+            throw err;
+          }
+          const ifMatch = req.headers['if-match'];
+          const result = patchDocumentResponse({ pkg, id, payload, ifMatchHeader: Array.isArray(ifMatch) ? ifMatch[0] : ifMatch });
+          if (result.status === 200) eventsHub.emitChanged(['state', 'inbox', 'acceptance']);
+          sendJson(res, result.status, result.body, result.etag ? { ETag: `"${result.etag}"` } : undefined);
+          return;
+        }
+
+        if (pathname === '/api/delivery' && method === 'GET') {
+          const result = getDeliveryResponse(loadFreshPackage(packageDir));
+          sendJson(res, result.status, result.body, result.etag ? { ETag: `"${result.etag}"` } : undefined);
+          return;
+        }
+
+        if (pathname === '/api/delivery' && method === 'PATCH') {
+          const pkg = loadFreshPackage(packageDir);
+          let payload: unknown;
+          try {
+            payload = await readJsonBody(req, pkg.config.locale);
+          } catch (err) {
+            if (err instanceof BodyError) {
+              sendError(res, err.status, err.message);
+              return;
+            }
+            throw err;
+          }
+          const ifMatch = req.headers['if-match'];
+          const result = patchDeliveryResponse({ pkg, payload, ifMatchHeader: Array.isArray(ifMatch) ? ifMatch[0] : ifMatch });
+          if (result.status === 200) eventsHub.emitChanged(['state', 'inbox']);
+          sendJson(res, result.status, result.body, result.etag ? { ETag: `"${result.etag}"` } : undefined);
           return;
         }
 
@@ -706,7 +788,15 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServerH
             ifMatchHeader: Array.isArray(ifMatch) ? ifMatch[0] : ifMatch,
           });
           if (result.status === 200) {
-            eventsHub.emitChanged(['findings', 'state', 'inbox']);
+            const view = result.body as { id: string; status: string };
+            if (view.status !== 'open') {
+              try {
+                dismissDecisions(packageDir, view.id, pkg.config.locale);
+              } catch {
+                // An invalid review.yaml is reported by check; the finding was saved.
+              }
+            }
+            eventsHub.emitChanged(['findings', 'review', 'state', 'inbox']);
           }
           sendJson(
             res,

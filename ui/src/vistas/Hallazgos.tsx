@@ -1,15 +1,16 @@
 import { Fragment } from 'preact';
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect } from 'preact/hooks';
 import type { FindingSeverity, FindingStatus, FindingView, ResultSuiteView } from '../../../src/ui/contract';
-import { ApiFailure, getFindings, getResults, patchFinding } from '../api';
+import { getFindings, getResults } from '../api';
+import { useDatos } from '../datos';
 import { corto, duracion, fechaDia, plural } from '../format';
+import { FichaHallazgo, GRAVEDAD } from '../hallazgo';
 import { useLista } from '../lista';
 import { Panel } from '../panel';
 import { useRecurso } from '../recurso';
 import { useRuta } from '../router';
 import { conMarcas, Encabezado, ErrorLectura } from './comunes';
 
-const GRAVEDAD: Record<FindingSeverity, string> = { blocker: 'Bloqueante', high: 'Alta', medium: 'Media', low: 'Baja' };
 const ORDEN_GRAVEDAD: FindingSeverity[] = ['blocker', 'high', 'medium', 'low'];
 const ESTADO: Record<FindingStatus, string> = { open: 'Abierto', fixed: 'Corregido', accepted: 'Aceptado', rejected: 'Rechazado' };
 const ORDEN_ESTADO: FindingStatus[] = ['open', 'fixed', 'accepted', 'rejected'];
@@ -89,107 +90,10 @@ function FilaSuite({ s, attrs }: { s: ResultSuiteView; attrs: AtributosFila }) {
   );
 }
 
-const ETIQUETA_ESTADO: Array<[FindingStatus, string]> = [['open', 'Abierto'], ['fixed', 'Corregido'], ['accepted', 'Aceptado'], ['rejected', 'Rechazado']];
-
-interface Valores {
-  status: FindingStatus;
-  fixCommit: string;
-  note: string;
-}
-
-const valoresDe = (f: FindingView): Valores => ({ status: f.status, fixCommit: f.fixCommit ?? '', note: f.note ?? '' });
-const iguales = (a: Valores, b: Valores): boolean => a.status === b.status && a.fixCommit === b.fixCommit && a.note === b.note;
-
-/** El editor corto de un hallazgo. Si el archivo cambia mientras se edita, lo escrito se conserva y se avisa. */
-function Editor({ f, etag, alGuardar, alRecargar }: { f: FindingView; etag: string | null; alGuardar: () => void; alRecargar: () => void }) {
-  const [valores, setValores] = useState<Valores>(valoresDe(f));
-  const base = useRef<{ valores: Valores; etag: string | null }>({ valores: valoresDe(f), etag });
-  const [guardando, setGuardando] = useState(false);
-  const [aviso, setAviso] = useState<{ tipo: 'ok' | 'error' | 'conflicto'; texto: string } | null>(null);
-
-  // Si el hallazgo cambia afuera y no hay nada escrito, se toma la versión nueva; si hay texto escrito, se conserva.
-  useEffect(() => {
-    const nuevo = valoresDe(f);
-    setValores((actual) => {
-      if (iguales(actual, base.current.valores)) {
-        base.current = { valores: nuevo, etag };
-        return nuevo;
-      }
-      return actual;
-    });
-  }, [f, etag]);
-
-  const cambiado = !iguales(valores, base.current.valores);
-  const poner = (parte: Partial<Valores>): void => {
-    setValores((v) => ({ ...v, ...parte }));
-    setAviso(null);
-  };
-
-  const guardar = async (ev: Event): Promise<void> => {
-    ev.preventDefault();
-    setGuardando(true);
-    setAviso(null);
-    const antes = base.current.valores;
-    const cambios = {
-      ...(valores.status !== antes.status ? { status: valores.status } : {}),
-      ...(valores.fixCommit.trim() !== antes.fixCommit ? { fixCommit: valores.fixCommit.trim() || null } : {}),
-      ...(valores.note !== antes.note ? { note: valores.note.trim() || null } : {}),
-    };
-    try {
-      const r = await patchFinding(f.id, base.current.etag, cambios);
-      base.current = { valores: valoresDe(r.cuerpo), etag: r.etag };
-      setValores(valoresDe(r.cuerpo));
-      setAviso({ tipo: 'ok', texto: 'Cambios guardados en findings.yaml.' });
-      alGuardar();
-    } catch (e) {
-      if (e instanceof ApiFailure && e.status === 409) {
-        setAviso({ tipo: 'conflicto', texto: 'findings.yaml cambió mientras editabas. Lo que escribiste sigue aquí y no se guardó.' });
-      } else {
-        setAviso({ tipo: 'error', texto: e instanceof ApiFailure ? e.message : 'No se guardaron los cambios. Vuelve a intentarlo.' });
-      }
-    } finally {
-      setGuardando(false);
-    }
-  };
-
-  const recargar = (): void => {
-    base.current = { valores: valoresDe(f), etag };
-    setValores(valoresDe(f));
-    setAviso(null);
-    alRecargar();
-  };
-
-  const id = `ed-${f.id}`;
-  return (
-    <form class="editor" onSubmit={guardar}>
-      <label for={`${id}-estado`}>Estado</label>
-      <select id={`${id}-estado`} value={valores.status} onChange={(e) => poner({ status: (e.target as HTMLSelectElement).value as FindingStatus })}>
-        {ETIQUETA_ESTADO.map(([v, t]) => <option key={v} value={v}>{t}</option>)}
-      </select>
-      <label for={`${id}-commit`}>Commit de la corrección</label>
-      <input id={`${id}-commit`} class="mono" value={valores.fixCommit} placeholder="Por ejemplo 4f2a1c9" autocomplete="off" spellcheck={false} onInput={(e) => poner({ fixCommit: (e.target as HTMLInputElement).value })} />
-      <label for={`${id}-nota`}>Nota</label>
-      <textarea id={`${id}-nota`} rows={3} value={valores.note} onInput={(e) => poner({ note: (e.target as HTMLTextAreaElement).value })} />
-      <button class="boton" type="submit" disabled={guardando || !cambiado}>{guardando ? 'Guardando' : 'Guardar cambios'}</button>
-      {aviso && (
-        <div class={`ayuda aviso-${aviso.tipo === 'ok' ? 'ok' : 'error'}`} role={aviso.tipo === 'ok' ? 'status' : 'alert'}>
-          <p>{aviso.texto}</p>
-          {aviso.tipo === 'conflicto' && <button class="enlace" type="button" onClick={recargar}>Cargar la versión actual y descartar mis cambios</button>}
-        </div>
-      )}
-    </form>
-  );
-}
-
 function NotaHallazgo({ f, etag, alGuardar, alRecargar }: { f: FindingView; etag: string | null; alGuardar: () => void; alRecargar: () => void }) {
   return (
     <div class="detalle">
-      <p><span class={`gravedad g-${f.severity}`}>{GRAVEDAD[f.severity]}</span></p>
-      <h2>{f.id} {conMarcas(f.title)}</h2>
-      {f.description ? <p class="texto-margen">{conMarcas(f.description)}</p> : <p class="texto-margen apagado">Este hallazgo no tiene descripción en findings.yaml.</p>}
-      {f.note && <p class="texto-margen"><strong>Nota.</strong> {conMarcas(f.note)}</p>}
-      <p class="ayuda verif">{f.verified ? `Verificado el ${fechaDia(f.verified.date)}, ${f.verified.method}.` : 'Sin verificación registrada.'}</p>
-      <Editor key={f.id} f={f} etag={etag} alGuardar={alGuardar} alRecargar={alRecargar} />
+      <FichaHallazgo key={f.id} f={f} etag={etag} alGuardar={alGuardar} alRecargar={alRecargar} />
     </div>
   );
 }
@@ -229,6 +133,11 @@ function NotaSuite({ s }: { s: ResultSuiteView }) {
 export function Hallazgos() {
   const hallazgos = useRecurso(getFindings, ['findings']);
   const resultados = useRecurso(getResults, ['results']);
+  const datos = useDatos();
+  const guardado = (): void => {
+    hallazgos.recargar();
+    datos.recargar();
+  };
   const lista = ordenarHallazgos(hallazgos.datos?.findings ?? []);
   const suites = resultados.datos?.suites ?? [];
   const claves = [...lista.map((f) => `h:${f.id}`), ...suites.map((s) => `s:${s.name}`)];
@@ -245,7 +154,7 @@ export function Hallazgos() {
   const hallazgoActual = lista.find((f) => `h:${f.id}` === sel.elegido) ?? null;
   const suiteActual = suites.find((s) => `s:${s.name}` === sel.elegido) ?? null;
   const nota = hallazgoActual
-    ? <NotaHallazgo f={hallazgoActual} etag={etag} alGuardar={hallazgos.recargar} alRecargar={hallazgos.recargar} />
+    ? <NotaHallazgo f={hallazgoActual} etag={etag} alGuardar={guardado} alRecargar={guardado} />
     : suiteActual ? <NotaSuite s={suiteActual} /> : null;
 
   const reintentar = (): void => {
@@ -274,7 +183,7 @@ export function Hallazgos() {
                   {lista.map((f) => (
                     <Fragment key={f.id}>
                       <FilaHallazgo f={f} attrs={sel.fila(`h:${f.id}`)} />
-                      {sel.angosto && sel.elegido === `h:${f.id}` && <li role="none" class="detalle-en-fila"><NotaHallazgo f={f} etag={etag} alGuardar={hallazgos.recargar} alRecargar={hallazgos.recargar} /></li>}
+                      {sel.angosto && sel.elegido === `h:${f.id}` && <li role="none" class="detalle-en-fila"><NotaHallazgo f={f} etag={etag} alGuardar={guardado} alRecargar={guardado} /></li>}
                     </Fragment>
                   ))}
                 </ul>

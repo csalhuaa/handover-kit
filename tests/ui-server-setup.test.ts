@@ -454,3 +454,12 @@ describe('handover ui setup screen', () => {
     expect(errors.join('\n')).toContain('handover.yaml');
   }, 20_000);
 });
+
+describe('handover ui activity after creating the package', () => {
+  it('does not take the files the interface has just written for the agent working', async () => {
+    const { repoDir, packageDir } = createBareRepo();
+    const srv = await boot(packageDir, repoDir);
+    expect((await create(srv)).status).toBe(201);
+    expect(JSON.parse((await request(srv, '/api/activity')).body)).toMatchObject({ at: null, changes: [] });
+  });
+});

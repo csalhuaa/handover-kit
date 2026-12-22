@@ -3,6 +3,8 @@ import { compilar } from './acciones';
 import { BotonAccion } from './consola';
 import { useDatos } from './datos';
 import { situacion } from './folios';
+import { hace } from './format';
+import { cuentaTuya } from './tuyo';
 import { Icono, type NombreIcono } from './iconos';
 import { MOVIL, useMedia } from './lista';
 import { useAncho } from './panel';
@@ -22,7 +24,7 @@ export const SECCIONES: Array<{ vista: Vista; nombre: string; icono: NombreIcono
 
 
 export function Lateral({ vista, alBuscar }: { vista: Vista; alBuscar: () => void }) {
-  const { state, items } = useDatos();
+  const { state, items, actividad, trabajando } = useDatos();
   const { params } = useRuta();
   const movil = useMedia(MOVIL);
   const [plegada, setPlegada] = usePreferencia('lateral.plegada', false);
@@ -33,7 +35,7 @@ export function Lateral({ vista, alBuscar }: { vista: Vista; alBuscar: () => voi
   const mini = !movil && plegada;
   const de = (doc: string, owner: 'human' | 'agent'): number => items.filter((i) => i.document === doc && i.owner === owner && !i.reviewId).length;
   const herramientas = useContext(HerramientasCtx);
-  const cuentas: Partial<Record<Vista, number>> = { bandeja: items.filter((i) => i.owner === 'human' && !i.reviewId).length, hallazgos: state?.counts.findingsOpen, herramientas: faltanNecesarias(herramientas.datos) };
+  const cuentas: Partial<Record<Vista, number>> = { bandeja: cuentaTuya(items).total, hallazgos: state?.counts.findingsOpen, herramientas: faltanNecesarias(herramientas.datos) };
 
   const sistemaOscuro = useMedia('(prefers-color-scheme: dark)');
   const oscuro = tema === 'sistema' ? sistemaOscuro : tema === 'oscuro';
@@ -101,6 +103,9 @@ export function Lateral({ vista, alBuscar }: { vista: Vista; alBuscar: () => voi
           </nav>
         )}
       </div>
+      {!mini && trabajando && actividad?.at && (
+        <p class="lat-actividad" title={`Cambió: ${actividad.changes.join(', ')}. Se deduce de los archivos.`}>El paquete cambió {hace(actividad.at)}</p>
+      )}
       <div class="lat-pie">
         {!mini && <BotonAccion accion={compilar(null)} icono="compilar" clase="boton sec" />}
         <button class="solo-icono" type="button" aria-label={otroTema} title={otroTema} onClick={cambiarTema}><Icono n="tema" /></button>

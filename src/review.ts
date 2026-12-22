@@ -29,6 +29,7 @@ export const reviewTargetSchema = z
     sha256: z.string().nullable(),
     lineEnd: z.number().int().min(1).nullable().optional(),
     quote: z.string().trim().max(500).nullable().optional(),
+    finding: z.string().regex(/^H-\d{3,}$/).nullable().optional(),
   })
   .superRefine((val, ctx) => {
     if (val.lineEnd !== undefined && val.lineEnd !== null) {
@@ -58,6 +59,7 @@ export const reviewItemSchema = z.object({
   createdAt: z.string().min(1),
   resolvedAt: z.string().nullable(),
   resolution: z.string().nullable(),
+  decision: z.enum(['agent', 'person']).optional(),
 });
 
 export const reviewFileSchema = z.object({
@@ -70,6 +72,7 @@ export const newReviewRequestSchema = z.object({
   prompt: z.string().trim().min(1),
   reply: z.string().optional(),
   inboxId: z.string().optional(),
+  decision: z.enum(['agent', 'person']).optional(),
 });
 
 export const patchReviewRequestSchema = z.object({
@@ -482,13 +485,18 @@ export function addReviewItem(options: {
         ? { lineEnd: request.target.lineEnd }
         : {}),
       ...(trimmedQuote ? { quote: trimmedQuote } : {}),
+      ...(request.target.finding ? { finding: request.target.finding } : {}),
     },
     prompt: request.prompt,
     reply: request.reply !== undefined ? request.reply : null,
     createdAt: new Date().toISOString(),
     resolvedAt: null,
     resolution: null,
+    ...(request.decision ? { decision: request.decision } : {}),
   };
+
+  // A new decision replaces the earlier one.
+  if (request.target.finding) dismissInDoc(doc, items, request.target.finding);
 
   if (!isMap(doc.contents)) {
     doc.contents = new YAMLMap();
@@ -507,6 +515,23 @@ export function addReviewItem(options: {
     outdated: isReviewItemOutdated(newItem, pkgDir, locale, repoDir),
   };
   return { item: itemWithFlag, etag };
+}
+
+function dismissInDoc(doc: YAML.Document, items: ReviewItem[], findingId: string): number {
+  let count = 0;
+  items.forEach((item, idx) => {
+    if (item.status !== 'open' || item.target.finding !== findingId) return;
+    doc.setIn(['items', idx, 'status'], 'dismissed');
+    count += 1;
+  });
+  return count;
+}
+
+/** Closes the open decisions about a finding that was settled in findings.yaml. */
+export function dismissDecisions(pkgDir: string, findingId: string, locale: Locale): void {
+  const { raw } = readRawReview(pkgDir);
+  const { doc, items } = parseReviewDoc(raw, locale);
+  if (dismissInDoc(doc, items, findingId) > 0) writeDocAtomic(reviewFilePath(pkgDir), doc);
 }
 
 export function updateReviewItem(options: {

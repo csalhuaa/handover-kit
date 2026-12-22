@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { InboxItem, KitInfo, ReviewItem, SetupResponse, StateResponse } from '../src/ui/contract.js';
-import { textoEncargo } from '../ui/src/encargo';
+import type { FindingsResponse, InboxItem, KitInfo, ReviewItem, SetupResponse, StateResponse } from '../src/ui/contract.js';
+import { sinAplicar, textoAviso, textoEncargo } from '../ui/src/encargo';
 
 const state = { product: { name: 'Demo', version: '1.0' }, folios: [] } as unknown as StateResponse;
 const item = (rule: string, title: string): InboxItem => ({ id: rule, rule, title, owner: 'agent', file: null, line: null }) as unknown as InboxItem;
@@ -44,5 +44,50 @@ describe('agent brief', () => {
     expect(text).toContain(`"${command} extract schema" en docs/handover`);
     expect(text).toContain(`donde las skills o las guías escriban \`handover\`, ejecuta \`${command}\``);
     expect(text).not.toMatch(/`handover (doctor|review|build|check|guide)/);
+  });
+});
+
+describe('agent brief and decisions about findings', () => {
+  const finding = (id: string, status = 'open') => ({ id, title: `Título de ${id}`, status, severity: 'blocker' });
+  const note = (id: string, about: string, decision: 'agent' | 'person', reply: string | null = null) =>
+    ({ id, status: 'open', decision, reply, target: { finding: about } }) as unknown as ReviewItem;
+  const hallazgos = { etag: 'x', findings: [finding('H-001'), finding('H-002'), finding('H-003'), finding('H-004', 'fixed')] } as unknown as FindingsResponse;
+  const decisions = [note('R-0001', 'H-001', 'agent', 'Con pruebas'), note('R-0002', 'H-002', 'person'), note('R-0004', 'H-004', 'agent')];
+
+  it('lists only the open findings the person approved, with the steps to fix them', () => {
+    const text = textoEncargo({ state, items: [item('review-open', '1 respuesta abierta')], notas: decisions, hallazgos, setup: setup(installed) });
+    expect(text).toContain('H-001 (R-0001): Título de H-001. Mi comentario: Con pruebas');
+    for (const id of ['H-002', 'H-003', 'H-004']) expect(text).not.toContain(id);
+    expect(text).toContain('sin hacer push');
+    expect(text).toContain('`handover set-commit`');
+    expect(text).not.toContain('nota abierta');
+    expect(text).not.toContain('1 respuesta abierta');
+  });
+
+  it('always says that the person may only be looking at the interface', () => {
+    const text = textoEncargo({ state, items: [], notas: [], setup: setup(installed) });
+    expect(text).toContain('Puede que solo esté mirando la interfaz');
+    expect(text).not.toContain('Corrige en el código del producto');
+  });
+});
+
+describe('notice of what the agent has not applied', () => {
+  const hallazgos = { etag: 'x', findings: [{ id: 'H-001', title: 'Título', status: 'open', severity: 'blocker' }] } as unknown as FindingsResponse;
+  const nota = (kind: string, extra: object = {}) => ({ id: `R-${kind}`, kind, status: 'open', target: {}, reply: null, ...extra }) as unknown as ReviewItem;
+  const decision = (who: 'agent' | 'person') => nota('edit-request', { decision: who, target: { finding: 'H-001' } });
+  const frase = (...notas: ReviewItem[]) => sinAplicar({ notas, hallazgos })?.frase;
+
+  it('counts answers, comments and approved corrections, not what the person fixes or what is closed', () => {
+    expect(frase(nota('answer'), nota('answer'), nota('answer'))).toBe('3 respuestas guardadas. El agente todavía no las ha aplicado.');
+    expect(frase(nota('comment'))).toBe('1 comentario guardado. El agente todavía no lo ha aplicado.');
+    expect(frase(nota('answer'), nota('comment'), decision('agent'))).toBe('1 respuesta, 1 comentario y 1 corrección aprobada guardados. El agente todavía no los ha aplicado.');
+    expect(frase(decision('person'), nota('answer', { status: 'resolved' }))).toBeUndefined();
+  });
+
+  it('gives a self-sufficient text for the open conversation, with the product-code rules', () => {
+    const text = textoAviso({ state, items: [], notas: [nota('answer'), decision('agent')], hallazgos, setup: setup(missing) });
+    const command = 'node "C:/Mis cosas/kit/dist/cli.js"';
+    for (const part of [`${command} review list --open`, `${command} review resolve`, `${command} build --all`, `${command} check`, 'H-001', 'sin hacer push', 'docs/handover']) expect(text).toContain(part);
+    expect(textoAviso({ state, items: [], notas: [decision('person')], hallazgos, setup: setup(installed) })).toBe('');
   });
 });

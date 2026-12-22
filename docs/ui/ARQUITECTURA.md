@@ -20,7 +20,7 @@ Sin paquete, el servidor arranca igual en **modo inicio**: solo responden `/api/
 - **Cabeceras:** se valida `Host` (`127.0.0.1:<puerto>` o `localhost:<puerto>`) contra el *DNS rebinding*, y `Origin` en todo POST/PUT. CSP `default-src 'self'`, sin scripts externos.
 - **Rutas:** toda lectura de archivos se resuelve dentro del repositorio. Se rechazan `..`, rutas absolutas ajenas y enlaces que salgan. Nunca se sirven `.env*` reales, `*.pem`, `*.key` ni `id_*`.
 - **Secretos:** nunca se muestra el valor de una variable de entorno, solo si está definida. Las salidas de los comandos pasan por la redacción del kit.
-- **Escrituras:** solo en `handover.yaml`, `findings.yaml`, `notes/*.yaml` y `review.yaml`. Usan la API de documentos de `yaml`, que conserva los comentarios, y escriben en un archivo temporal que luego se renombra. La concurrencia es optimista: cada GET devuelve un `etag` (sha256 del archivo) y la escritura exige `If-Match`; si no coincide, responde 409 con el contenido actual.
+- **Escrituras:** solo en `handover.yaml` (la interfaz, únicamente los campos permitidos de `delivery`), `findings.yaml`, `notes/*.yaml` y `review.yaml`. Usan la API de documentos de `yaml`, que conserva los comentarios, y escriben en un archivo temporal que luego se renombra. La concurrencia es optimista: cada GET devuelve un `etag` (sha256 del archivo) y la escritura exige `If-Match`; si no coincide, responde 409 con el contenido actual.
 - **Acciones:** lista permitida (`sync`, `build <tipo>`, `check`, `lint`, `diagrams`, `extract facts` y `new <tipo>`), ejecutadas con `runTracked`/`spawn` y argumentos en arreglo, nunca por la shell. Una sola acción a la vez por paquete.
 
 ## API
@@ -39,7 +39,11 @@ Todas las respuestas son JSON. Los tipos están en `src/ui/contract.ts`, compart
 | `GET /api/file?path=&line=&context=3` | Fragmento del archivo con su número de línea (dentro del repositorio, con las restricciones de arriba) |
 | `POST /api/review` | Agrega un elemento a `review.yaml`: respuesta, comentario o pedido de cambio |
 | `PATCH /api/review/:id` | Cambia el estado de un elemento (`open`, `resolved`, `dismissed`) |
-| `GET /api/findings` · `PATCH /api/findings/:id` | Hallazgos y su edición (valida `fix.commit` como hoy lo hace el kit) |
+| `GET /api/findings` · `PATCH /api/findings/:id` | Hallazgos y su edición (valida `fix.commit` como hoy lo hace el kit). Al dejar de estar `open`, se descartan las decisiones abiertas sobre él |
+| `GET /api/delivery` · `PATCH /api/delivery` | Datos de la entrega: lista cerrada de campos bajo `delivery` (cliente, aprobador, proveedor, fechas, producto y siglas). `If-Match` con el etag de `handover.yaml`; reescribe solo cada valor y conserva comentarios. Vacío devuelve el marcador de la plantilla |
+| `PATCH /api/delivery` con `notApplicable` | Quita la clave de un dato opcional cortando sus líneas; las variables ausentes se redactan sin rótulos sueltos y la fecha de firma queda como línea en blanco |
+| `GET /api/documents` · `PATCH /api/documents/:tipo` | Documentos dentro y fuera de la entrega (`included`), con quién los cita; el cambio exige `If-Match` con el sha256 de handover.yaml y edita solo esa entrada |
+| `GET /api/activity` | Archivos del paquete cambiados en los últimos 10 minutos que no escribió la interfaz (por fecha de modificación). Es una inferencia, no una conexión con el agente |
 | `GET /api/results` | Resultados de pruebas con procedencia (`runner`, `commit`, `dirty`) |
 | `GET /api/evidence` | Capturas y diagramas con vigencia, recetas faltantes y huérfanas, dónde se usa cada uno (`usedIn`) y la fuente de los diagramas |
 | `GET /api/data/:kind?q=&page=` | `dependencies`, `schema`, `api` o `facts`, paginado |
@@ -49,7 +53,7 @@ Todas las respuestas son JSON. Los tipos están en `src/ui/contract.ts`, compart
 
 ### Quién resuelve cada pendiente
 
-- **`human`:** marcadores `[por confirmar]`, `TBD` y `TODO`, campos de ejemplo del manifiesto, dependencias sin licencia (`NOASSERTION`) o sin propósito, tablas y endpoints sin describir, y hechos inciertos (`facts-uncertain`).
+- **`human`:** marcadores `[por confirmar]`, `TBD` y `TODO`, campos de ejemplo del manifiesto (los que cubre el formulario son un solo pendiente, «Datos de la entrega»), hallazgos bloqueantes por decidir, dependencias sin licencia (`NOASSERTION`) o sin propósito, tablas y endpoints sin describir, y hechos inciertos (`facts-uncertain`).
 - **`agent`:** avisos de lint sobre el contenido (procedimientos incompletos, imágenes sin receta, referencias rotas), pedidos de cambio y comentarios abiertos en `review.yaml`.
 - **`kit`:** avisos de `check` que tienen un comando `fix` (documento o PDF desactualizado, diagramas viejos, datos de otro commit). Se ofrecen como botón.
 
@@ -70,6 +74,7 @@ items:
     resolution: null        # lo llena el agente: qué cambió (archivo, commit)
 ```
 
+- **Decisiones sobre hallazgos:** un elemento con `target.finding: H-001`, `file: findings.yaml`, `line: null` y `decision: agent` (la persona aprobó que el agente lo corrija en el código) o `decision: person` (lo corrige ella). `prompt` es el título y `reply`, el comentario. Una decisión nueva descarta la anterior. «Entregar así» y «No es un problema» no crean elemento: cambian `status` y `note` en `findings.yaml`. Solo las decisiones `agent` de hallazgos abiertos cuentan en `review-open`. Los `review.yaml` anteriores siguen siendo válidos.
 - **Aviso de desactualización:** si el `sha256` del fragmento ya no coincide con el archivo, la interfaz lo marca como «el texto cambió desde la anotación».
 - **Lectura por el agente:** el agente lo consulta con `handover review list --open`, aplica los cambios y los cierra con `handover review resolve R-0001 --note "…"`. Las skills lo indican antes de editar.
 - **Revisión de la entrega:** `check` avisa de las respuestas abiertas sin aplicar (`review-open`).

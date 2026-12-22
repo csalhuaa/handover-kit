@@ -52,6 +52,7 @@ export { defaultPackageDir };
 import { buildInitManifest, detectDeploymentVariant, detectRepoFacts, type GitProbe } from './init-detect.js';
 import {
   addDocumentToManifest,
+  setDocumentIncluded,
   hasPackageManifest,
   buildManifestYamlFromLegacy,
   DEFAULT_MANIFEST_YAML,
@@ -769,6 +770,12 @@ export async function runNew(args: string[], deps: CliDeps = {}): Promise<number
   const pkgCli = getStrings(pkg.config.locale).cli;
   // Folder / variable key: the built-in type, or the id of a custom document.
   const key = isCustom ? customFields.id! : type;
+  // A document that was left out comes back as it was.
+  if (pkg.excluded.some((d) => d.type === key)) {
+    setDocumentIncluded(pkg.configPath, key, true);
+    io.log(pkgCli.documentIncluded(key));
+    return 0;
+  }
   if (isCustom) {
     if (pkg.documents.some((d) => d.type === key)) {
       io.error(pkgCli.newCustomIdExists(key));
@@ -832,6 +839,36 @@ export async function runNew(args: string[], deps: CliDeps = {}): Promise<number
   }
 
   io.log(pkgCli.newDone(key, created, skipped));
+  return 0;
+}
+
+/** Why a command cannot work on a document: it is not listed, or it was left out of the delivery. */
+function notInDelivery(pkg: LoadedPackage, type: string): string {
+  const cli = getStrings(pkg.config.locale).cli;
+  if (pkg.excluded.some((d) => d.type === type)) return `${cli.documentAlready(type, false)} → handover include ${type}`;
+  return cli.docNotInManifest(type, pkg.documents.map((d) => d.type));
+}
+
+/** `handover exclude <tipo>` / `handover include <tipo>`: the document leaves the delivery or comes back; its files stay. */
+export async function runInclusion(command: 'exclude' | 'include', args: string[], deps: CliDeps = {}): Promise<number> {
+  const io = deps.io ?? DEFAULT_IO;
+  const rest = [...args];
+  const at = rest.indexOf('--dir');
+  const dir = at >= 0 ? rest.splice(at, 2)[1] : defaultPackageDir();
+  const [key, ...extra] = rest;
+  if (!key || !dir || extra.length > 0 || key.startsWith('-')) {
+    io.error(getStrings('es').cli.usage);
+    return 1;
+  }
+  const pkg = loadPackage(path.resolve(dir));
+  const cli = getStrings(pkg.config.locale).cli;
+  const include = command === 'include';
+  const result = pkg.mode === 'manifest' ? setDocumentIncluded(pkg.configPath, key, include) : 'unknown';
+  if (result === 'unknown') {
+    io.error(cli.documentUnknown(key, [...pkg.documents, ...pkg.excluded].map((d) => d.type)));
+    return 1;
+  }
+  io.log(result === 'unchanged' ? cli.documentAlready(key, include) : include ? cli.documentIncluded(key) : cli.documentExcluded(key));
   return 0;
 }
 
@@ -967,7 +1004,7 @@ function selectDocumentsForBuild(
   if (type) {
     const found = pkg.documents.find((d) => d.type === type);
     if (!found) {
-      io.error(cli.docNotInManifest(type, pkg.documents.map((d) => d.type)));
+      io.error(notInDelivery(pkg, type));
       return null;
     }
     return [found];
@@ -1069,7 +1106,7 @@ export async function runLint(args: string[], deps: CliDeps = {}): Promise<numbe
   if (type) {
     const found = pkg.documents.find((d) => d.type === type);
     if (!found) {
-      io.error(cli.docNotInManifest(type, pkg.documents.map((d) => d.type)));
+      io.error(notInDelivery(pkg, type));
       return 1;
     }
     targets = [found];
@@ -1341,7 +1378,7 @@ export async function runDiagrams(args: string[], deps: CliDeps = {}): Promise<n
   const display = (abs: string) => path.relative(pkg.dir, abs).replace(/\\/g, '/');
 
   if (onlyType !== undefined && !pkg.documents.some((x) => x.type === onlyType)) {
-    io.error(getStrings(pkg.config.locale).cli.docNotInManifest(onlyType, pkg.documents.map((x) => x.type)));
+    io.error(notInDelivery(pkg, onlyType));
     return 1;
   }
 
@@ -1448,7 +1485,7 @@ export async function runRecaptureCommand(args: string[], deps: CliDeps = {}): P
   } else {
     const found = pkg.documents.find((d) => d.type === docType);
     if (!found) {
-      io.error(cli.docNotInManifest(docType, pkg.documents.map((d) => d.type)));
+      io.error(notInDelivery(pkg, docType));
       return 1;
     }
     docDir = found.dir;
@@ -2255,7 +2292,7 @@ export async function runCheck(args: string[], deps: CliDeps = {}): Promise<numb
     if (type) {
       const found = pkg.documents.find((d) => d.type === type);
       if (!found) {
-        io.error(cli.docNotInManifest(type, pkg.documents.map((d) => d.type)));
+        io.error(notInDelivery(pkg, type));
         return 1;
       }
       targets = [found];
@@ -2668,7 +2705,8 @@ export async function runReview(args: string[], deps: CliDeps = {}): Promise<num
 
   if (parsed.sub === 'list') {
     const loaded = loadReviewFile(pkg.dir, locale, repoDir);
-    const items = parsed.open ? loaded.items.filter((i) => i.status === 'open') : loaded.items;
+    const outside = new Set(pkg.excluded.map((d) => d.type));
+    const items = parsed.open ? loaded.items.filter((i) => i.status === 'open' && !(i.target.document && outside.has(i.target.document))) : loaded.items;
     if (parsed.json) {
       io.log(JSON.stringify({ items, etag: loaded.etag }, null, 2));
       return 0;
@@ -2685,7 +2723,7 @@ export async function runReview(args: string[], deps: CliDeps = {}): Promise<num
             : `:${item.target.line}`
           : '';
       const loc = item.target.file
-        ? `${item.target.file}${lineRange}`
+        ? `${item.target.file}${lineRange}${item.target.finding ? ` ${item.target.finding}` : ''}`
         : (item.target.document ?? '-');
       const outdatedTag = item.outdated ? ` [${rStrings.outdated}]` : '';
       io.log(`${item.id} [${item.status}] (${item.kind}) ${loc}${outdatedTag}`);
@@ -2695,6 +2733,7 @@ export async function runReview(args: string[], deps: CliDeps = {}): Promise<num
         io.log(`  "${shown}"`);
       }
       io.log(`  ${item.prompt}`);
+      if (item.decision) io.log(`  ${rStrings.decisions[item.decision]}`);
       if (item.reply) io.log(`  -> ${item.reply}`);
       if (item.resolution) io.log(`  resolution: ${item.resolution}`);
     }
@@ -2801,6 +2840,9 @@ export async function runCli(argv: string[], deps: CliDeps = {}): Promise<number
         return await runDoctor(rest, deps);
       case 'new':
         return await runNew(rest, deps);
+      case 'exclude':
+      case 'include':
+        return await runInclusion(command, rest, deps);
       case 'migrate':
         return await runMigrate(rest, deps);
       case 'lint':

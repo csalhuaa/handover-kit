@@ -7,13 +7,14 @@ import { Encargo } from '../encargo';
 import { useLista } from '../lista';
 import { Panel } from '../panel';
 import { DetallePendiente } from '../pendientes';
-import { tituloPendiente } from '../format';
+import { plural, tituloPendiente } from '../format';
 import { irA, useRuta } from '../router';
+import { cuentaTuya } from '../tuyo';
 import { conMarcas, Encabezado, ErrorLectura } from './comunes';
 
 const SIN_DOC = '_sin';
 const DUENOS: Array<{ id: Owner; nombre: string; explica: string; vacio: string }> = [
-  { id: 'human', nombre: 'Tuyos', explica: 'Datos que solo tú conoces. Respóndelos aquí y el agente los lleva a los documentos.', vacio: 'No tienes nada por responder.' },
+  { id: 'human', nombre: 'Tuyos', explica: 'Decisiones y datos que solo tú puedes dar. Se guardan en el paquete y el agente los lleva a los documentos.', vacio: 'No tienes nada por responder.' },
   { id: 'agent', nombre: 'Del agente', explica: 'Texto por completar o corregir. Copia el encargo y pégalo en tu agente.', vacio: 'El agente no tiene correcciones pendientes.' },
   { id: 'kit', nombre: 'Del kit', explica: 'Pasos mecánicos que se corren desde aquí.', vacio: 'No hay pasos mecánicos pendientes.' },
 ];
@@ -62,7 +63,7 @@ export function Bandeja() {
             <div class="pestanas" role="group" aria-label="Responsable">
               {DUENOS.map((d) => (
                 <button key={d.id} type="button" aria-pressed={dueno === d.id} onClick={() => filtrar(d.id, doc)}>
-                  {d.nombre} <span class="cuenta">{items.filter((i) => i.owner === d.id && !i.reviewId && enDoc(i)).length}</span>
+                  {d.nombre} <span class="cuenta">{d.id === 'human' ? cuentaTuya(items.filter(enDoc)).total : items.filter((i) => i.owner === d.id && !i.reviewId && enDoc(i)).length}</span>
                 </button>
               ))}
             </div>
@@ -90,7 +91,7 @@ export function Bandeja() {
                   <Fragment key={it.id}>
                     <li class={`fila ${it.reviewId ? 'contestada' : ''}`} {...sel.fila(it.id)}>
                       <span class="titulo">{conMarcas(tituloPendiente(it))}</span>
-                      <span class="cuantos">{it.reviewId ? 'Respondida' : it.occurrences > 1 ? `${it.occurrences} menciones` : it.line ? `línea ${it.line}` : ''}</span>
+                      <span class="cuantos">{it.reviewId ? 'Respondida' : it.rule === 'delivery-data' ? plural(it.occurrences, 'dato', 'datos') : it.finding ? (it.decision === 'person' ? 'Lo corriges tú' : it.decision === 'agent' ? 'Aprobado' : 'Por decidir') : it.occurrences > 1 ? `${it.occurrences} menciones` : it.line ? `línea ${it.line}` : ''}</span>
                     </li>
                     {sel.angosto && actual?.id === it.id && <li role="none" class="detalle-en-fila">{detalle}</li>}
                   </Fragment>

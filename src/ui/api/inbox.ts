@@ -9,6 +9,7 @@ import { isMarkerCode, MARKER_CODES } from '../../manual/lint.js';
 import type { LoadedPackage } from '../../manifest.js';
 import { findMarkers, sameQuestion } from '../../markers.js';
 import type { InboxItem, InboxResponse, KitAction, Owner, ReviewItem } from '../contract.js';
+import { DELIVERY_KEYS } from './delivery.js';
 import { isDeniedSecretPath } from './file.js';
 
 const MAX_TITLE_LEN = 90;
@@ -113,6 +114,10 @@ function parseKitAction(
       : { name: 'build', args: ['--all'], label: labels.buildAll };
   }
   return undefined;
+}
+
+function isDeliveryKey(field: string | undefined): boolean {
+  return !!field && DELIVERY_KEYS.some((key) => `delivery.${key}` === field);
 }
 
 function classifyOwner(issue: CheckIssue, action: KitAction | undefined): Owner {
@@ -353,7 +358,65 @@ export function buildInboxFromCheck(
     return finalId;
   };
 
+  // Every unfilled field the delivery form covers is one item: "Datos de la entrega".
+  const isDeliveryData = (i: CheckIssue): boolean => i.code === 'manifest-placeholder' && isDeliveryKey(i.field);
+  const deliveryData = checkResult.issues.filter(isDeliveryData);
+  if (deliveryData.length > 0) {
+    items.push({
+      id: reserveUniqueId(stableId('human', 'delivery-data', pkg.configFile, ''), ''),
+      owner: 'human',
+      rule: 'delivery-data',
+      document: null,
+      title: uiStrings.deliveryData.title,
+      detail: uiStrings.deliveryData.missing(deliveryData.length),
+      file: pkg.configFile,
+      line: null,
+      excerpt: null,
+      occurrences: deliveryData.length,
+    });
+  }
+  // The delivered commit is fixed at the end with `handover set-commit`, and check already says so.
+  const commitReported = checkResult.issues.some((i) => i.code === 'source-commit-not-found' || i.code === 'source-commit-missing');
+
   for (const issue of checkResult.issues) {
+    if (isDeliveryData(issue) || (commitReported && issue.field === 'delivery.source.commit')) continue;
+    if (issue.code === 'manifest-placeholder') {
+      const commit = issue.field === 'delivery.source.commit';
+      const placeholder = extractMarkerToken(issue.message)?.replace(/^<|>$/g, '') ?? '';
+      const title = commit ? uiStrings.deliveryData.commit : uiStrings.deliveryData.other(placeholder);
+      const relFile = issue.file ?? pkg.configFile;
+      items.push({
+        id: reserveUniqueId(stableId(commit ? 'agent' : 'human', issue.code, relFile, issue.field ?? title), `${issue.line ?? ''}`),
+        owner: commit ? 'agent' : 'human',
+        rule: issue.code,
+        document: null,
+        title,
+        detail: null,
+        file: relFile,
+        line: issue.line ?? null,
+        excerpt: readExcerpt(pkg.dir, relFile, issue.line ?? null, fileCache),
+        occurrences: 1,
+      });
+      continue;
+    }
+    if (issue.finding) {
+      const relFile = issue.file ?? null;
+      const title = `${issue.finding.id}: ${issue.finding.title}`;
+      items.push({
+        id: reserveUniqueId(stableId('human', issue.code, relFile, issue.finding.id), ''),
+        owner: 'human',
+        rule: issue.code,
+        document: null,
+        title,
+        detail: null,
+        file: relFile,
+        line: issue.line ?? null,
+        excerpt: null,
+        occurrences: 1,
+        finding: issue.finding.id,
+      });
+      continue;
+    }
     const action = parseKitAction(issue, locale, docTypes);
     const owner = classifyOwner(issue, action);
     const relFile = issue.file ? issue.file.replace(/\\/g, '/') : null;
@@ -410,7 +473,8 @@ export function buildInboxFromCheck(
       continue;
     }
 
-    const { title, detail } = splitLongMessage(issue, cleanMessage, locale);
+    const split = splitLongMessage(issue, cleanMessage, locale);
+    const { title, detail } = issue.code === 'source-commit-missing' ? { title: uiStrings.deliveryData.commit, detail: null } : split;
     const id = reserveUniqueId(stableId(owner, issue.code, relFile, title), `${line ?? ''}`);
     const item: InboxItem = {
       id,

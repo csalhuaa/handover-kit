@@ -2,6 +2,7 @@ import type { ComponentChildren } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { FolioInfo, InboxItem, StateResponse } from '../../../src/ui/contract';
 import { compilar, lanzar, useEjecucion } from '../acciones';
+import { TarjetaActividad } from '../actividad';
 import { descarga, getAcceptance, getSetup } from '../api';
 import { banderasDeTapa, NOMBRE_BANDERA, type BanderaTapa } from '../banderas';
 import { BotonAccion } from '../consola';
@@ -10,11 +11,14 @@ import { Encargo, trabajoAgente } from '../encargo';
 import { ESTADO_DOC, situacion } from '../folios';
 import { corto, fechaBuild, hace, plural } from '../format';
 import { CampoNota } from '../globo';
+import { FichaHallazgo } from '../hallazgo';
+import { DejarFuera, FueraDeLaEntrega } from '../inclusion';
 import { Icono } from '../iconos';
 import { Tapa } from '../pdf';
 import { RAPIDAS, responder } from '../pendientes';
 import { useRecurso } from '../recurso';
 import { irA } from '../router';
+import { cuentaTuya } from '../tuyo';
 import { conMarcas, ErrorLectura } from './comunes';
 
 /** El número y su sustantivo no se separan al cortar la línea. */
@@ -37,8 +41,8 @@ const hueco = (t: string): boolean => /^<.*>$/.test(t.trim());
 interface Paso { id: string; nombre: string; hecho: boolean; dato: string; cuerpo: ComponentChildren }
 
 /** El camino de la entrega: qué está hecho, qué sigue y con qué botón. */
-function Camino({ pasos }: { pasos: Paso[] }) {
-  const sigue = pasos.find((p) => !p.hecho) ?? pasos[pasos.length - 1];
+function Camino({ pasos, primero }: { pasos: Paso[]; primero?: string }) {
+  const sigue = pasos.find((p) => p.id === primero && !p.hecho) ?? pasos.find((p) => !p.hecho) ?? pasos[pasos.length - 1];
   const [visto, setVisto] = useState<string | null>(null);
   const abierto = pasos.find((p) => p.id === visto) ?? sigue;
   return (
@@ -59,34 +63,55 @@ function Camino({ pasos }: { pasos: Paso[] }) {
   );
 }
 
-/** La siguiente pregunta para la persona, que se contesta sin salir de la portada. */
+/** Lo primero es decidir lo que frena al agente; luego los datos, las preguntas y lo que corrige la persona. */
+const turno = (i: InboxItem): number => (i.decision === 'person' ? 4 : i.finding ? 0 : i.rule === 'delivery-data' ? 1 : i.line ? 2 : 3);
+
+/** Lo siguiente que depende de la persona, que se contesta sin salir de la portada. */
 function Pregunta({ items: todos, folios }: { items: InboxItem[]; folios: FolioInfo[] }) {
-  // Primero lo que se contesta con una frase; lo que no tiene un lugar en el texto pide más trabajo.
-  const items = [...todos.filter((i) => i.line), ...todos.filter((i) => !i.line)];
-  const { respondido, recargar } = useDatos();
+  const items = [...todos].sort((a, b) => turno(a) - turno(b));
+  const { respondido, recargar, hallazgos } = useDatos();
   const [salto, setSalto] = useState(0);
   const [seguidas, setSeguidas] = useState(0);
   const item = items[salto % items.length];
   const folio = folios.find((f) => f.type === item.document);
+  const hallazgo = item.finding ? hallazgos?.findings.find((f) => f.id === item.finding) : undefined;
   const enviar = async (texto: string): Promise<string | null> => {
-    const fallo = await responder(item, item.title, texto, item.id, (n) => respondido(item.id, n));
-    if (!fallo) {
+    const fallo = await responder(item, item.title, texto, item.id, (n) => {
+      // Antes de marcarlo: la pregunta siguiente debe montarse sabiendo que toma el foco.
       setSeguidas(seguidas + 1);
-      recargar();
-    }
+      respondido(item.id, n);
+    });
+    if (!fallo) recargar();
     return fallo;
   };
+  const otras = (
+    <>
+      {items.length > 1 && <button class="boton plano" type="button" onClick={() => setSalto(salto + 1)}>Saltar esta</button>}
+      <button class="boton plano" type="button" onClick={() => irA('bandeja', { owner: 'human' })}>Ver todas en lista</button>
+    </>
+  );
+  if (hallazgo) {
+    return (
+      <div class="pregunta">
+        <FichaHallazgo key={hallazgo.id} f={hallazgo} etag={hallazgos?.etag ?? null} alGuardar={recargar} alRecargar={recargar} editor={false} />
+        <div class="fila-botones">{otras}</div>
+      </div>
+    );
+  }
+  if (item.rule === 'delivery-data') {
+    return (
+      <div class="pregunta">
+        <h2>{item.title}</h2>
+        <p>{item.occurrences === 1 ? 'Falta 1 dato' : `Faltan ${item.occurrences} datos`}: cliente, quién aprueba, quién entrega y fechas. Se completan en un solo formulario y puedes guardarlo a medias.</p>
+        <div class="fila-botones"><button class="boton" type="button" onClick={() => irA('ficha')}>Completar los datos</button>{otras}</div>
+      </div>
+    );
+  }
   return (
     <div class="pregunta">
       <h2>{conMarcas(item.title)}</h2>
-      <p>
-        <span>{plural(items.length, 'dato que', 'datos que')} solo tú conoces</span>
-        {folio && item.file && item.line && <a href={`#/expediente?doc=${folio.type}&en=${encodeURIComponent(`${item.file}:${item.line}`)}`}>Verlo en {folio.title}</a>}
-      </p>
-      <CampoNota key={item.id} etiqueta="Escribe el dato que falta" boton="Guardar y seguir" enviar={enviar} enfocar={seguidas > 0} rapidas={item.rule === 'open-question' ? RAPIDAS : []} ayuda={<>
-        {items.length > 1 && <button class="boton plano" type="button" onClick={() => setSalto(salto + 1)}>Saltar esta</button>}
-        <button class="boton plano" type="button" onClick={() => irA('bandeja', { owner: 'human' })}>Ver todas en lista</button>
-      </>} />
+      {folio && item.file && item.line && <p><a href={`#/expediente?doc=${folio.type}&en=${encodeURIComponent(`${item.file}:${item.line}`)}`}>Verlo en {folio.title}</a></p>}
+      <CampoNota key={item.id} etiqueta="Escribe el dato que falta" boton="Guardar y seguir" enviar={enviar} enfocar={seguidas > 0} rapidas={item.rule === 'open-question' ? RAPIDAS : []} ayuda={otras} />
     </div>
   );
 }
@@ -128,6 +153,7 @@ function Documento({ f, ahora, banderas }: { f: FolioInfo; ahora: Date; banderas
         {f.build !== 'fresh' && f.content !== 'template' && <BotonAccion accion={compilar(f.type, f.title)} texto="Compilar" />}
         {f.pdfUrl && <a class="boton plano" href={descarga(f.pdfUrl)} download aria-label={`Descargar ${f.title} en PDF`}><Icono n="bajar" />PDF</a>}
         {f.docxUrl && <a class="boton plano" href={descarga(f.docxUrl)} download aria-label={`Descargar ${f.title} en Word`}><Icono n="bajar" />Word</a>}
+        <DejarFuera tipo={f.type} titulo={f.title} escrito={f.content !== 'template'} />
       </div>
     </li>
   );
@@ -135,11 +161,12 @@ function Documento({ f, ahora, banderas }: { f: FolioInfo; ahora: Date; banderas
 
 /** Agrega al paquete uno de los documentos del catálogo. */
 function Agregar() {
-  const { recargar } = useDatos();
+  const { recargar, documentos, incluir } = useDatos();
   const { ocupado } = useEjecucion();
   const setup = useRecurso(getSetup, ['state']);
   const ref = useRef<HTMLDetailsElement>(null);
-  const libres = setup.datos?.documents.filter((d) => !d.exists) ?? [];
+  const fuera = new Set(documentos?.documents.filter((d) => !d.included).map((d) => d.type));
+  const libres = setup.datos?.documents.filter((d) => !d.exists || fuera.has(d.type)) ?? [];
   if (libres.length === 0) return null;
   return (
     <details class="menu" ref={ref} onKeyDown={(e) => { if (e.key === 'Escape' && ref.current) ref.current.open = false; }}>
@@ -149,8 +176,9 @@ function Agregar() {
           <li key={d.type}>
             <button type="button" disabled={ocupado} onClick={() => {
               if (ref.current) ref.current.open = false;
+              if (fuera.has(d.type)) return void incluir(d.type, true);
               void lanzar({ name: 'new', args: [d.type], label: `Agregar ${d.title}` }, () => { recargar(); setup.recargar(); });
-            }}>{d.title}</button>
+            }}>{fuera.has(d.type) ? `Volver a incluir ${d.title}` : d.title}</button>
           </li>
         ))}
       </ul>
@@ -171,7 +199,7 @@ function useAhora(): Date {
 
 export function Mesa() {
   const datos = useDatos();
-  const { state, items, notas, error, cargando, recargar } = datos;
+  const { state, items, notas, error, cargando, recargar, trabajando } = datos;
   const ahora = useAhora();
   const actas = useRecurso(getAcceptance, ['acceptance']);
 
@@ -179,15 +207,21 @@ export function Mesa() {
   const leyenda = (['falta', 'aviso', 'nota'] as const).filter((t) => [...tapas.values()].some((l) => l.some((b) => b.tipo === t)));
   const commit = state?.seal.deliveredCommit;
   const fijado = commit && !hueco(commit) ? commit : null;
+  const tuyo = cuentaTuya(items);
+  // El titular y el paso abierto dicen lo mismo: sin decisiones pendientes, primero va escribir.
+  const sinEscribir = state?.folios.filter((f) => f.content === 'template').length ?? 0;
+  const teToca = !trabajando && tuyo.total > 0 && (sinEscribir === 0 || tuyo.decisiones > 0);
+  const faltanDatos = items.some((i) => i.rule === 'delivery-data' && !i.reviewId);
 
   const pasos = (s: StateResponse): Paso[] => {
-    const { sinEscribir, abiertas, pendientes } = trabajoAgente(datos);
+    const { sinEscribir, abiertas, pendientes, aprobados } = trabajoAgente(datos);
     const total = s.folios.length;
     const tuyos = items.filter((i) => i.owner === 'human' && !i.reviewId);
+    const cuenta = cuentaTuya(items);
     const alDia = s.folios.filter((f) => f.build === 'fresh').length;
     const t = actas.datos?.available ? actas.datos.totals : null;
     const mudas = pendientes.filter((i) => i.rule === 'unresolved-marker' && !i.reviewId).length;
-    const paraAgente = pendientes.length + abiertas.length;
+    const paraAgente = pendientes.length + abiertas.length + aprobados.length;
     return [
       {
         id: 'escribir', nombre: 'Escribir', hecho: total > 0 && sinEscribir.length === 0, dato: `${total - sinEscribir.length} de ${total} documentos`,
@@ -196,7 +230,7 @@ export function Mesa() {
           : <p>Todos los documentos tienen contenido propio. Ábrelos abajo para leerlos y comentarlos.</p>,
       },
       {
-        id: 'responder', nombre: 'Responder', hecho: tuyos.length === 0 && mudas === 0 && sinEscribir.length === 0, dato: tuyos.length ? plural(tuyos.length, 'dato tuyo', 'datos tuyos') : mudas ? 'Faltan las preguntas' : sinEscribir.length ? 'Después de escribir' : 'Nada pendiente',
+        id: 'responder', nombre: 'Responder', hecho: tuyos.length === 0 && mudas === 0 && sinEscribir.length === 0, dato: tuyos.length ? cuenta.lista : mudas ? 'Faltan las preguntas' : sinEscribir.length ? 'Después de escribir' : 'Nada pendiente',
         cuerpo: tuyos.length ? <Pregunta items={tuyos} folios={s.folios} />
           : mudas ? <><p>{mudas === 1 ? 'Falta un dato' : `Faltan ${mudas} datos`} en los documentos, pero el agente no explicó cuáles. Con este encargo resuelve lo que está en el código y te deja aquí preguntas concretas.</p><Encargo /></>
           : sinEscribir.length ? <p>Al escribir, el agente te deja preguntas sobre lo que no está en el código. Aparecerán aquí.</p>
@@ -204,7 +238,7 @@ export function Mesa() {
       },
       {
         id: 'corregir', nombre: 'Corregir', hecho: paraAgente === 0, dato: paraAgente ? `${paraAgente} para el agente` : 'Nada pendiente',
-        cuerpo: paraAgente ? <><p>{[abiertas.length ? plural(abiertas.length, 'nota tuya por aplicar', 'notas tuyas por aplicar') : '', pendientes.length ? plural(pendientes.length, 'corrección que marcó la revisión', 'correcciones que marcó la revisión') : ''].filter(Boolean).join(' y ')}.</p><Encargo /></>
+        cuerpo: paraAgente ? <><p>{[aprobados.length ? plural(aprobados.length, 'hallazgo que aprobaste corregir', 'hallazgos que aprobaste corregir') : '', abiertas.length ? plural(abiertas.length, 'nota tuya por aplicar', 'notas tuyas por aplicar') : '', pendientes.length ? plural(pendientes.length, 'corrección que marcó la revisión', 'correcciones que marcó la revisión') : ''].filter(Boolean).join(', ').replace(/, ([^,]*)$/, ' y $1')}.</p><Encargo /></>
           : <p>El agente no tiene nada pendiente.</p>,
       },
       {
@@ -233,19 +267,25 @@ export function Mesa() {
         {state && (
           <>
             <header class="mesa-cabeza">
-              <h1>{veredicto(state.seal, state.folios)}</h1>
+              <h1>{teToca ? `Te toca a ti: ${tuyo.frase}` : veredicto(state.seal, state.folios)}</h1>
               <p class="mesa-meta">
+                {teToca && state.seal.state === 'blocked' && <span class="aviso-txt">{plural(state.seal.blocking, 'error impide', 'errores impiden')} entregar</span>}
                 <span>{state.product.name} {state.product.version}{state.product.client && !hueco(state.product.client) ? ` para ${state.product.client}` : ''}</span>
                 <span>{fijado ? <>Commit <code>{corto(fijado)}</code>{state.seal.sameCodeTree === true ? ', igual al código actual' : ''}</> : 'El commit entregado se fija al cerrar la entrega'}</span>
                 {fijado && state.seal.sameCodeTree === false && <span class="aviso-txt">El código cambió después de ese commit</span>}
                 {state.seal.dirty && <span class="aviso-txt">Hay cambios sin confirmar en el repositorio</span>}
                 <span>Revisado {hace(state.seal.checkedAt, ahora)}</span>
+                <a href="#/ficha">Datos de la entrega</a>
               </p>
             </header>
-            <Camino pasos={pasos(state)} />
+            {sinEscribir > 0 && !teToca && faltanDatos && <p class="mientras">Mientras tanto puedes <a href="#/ficha">completar los datos de la entrega</a>.</p>}
+            <TarjetaActividad />
+            {/* Sin nadie trabajando, una decisión pendiente es lo primero: el agente la espera. */}
+            <Camino pasos={pasos(state)} primero={!trabajando && tuyo.decisiones ? 'responder' : undefined} />
             <section class="mesa-docs" aria-labelledby="g-docs">
               <header><div><h2 id="g-docs">Documentos</h2>{leyenda.length > 0 && <p class="leyenda">{leyenda.map((t) => <span key={t}><span class={`muestra b-${t}`} aria-hidden="true" />{LEYENDA[t]}</span>)}</p>}</div><Agregar /></header>
               {state.folios.length > 0 && <ul class="fichas">{state.folios.map((f) => <Documento key={f.type} f={f} ahora={ahora} banderas={tapas.get(f.type) ?? []} />)}</ul>}
+              <FueraDeLaEntrega />
             </section>
           </>
         )}

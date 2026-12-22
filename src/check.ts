@@ -107,6 +107,10 @@ export interface CheckIssue {
   message: string;
   /** Exact command that fixes the issue, when it is obvious. */
   fix?: string;
+  /** blocker-finding-open: the finding behind the issue. */
+  finding?: { id: string; title: string };
+  /** manifest-placeholder: path of the field in handover.yaml ("delivery.client.organization"). */
+  field?: string;
 }
 
 function fixHintFor(issue: CheckIssue, locale: Locale): string | undefined {
@@ -884,6 +888,7 @@ function collectManifestPlaceholders(
             file: pkg.configFile,
             ...(line !== undefined ? { line } : {}),
             message: cStrings.manifestPlaceholder(fieldPath, placeholder),
+            field: fieldPath,
           });
         }
       }
@@ -904,6 +909,7 @@ function collectManifestPlaceholders(
 
   visit(pkg.manifest.delivery, ['delivery']);
   pkg.manifest.documents.forEach((doc, idx) => {
+    if (doc.included === false) return;
     if (doc.title !== undefined) {
       visit(doc.title, ['documents', idx, 'title']);
     }
@@ -1020,7 +1026,12 @@ function inspectTraceability(
     }
   }
 
-  for (const missing of matrix.missingManualRefs) {
+  // With the user manual out of the delivery every citation of it is missing for one and the same reason.
+  const manualOut = pkg.excluded.some((d) => d.type === 'manual-usuario');
+  if (manualOut && matrix.missingManualRefs.length > 0) {
+    issues.push({ ...base, code: 'trace-manual-ref-missing', level: final ? 'error' : 'warning', message: c.traceManualExcluded });
+  }
+  for (const missing of manualOut ? [] : matrix.missingManualRefs) {
     const where = [missing.featureId, missing.caseId].filter(Boolean).join(' / ') || doc.type;
     issues.push({
       ...base,
@@ -1609,6 +1620,7 @@ export async function checkPackage(options: CheckPackageOptions): Promise<CheckR
           file: FINDINGS_FILENAME,
           ...(line !== undefined ? { line } : {}),
           message: cStrings.blockerFindingOpen(f.id, f.title),
+          finding: { id: f.id, title: f.title },
         });
       }
     }
@@ -1879,7 +1891,15 @@ export async function checkPackage(options: CheckPackageOptions): Promise<CheckR
   if (pkg.mode === 'manifest') {
     try {
       const review = loadReviewFile(pkg.dir, locale, repoDir);
-      const openCount = review.items.filter((item) => item.status === 'open').length;
+      // A decision about a finding is the agent's to apply only while the finding is open and was not kept by the person.
+      const openFindings = new Set(findingsState.findings.filter((f) => f.status === 'open').map((f) => f.id));
+      const outside = new Set(pkg.excluded.map((d) => d.type));
+      const openCount = review.items.filter(
+        (item) =>
+          item.status === 'open' &&
+          !(item.target.document && outside.has(item.target.document)) &&
+          (!item.target.finding || (item.decision !== 'person' && openFindings.has(item.target.finding))),
+      ).length;
       if (openCount > 0) {
         issues.push({
           code: 'review-open',
