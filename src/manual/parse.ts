@@ -76,6 +76,8 @@ export type BlockNode =
       captionLine?: number;
       headers: TableCellNode[];
       rows: TableCellNode[][];
+      /** 1-based source line number for each body row (undefined for generated data-block tables). */
+      rowLines?: number[];
       rowHeightCm?: number;
       line: number;
     }
@@ -801,6 +803,7 @@ export function parseManual(markdown: string): ParsedManual {
         captionLine,
         headers: headerCells,
         rows: bodyRows,
+        rowLines: rowLineNums.slice(2),
         line: tableStartLine,
       });
       continue;

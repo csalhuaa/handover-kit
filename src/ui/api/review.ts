@@ -18,13 +18,22 @@ export interface ReviewHttpResult {
   body: unknown;
 }
 
-export function getReviewResponse(pkgDir: string, locale: Locale, repoDir: string): ReviewHttpResult {
+export function getReviewResponse(
+  pkgDir: string,
+  locale: Locale,
+  repoDir: string,
+  document?: string | null,
+): ReviewHttpResult {
   try {
     const loaded = loadReviewFile(pkgDir, locale, repoDir);
+    const filterDoc = document?.trim();
+    const items = filterDoc
+      ? loaded.items.filter((i) => i.target.document === filterDoc)
+      : loaded.items;
     return {
       status: 200,
       etag: loaded.etag,
-      body: { items: loaded.items, etag: loaded.etag },
+      body: { items, etag: loaded.etag },
     };
   } catch (err) {
     if (err instanceof ReviewValidationError) {

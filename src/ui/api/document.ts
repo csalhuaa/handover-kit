@@ -3,7 +3,7 @@ import path from 'node:path';
 import { loadApiData, loadApiNotes } from '../../api.js';
 import { checkPackage } from '../../check.js';
 import { loadDependenciesData, loadDependenciesNotes } from '../../dependencies.js';
-import { loadDocumentSource, prepareDocument } from '../../document.js';
+import { loadDocumentSource, prepareDocument, type DocumentSource } from '../../document.js';
 import { FINDINGS_FILENAME, loadFindings } from '../../findings.js';
 import { getStrings } from '../../i18n.js';
 import { getDocumentOutputFilename, type LoadedPackage, type ResolvedDocument } from '../../manifest.js';
@@ -15,12 +15,13 @@ import {
 } from '../../manual/parse.js';
 import { loadAllResults } from '../../results.js';
 import { loadSchemaData, loadSchemaNotes } from '../../schema.js';
-import type {
-  ApiError,
-  DocumentLintIssue,
-  DocumentView,
-  Freshness,
-  OutlineEntry,
+import {
+  SOURCE_ATTR,
+  type ApiError,
+  type DocumentLintIssue,
+  type DocumentView,
+  type Freshness,
+  type OutlineEntry,
 } from '../contract.js';
 
 export interface DocumentHttpResult {
@@ -106,9 +107,19 @@ function figureAssetUrl(pkg: LoadedPackage, doc: ResolvedDocument, imgPath: stri
   return `/api/asset?path=${encodeURIComponent(rel)}`;
 }
 
+function srcAttr(source: DocumentSource, line: number | undefined): string {
+  if (line === undefined || line < 1) return '';
+  const loc = source.mapLine(line);
+  const file = loc.file.replace(/\\/g, '/');
+  const lineNum = loc.line ?? line;
+  if (!file || lineNum < 1) return '';
+  return ` ${SOURCE_ATTR}="${escapeHtml(`${file}:${lineNum}`)}"`;
+}
+
 function renderFigureInner(
   pkg: LoadedPackage,
   doc: ResolvedDocument,
+  source: DocumentSource,
   block: Extract<BlockNode, { type: 'figure' }>,
 ): string {
   const imgs = block.images
@@ -121,13 +132,14 @@ function renderFigureInner(
     .join('');
   const captionHtml =
     block.inlines.length > 0 ? `<figcaption>${renderInlines(block.inlines)}</figcaption>` : '';
-  return `<figure>${imgs}${captionHtml}</figure>`;
+  return `<figure${srcAttr(source, block.line)}>${imgs}${captionHtml}</figure>`;
 }
 
 function renderBlocksToHtml(
   blocks: BlockNode[],
   pkg: LoadedPackage,
   doc: ResolvedDocument,
+  source: DocumentSource,
 ): { html: string; outline: OutlineEntry[] } {
   const outline: OutlineEntry[] = [];
   const usedAnchors = new Set<string>();
@@ -153,13 +165,15 @@ function renderBlocksToHtml(
     if (block.type === 'heading') {
       const anchor = uniqueAnchor(block.anchor || slugifyAnchor(block.text));
       outline.push({ level: block.level, text: block.text, anchor });
-      parts.push(`<h${block.level} id="${escapeHtml(anchor)}">${escapeHtml(block.text)}</h${block.level}>`);
+      parts.push(
+        `<h${block.level} id="${escapeHtml(anchor)}"${srcAttr(source, block.line)}>${escapeHtml(block.text)}</h${block.level}>`,
+      );
       i++;
       continue;
     }
 
     if (block.type === 'paragraph') {
-      parts.push(`<p>${renderInlines(block.inlines)}</p>`);
+      parts.push(`<p${srcAttr(source, block.line)}>${renderInlines(block.inlines)}</p>`);
       i++;
       continue;
     }
@@ -206,7 +220,7 @@ function renderBlocksToHtml(
           } else {
             closeRootLi();
           }
-          out += `<li>${renderInlines(item.inlines)}`;
+          out += `<li${srcAttr(source, item.line)}>${renderInlines(item.inlines)}`;
           hasOpenRootLi = true;
         } else {
           if (!rootTag) {
@@ -219,7 +233,7 @@ function renderBlocksToHtml(
             subTag = tag;
             out += `<${subTag}>`;
           }
-          out += `<li>${renderInlines(item.inlines)}</li>`;
+          out += `<li${srcAttr(source, item.line)}>${renderInlines(item.inlines)}</li>`;
         }
       }
       closeRoot();
@@ -230,7 +244,9 @@ function renderBlocksToHtml(
     if (block.type === 'code_block') {
       const safeLang = block.language?.replace(/[^A-Za-z0-9_+-]/g, '') ?? '';
       const langAttr = safeLang ? ` class="language-${escapeHtml(safeLang)}"` : '';
-      parts.push(`<pre><code${langAttr}>${escapeHtml(block.lines.join('\n'))}</code></pre>`);
+      parts.push(
+        `<pre${srcAttr(source, block.line)}><code${langAttr}>${escapeHtml(block.lines.join('\n'))}</code></pre>`,
+      );
       i++;
       continue;
     }
@@ -242,17 +258,18 @@ function renderBlocksToHtml(
           : block.caption
             ? `<figcaption>${escapeHtml(block.caption)}</figcaption>`
             : '';
+      const tableSrc = srcAttr(source, block.line);
       const headHtml = block.headers
         .map((cell) => `<th>${renderInlines(cell.inlines)}</th>`)
         .join('');
       const bodyHtml = block.rows
         .map(
-          (row) =>
-            `<tr>${row.map((cell) => `<td>${renderInlines(cell.inlines)}</td>`).join('')}</tr>`,
+          (row, rIdx) =>
+            `<tr${srcAttr(source, block.rowLines?.[rIdx] ?? block.line)}>${row.map((cell) => `<td>${renderInlines(cell.inlines)}</td>`).join('')}</tr>`,
         )
         .join('');
       parts.push(
-        `<figure class="table-block">${captionHtml}<table><thead><tr>${headHtml}</tr></thead><tbody>${bodyHtml}</tbody></table></figure>`,
+        `<figure class="table-block"${tableSrc}>${captionHtml}<table><thead><tr${tableSrc}>${headHtml}</tr></thead><tbody>${bodyHtml}</tbody></table></figure>`,
       );
       i++;
       continue;
@@ -260,7 +277,7 @@ function renderBlocksToHtml(
 
     if (block.type === 'callout') {
       parts.push(
-        `<aside class="callout callout-${escapeHtml(block.kind)}">${renderInlines(block.inlines)}</aside>`,
+        `<aside class="callout callout-${escapeHtml(block.kind)}"${srcAttr(source, block.line)}>${renderInlines(block.inlines)}</aside>`,
       );
       i++;
       continue;
@@ -279,11 +296,11 @@ function renderBlocksToHtml(
           i++;
         }
         parts.push(
-          `<div class="figure-row">${rowFigures.map((f) => renderFigureInner(pkg, doc, f)).join('')}</div>`,
+          `<div class="figure-row">${rowFigures.map((f) => renderFigureInner(pkg, doc, source, f)).join('')}</div>`,
         );
         continue;
       }
-      parts.push(renderFigureInner(pkg, doc, block));
+      parts.push(renderFigureInner(pkg, doc, source, block));
       i++;
       continue;
     }
@@ -295,7 +312,9 @@ function renderBlocksToHtml(
     }
 
     if (block.type === 'list_of_figures' || block.type === 'list_of_tables') {
-      parts.push('<p class="indice-generado">Word genera este índice al compilar.</p>');
+      parts.push(
+        `<p class="indice-generado"${srcAttr(source, block.line)}>Word genera este índice al compilar.</p>`,
+      );
       i++;
       continue;
     }
@@ -443,7 +462,7 @@ export async function getDocumentResponse(
       : 'fresh';
   }
 
-  const { html, outline } = renderBlocksToHtml(prepared.parsed.blocks, pkg, doc);
+  const { html, outline } = renderBlocksToHtml(prepared.parsed.blocks, pkg, doc, source);
   const view: DocumentView = {
     type: doc.type,
     code: doc.code || null,

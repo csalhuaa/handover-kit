@@ -512,7 +512,12 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServerH
               return defaultLocale;
             }
           })();
-          const result = getReviewResponse(packageDir, activeLocale, repoDir);
+          const result = getReviewResponse(
+            packageDir,
+            activeLocale,
+            repoDir,
+            searchParams.get('document'),
+          );
           sendJson(
             res,
             result.status,

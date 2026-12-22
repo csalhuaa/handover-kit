@@ -772,6 +772,217 @@ if (args[0] === 'sync') {
     expect(changeEvent?.areas).toContain('inbox');
   });
 
+  it('supports anchored review comments (quote/lineEnd validation, block YAML, outdated by quote, list output, ?document filter)', async () => {
+    const { repoDir, packageDir } = createFixtureRepo();
+    const reviewPath = path.join(packageDir, 'review.yaml');
+    const manifestPath = path.join(packageDir, 'handover.yaml');
+    fs.writeFileSync(
+      manifestPath,
+      `${fs.readFileSync(manifestPath, 'utf8')}  - { type: manual-usuario, version: "1.0", status: draft }\n`,
+      'utf8',
+    );
+    const muDir = path.join(packageDir, 'documents', 'manual-usuario');
+    fs.mkdirSync(muDir, { recursive: true });
+    const muFile = path.join(muDir, '01-intro.md');
+    fs.writeFileSync(
+      muFile,
+      [
+        '# Manual',
+        '',
+        '## 1. Introducción {#intro}',
+        '',
+        'Producto **{{product.name}}** con `npm start` y [guía](https://example.com).',
+        '',
+        'Texto de ejemplo para citar en revisión con bastante contenido adicional.',
+      ].join('\n') + '\n',
+      'utf8',
+    );
+
+    const srv = await bootServer(packageDir, repoDir);
+    const cookie = `handover_ui=${srv.token}`;
+    const origin = `http://127.0.0.1:${srv.port}`;
+
+    // Validation: quote > 500 chars -> 400
+    const tooLong = await rawRequest(srv.port, {
+      method: 'POST',
+      path: '/api/review',
+      headers: { Cookie: cookie, Origin: origin },
+      body: JSON.stringify({
+        kind: 'comment',
+        target: {
+          document: 'manual-usuario',
+          file: 'documents/manual-usuario/01-intro.md',
+          line: 5,
+          sha256: null,
+          quote: 'a'.repeat(501),
+        },
+        prompt: 'Cita demasiado larga',
+      }),
+    });
+    expect(tooLong.status).toBe(400);
+
+    // Validation: lineEnd < line -> 400
+    const badRange = await rawRequest(srv.port, {
+      method: 'POST',
+      path: '/api/review',
+      headers: { Cookie: cookie, Origin: origin },
+      body: JSON.stringify({
+        kind: 'comment',
+        target: {
+          document: 'manual-usuario',
+          file: 'documents/manual-usuario/01-intro.md',
+          line: 7,
+          lineEnd: 5,
+          sha256: null,
+        },
+        prompt: 'Rango inválido',
+      }),
+    });
+    expect(badRange.status).toBe(400);
+
+    // Validation: lineEnd without line -> 400
+    const rangeNoLine = await rawRequest(srv.port, {
+      method: 'POST',
+      path: '/api/review',
+      headers: { Cookie: cookie, Origin: origin },
+      body: JSON.stringify({
+        kind: 'comment',
+        target: {
+          document: 'manual-usuario',
+          file: 'documents/manual-usuario/01-intro.md',
+          line: null,
+          lineEnd: 5,
+          sha256: null,
+        },
+        prompt: 'lineEnd sin line',
+      }),
+    });
+    expect(rangeNoLine.status).toBe(400);
+
+    // Valid POST with trimmed quote matching rendered text (resolved variable + stripped markdown)
+    const create1 = await rawRequest(srv.port, {
+      method: 'POST',
+      path: '/api/review',
+      headers: { Cookie: cookie, Origin: origin },
+      body: JSON.stringify({
+        kind: 'comment',
+        target: {
+          document: 'manual-usuario',
+          file: 'documents/manual-usuario/01-intro.md',
+          line: 5,
+          lineEnd: 5,
+          sha256: null,
+          quote: '  Producto Sistema Demo con npm start y guía.  ',
+        },
+        prompt: 'Confirmar comando de inicio',
+      }),
+    });
+    expect(create1.status).toBe(201);
+    const item1 = JSON.parse(create1.body) as ReviewItem;
+    expect(item1.target.quote).toBe('Producto Sistema Demo con npm start y guía.');
+    expect(item1.target.lineEnd).toBe(5);
+    expect(item1.outdated).toBe(false);
+
+    // Valid POST on another document with a 500-char quote (padded with whitespace -> trimmed to 500)
+    const longQuote = `${'x'.repeat(130)} salto\n${'y'.repeat(100)}`;
+    const create2 = await rawRequest(srv.port, {
+      method: 'POST',
+      path: '/api/review',
+      headers: { Cookie: cookie, Origin: origin },
+      body: JSON.stringify({
+        kind: 'edit-request',
+        target: {
+          document: 'pruebas-aceptacion',
+          file: 'documents/pruebas-aceptacion/manual.md',
+          line: 1,
+          lineEnd: 3,
+          sha256: null,
+          quote: `  ${'z'.repeat(500)}  `,
+        },
+        prompt: 'Cita exactamente en el límite',
+      }),
+    });
+    expect(create2.status).toBe(201);
+    const item2 = JSON.parse(create2.body) as ReviewItem;
+    expect(item2.target.quote).toHaveLength(500);
+
+    // Another comment with multiline > 120 chars to verify CLI truncation
+    const create3 = await rawRequest(srv.port, {
+      method: 'POST',
+      path: '/api/review',
+      headers: { Cookie: cookie, Origin: origin },
+      body: JSON.stringify({
+        kind: 'comment',
+        target: {
+          document: 'manual-usuario',
+          file: 'documents/manual-usuario/01-intro.md',
+          line: 7,
+          lineEnd: 7,
+          sha256: null,
+          quote: longQuote,
+        },
+        prompt: 'Verificar cita larga',
+      }),
+    });
+    expect(create3.status).toBe(201);
+
+    // review.yaml uses block-style YAML (no flow mapping braces for items)
+    const yamlText = fs.readFileSync(reviewPath, 'utf8');
+    expect(yamlText).not.toContain('items: [');
+    expect(yamlText).toMatch(/target:\n\s+document: manual-usuario/);
+    expect(yamlText).toContain('lineEnd: 5');
+    expect(yamlText).toContain('quote: Producto Sistema Demo con npm start y guía.');
+
+    // GET /api/review without ?document returns all 3 items
+    const allRes = await rawRequest(srv.port, { path: '/api/review', headers: { Cookie: cookie } });
+    expect(allRes.status).toBe(200);
+    const allData = JSON.parse(allRes.body) as { items: ReviewItem[]; etag: string };
+    expect(allData.items).toHaveLength(3);
+
+    // GET /api/review?document=manual-usuario returns only matching items with same etag
+    const filteredRes = await rawRequest(srv.port, {
+      path: '/api/review?document=manual-usuario',
+      headers: { Cookie: cookie },
+    });
+    expect(filteredRes.status).toBe(200);
+    const filteredData = JSON.parse(filteredRes.body) as { items: ReviewItem[]; etag: string };
+    expect(filteredData.etag).toBe(allData.etag);
+    expect(filteredData.items.map((i) => i.id)).toEqual(['R-0001', 'R-0003']);
+
+    // Shift lines down by inserting blank lines at top -> quote still found in whole file -> NOT outdated
+    const origMu = fs.readFileSync(muFile, 'utf8');
+    fs.writeFileSync(muFile, `\n\n\n${origMu}`, 'utf8');
+    const afterShift = JSON.parse(
+      (await rawRequest(srv.port, { path: '/api/review?document=manual-usuario', headers: { Cookie: cookie } })).body,
+    ) as { items: ReviewItem[] };
+    expect(afterShift.items.find((i) => i.id === 'R-0001')?.outdated).toBe(false);
+
+    // Change the quoted line -> outdated becomes true even if sha256 would have matched
+    fs.writeFileSync(
+      muFile,
+      origMu.replace('`npm start`', '`pnpm dev`'),
+      'utf8',
+    );
+    const afterChange = JSON.parse(
+      (await rawRequest(srv.port, { path: '/api/review?document=manual-usuario', headers: { Cookie: cookie } })).body,
+    ) as { items: ReviewItem[] };
+    expect(afterChange.items.find((i) => i.id === 'R-0001')?.outdated).toBe(true);
+
+    // CLI review list (plain text) prints the quote on one line truncated to 120 chars
+    const capList = createCaptureIo();
+    const listCode = await runCli(['review', 'list', '--dir', packageDir], { io: capList.io });
+    expect(listCode).toBe(0);
+    const outLines = capList.logs;
+    expect(outLines.some((l) => l.includes('"Producto Sistema Demo con npm start y guía."'))).toBe(true);
+    const truncatedLine = outLines.find((l) => l.trim().startsWith(`"${'x'.repeat(50)}`))!;
+    expect(truncatedLine).toBeDefined();
+    // Strip leading `  "` and trailing `"` -> length 120, single line, ends with ellipsis
+    const inner = truncatedLine.trim().slice(1, -1);
+    expect(inner).not.toContain('\n');
+    expect(inner).toHaveLength(120);
+    expect(inner.endsWith('…')).toBe(true);
+  });
+
   it('serves a localized HTML notice when dist/ui is not built', async () => {
     const { repoDir, packageDir } = createFixtureRepo();
     const srv = await bootServer(packageDir, repoDir, { uiDir: path.join(repoDir, 'no-ui-build') });

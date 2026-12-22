@@ -2791,11 +2791,22 @@ export async function runReview(args: string[], deps: CliDeps = {}): Promise<num
       return 0;
     }
     for (const item of items) {
+      const lineRange =
+        item.target.line !== null
+          ? item.target.lineEnd && item.target.lineEnd > item.target.line
+            ? `:${item.target.line}-${item.target.lineEnd}`
+            : `:${item.target.line}`
+          : '';
       const loc = item.target.file
-        ? `${item.target.file}${item.target.line !== null ? `:${item.target.line}` : ''}`
+        ? `${item.target.file}${lineRange}`
         : (item.target.document ?? '-');
       const outdatedTag = item.outdated ? ` [${rStrings.outdated}]` : '';
       io.log(`${item.id} [${item.status}] (${item.kind}) ${loc}${outdatedTag}`);
+      if (item.target.quote?.trim()) {
+        const oneLine = item.target.quote.replace(/\s+/g, ' ').trim();
+        const shown = oneLine.length > 120 ? `${oneLine.slice(0, 119)}…` : oneLine;
+        io.log(`  "${shown}"`);
+      }
       io.log(`  ${item.prompt}`);
       if (item.reply) io.log(`  -> ${item.reply}`);
       if (item.resolution) io.log(`  resolution: ${item.resolution}`);

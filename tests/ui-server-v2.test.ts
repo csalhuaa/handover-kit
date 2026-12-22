@@ -710,4 +710,122 @@ Véase la sección 99.9.
     expect(mapPathToAreas('notes/api.yaml')).toContain('data');
     expect(mapPathToAreas('documents/manual-usuario/manual.md')).toContain('state');
   });
+
+  it('annotates DocumentView.html blocks with data-src across multi-chapter files and data blocks', async () => {
+    const { repoDir, packageDir, docDir } = createFixtureRepo();
+    // Replace single manual.md with two numbered chapter files
+    fs.rmSync(path.join(docDir, 'manual.md'));
+    fs.mkdirSync(path.join(docDir, 'assets'), { recursive: true });
+    fs.writeFileSync(path.join(docDir, 'assets', 'pantalla.png'), 'png', 'utf8');
+
+    fs.writeFileSync(
+      path.join(packageDir, 'findings.yaml'),
+      `- id: H-001
+  title: "Hallazgo de prueba"
+  severity: medium
+  where: "web"
+  found:
+    date: "2026-12-10"
+  status: open
+`,
+      'utf8',
+    );
+
+    // Chapter 1: 01-intro.md
+    const ch1 = [
+      '# Manual Multi-Capítulo',       // line 1
+      '',                              // line 2
+      '## 1. Inicio {#inicio}',        // line 3
+      '',                              // line 4
+      'Párrafo inicial.',              // line 5
+      '',                              // line 6
+      '- Elemento raíz',               // line 7
+      '  - Elemento hijo',             // line 8
+      '',                              // line 9
+      '| Campo | Valor |',             // line 10
+      '| --- | --- |',                 // line 11
+      '| Uno | Dos |',                 // line 12
+      '| Tres | Cuatro |',             // line 13
+      '',                              // line 14
+      '> **Nota:** Aviso importante.', // line 15
+      '',                              // line 16
+      '![Captura](assets/pantalla.png)', // line 17
+      '',                              // line 18
+      '```bash',                       // line 19
+      'echo hola',                     // line 20
+      '```',                           // line 21
+    ].join('\n');
+    fs.writeFileSync(path.join(docDir, '01-intro.md'), `${ch1}\n`, 'utf8');
+
+    // Chapter 2: 02-hallazgos.md
+    const ch2 = [
+      '## 2. Hallazgos',               // line 1
+      '',                              // line 2
+      'Listado generado:',             // line 3
+      '',                              // line 4
+      '[[HALLAZGOS estado=todos]]',    // line 5
+    ].join('\n');
+    fs.writeFileSync(path.join(docDir, '02-hallazgos.md'), `${ch2}\n`, 'utf8');
+
+    const srv = await bootServer(packageDir, repoDir);
+    const cookie = `handover_ui=${srv.token}`;
+    const res = await rawRequest(srv.port, {
+      path: '/api/documents/manual-usuario',
+      headers: { Cookie: cookie },
+    });
+    expect(res.status).toBe(200);
+    const view = JSON.parse(res.body) as DocumentView;
+
+    // Heading keeps id anchor and carries data-src
+    expect(view.html).toContain(
+      '<h2 id="inicio" data-src="documents/manual-usuario/01-intro.md:3">1. Inicio</h2>',
+    );
+    // Paragraph
+    expect(view.html).toContain(
+      '<p data-src="documents/manual-usuario/01-intro.md:5">Párrafo inicial.</p>',
+    );
+    // Root and nested list items
+    expect(view.html).toContain(
+      '<li data-src="documents/manual-usuario/01-intro.md:7">Elemento raíz',
+    );
+    expect(view.html).toContain(
+      '<li data-src="documents/manual-usuario/01-intro.md:8">Elemento hijo</li>',
+    );
+    // Markdown table body rows carry their own row line numbers (12 and 13), not the header line (10)
+    expect(view.html).toContain(
+      '<tr data-src="documents/manual-usuario/01-intro.md:10"><th>Campo</th><th>Valor</th></tr>',
+    );
+    expect(view.html).toContain(
+      '<tr data-src="documents/manual-usuario/01-intro.md:12"><td>Uno</td><td>Dos</td></tr>',
+    );
+    expect(view.html).toContain(
+      '<tr data-src="documents/manual-usuario/01-intro.md:13"><td>Tres</td><td>Cuatro</td></tr>',
+    );
+    // Callout aside, figure, and pre
+    expect(view.html).toContain(
+      '<aside class="callout callout-note" data-src="documents/manual-usuario/01-intro.md:15">Aviso importante.</aside>',
+    );
+    expect(view.html).toContain(
+      '<figure data-src="documents/manual-usuario/01-intro.md:17">',
+    );
+    expect(view.html).toContain(
+      '<pre data-src="documents/manual-usuario/01-intro.md:19"><code class="language-bash">echo hola</code></pre>',
+    );
+    // Chapter 2 heading and expanded [[HALLAZGOS]] data block row carry chapter 2 paths and marker line 5
+    expect(view.html).toContain(
+      '<h2 id="2-hallazgos" data-src="documents/manual-usuario/02-hallazgos.md:1">2. Hallazgos</h2>',
+    );
+    expect(view.html).toContain(
+      '<p data-src="documents/manual-usuario/02-hallazgos.md:3">Listado generado:</p>',
+    );
+    expect(view.html).toContain(
+      '<tr data-src="documents/manual-usuario/02-hallazgos.md:5"><td>H-001</td>',
+    );
+    // No backslashes inside data-src
+    const dataSrcValues = [...view.html.matchAll(/data-src="([^"]*)"/g)].map((m) => m[1]);
+    expect(dataSrcValues.length).toBeGreaterThanOrEqual(10);
+    for (const val of dataSrcValues) {
+      expect(val).not.toContain('\\');
+    }
+  });
 });
