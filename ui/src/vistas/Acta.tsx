@@ -204,21 +204,34 @@ function NotaCaso({ c, observaciones, acciones, formAbierto, alCerrarForm }: { c
 
 const MAX_FALTAS = 10;
 
+/** Same rule in the same document (e.g. one error per [por confirmar]) is shown once, with its count. */
+function agrupar(lista: FinalCheckIssue[]): Array<FinalCheckIssue & { veces: number }> {
+  const grupos = new Map<string, FinalCheckIssue & { veces: number }>();
+  for (const f of lista) {
+    const clave = `${f.document ?? ''}\u0000${f.rule}`;
+    const g = grupos.get(clave);
+    if (g) g.veces++;
+    else grupos.set(clave, { ...f, veces: 1 });
+  }
+  return [...grupos.values()];
+}
+
 function Faltas({ lista }: { lista: FinalCheckIssue[] }) {
-  const resto = lista.length - MAX_FALTAS;
+  const grupos = agrupar(lista);
+  const resto = grupos.length - MAX_FALTAS;
   return (
     <>
     <ul class="filas faltas">
-      {lista.slice(0, MAX_FALTAS).map((f, i) => (
+      {grupos.slice(0, MAX_FALTAS).map((f, i) => (
         <li key={`${f.rule}-${i}`} class="fila grav-high">
           <div>
-            <span class="titulo">{f.message}</span>
+            <span class="titulo">{f.message}{f.veces > 1 ? ` (${f.veces} veces en este documento)` : ''}</span>
             <span class="donde">{f.document ? `${f.document}, ` : ''}<code>{f.rule}</code>{f.hint ? <>. Arreglo: <code>{f.hint}</code></> : null}</span>
           </div>
         </li>
       ))}
     </ul>
-    {resto > 0 && <p class="mas">Y {resto} más. Corre <code>handover check --final</code> para verlas todas.</p>}
+    {resto > 0 && <p class="mas">Y {resto} tipos más. Corre <code>handover check --final</code> para verlas todas.</p>}
     </>
   );
 }
