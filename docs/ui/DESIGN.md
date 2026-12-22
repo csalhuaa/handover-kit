@@ -21,7 +21,7 @@ La versión 2.8 usaba un sello, un lomo y tres columnas fijas («expediente foli
 
 - Barra lateral (se pliega y se redimensiona), contenido y, **solo si hay algo que mostrar**, un panel derecho redimensionable. Los anchos se recuerdan en el navegador.
 - Cada zona se desplaza por su cuenta. La página nunca se desborda en horizontal.
-- Hasta 1040 px el detalle se abre bajo la fila en lugar de en un panel. Hasta 760 px la barra lateral es un cajón.
+- Hasta 1180 px el detalle se abre bajo la fila en lugar de en un panel. Hasta 760 px la barra lateral es un cajón.
 - Un comentario o una respuesta corta se escribe en un globo junto al texto, no en una columna.
 - En los detalles, primero el campo o la acción y después el contexto.
 - Contenido alineado a la izquierda. El texto de lectura no pasa de unos 80 caracteres por línea.

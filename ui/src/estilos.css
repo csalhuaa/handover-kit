@@ -159,6 +159,8 @@ kbd { font: 500 12px var(--sans); color: var(--gris); }
 .filas { border-top: 1px solid var(--linea); }
 .fila { display: flex; align-items: center; gap: 14px; min-height: 44px; padding: 9px 12px; border-bottom: 1px solid var(--linea); }
 .fila > div { flex: 1; min-width: 0; }
+.fila.caso { flex-wrap: wrap; }
+.fila.caso > .caso-cuerpo { flex: 1 1 240px; }
 .fila[role='option'], .caso-cuerpo { cursor: pointer; }
 .fila[role='option']:focus-visible, .caso-cuerpo:focus-visible { outline-offset: -2px; }
 .fila[aria-selected='true'], .fila:has(> .caso-cuerpo[aria-selected='true']) { background: var(--azul-tenue); }
@@ -469,6 +471,11 @@ dialog { border: 0; color: var(--tinta); }
 .inicio footer { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 24px; }
 .inicio footer .ayuda { flex: 1; min-width: 260px; }
 
+@media (max-width: 1180px) {
+  .fila-dato { grid-template-columns: 1fr 1fr; }
+  .fila-dato .c-nombre, .fila-dato .c-texto { grid-column: 1 / -1; }
+  .fila-dato.cab { display: none; }
+}
 @media (max-width: 1040px) {
   .camino ol { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .camino li:nth-child(4)::before, .camino li button::after { display: none; }
@@ -496,13 +503,12 @@ dialog { border: 0; color: var(--tinta); }
   .tapa-blanca small { font-size: 10px; }
   .ficha-texto { margin-top: 0; }
   .pagina { width: 100%; margin: 0; padding: 28px 18px 64px; box-shadow: none; }
+  .pagina:has(> .senal) { padding-right: 44px; }
+  .senal { right: 8px; }
   .barra-doc { position: static; padding: 10px 16px; }
   .inicio-cuerpo { grid-template-columns: 1fr; }
   .fila.caso { flex-direction: column; align-items: stretch; }
   .segmentado { align-self: flex-start; }
-  .fila-dato { grid-template-columns: 1fr 1fr; }
-  .fila-dato .c-nombre, .fila-dato .c-texto { grid-column: 1 / -1; }
-  .fila-dato.cab { display: none; }
   .visor-cuerpo { flex-direction: column; }
   .visor-detalle { width: auto; max-height: 45%; border-left: 0; border-top: 1px solid var(--linea); }
   .visor-barra { flex-wrap: wrap; padding-left: 12px; }

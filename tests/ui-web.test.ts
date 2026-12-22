@@ -373,6 +373,17 @@ describe('interfaz web: lector', () => {
     return page;
   };
 
+  it('en móvil las señales de las notas no tapan el texto', async () => {
+    const page = await lector({ ancho: 390 });
+    await page.locator('.senal').first().waitFor();
+    await expect
+      .poll(() => page.evaluate(() => {
+        const texto = (document.querySelector('.documento') as HTMLElement).getBoundingClientRect().right;
+        return [...document.querySelectorAll('.senal')].every((s) => s.getBoundingClientRect().left >= texto);
+      }))
+      .toBe(true);
+  });
+
   it('el índice lleva al apartado', async () => {
     const page = await lector();
     await panel(page).getByRole('button', { name: 'Rutas guardadas', exact: true }).click();
@@ -800,6 +811,16 @@ describe('interfaz web: aceptación', () => {
     await page.getByText('Registrada como hallazgo H-007').waitFor();
     await page.getByText(/No se cumple el criterio de aceptación/).waitFor();
     await page.getByText('Falta el domicilio del cliente').waitFor();
+  });
+
+  it('el control de resultado se ve entero en cualquier ancho', async () => {
+    const page = await acta();
+    for (const ancho of [390, 768, 800, 1024, 1100, 1181, 1440]) {
+      await page.setViewportSize({ width: ancho, height: 900 });
+      await expect
+        .poll(() => page.locator('.segmentado').evaluateAll((l) => l.filter((e) => e.scrollWidth > e.clientWidth || e.getBoundingClientRect().right > (e.closest('.fila') as HTMLElement).getBoundingClientRect().right).length), { message: `a ${ancho} px` })
+        .toBe(0);
+    }
   });
 
   it('guarda los datos de un caso', async () => {

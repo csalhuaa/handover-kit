@@ -12,7 +12,7 @@ export function useMedia(consulta: string): boolean {
   return coincide;
 }
 
-export const ANGOSTO = '(max-width: 1040px)';
+export const ANGOSTO = '(max-width: 1180px)';
 export const MOVIL = '(max-width: 760px)';
 
 /**
