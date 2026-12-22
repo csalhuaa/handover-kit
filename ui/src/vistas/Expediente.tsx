@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import type { DocumentLintIssue, DocumentView, FolioInfo } from '../../../src/ui/contract';
-import { getDocument } from '../api';
+import type { DocumentLintIssue, DocumentView, FolioInfo, ReviewItem } from '../../../src/ui/contract';
+import { getDocument, getReviews } from '../api';
+import type { Ancla, Borrador } from '../anclas';
+import { BotonComentar, comentariosDe, FormComentario, irAlPasaje, ListaComentarios, useResaltes, useSeleccion } from '../comentarios';
 import { useDatos } from '../datos';
 import { fechaBuild, plural, rutaCorta } from '../format';
 import { ESTADO_DOC } from '../folios';
@@ -46,7 +48,17 @@ export function ubicar(raiz: HTMLElement, issue: DocumentLintIssue): HTMLElement
 
 const BUILD: Record<DocumentView['build'], string> = { fresh: 'El Word y el PDF corresponden a este texto', stale: 'El Word y el PDF están desactualizados', missing: 'Todavía no se compiló' };
 
-function Margen({ doc, raiz }: { doc: DocumentView; raiz: { current: HTMLElement | null } }) {
+interface Notas {
+  items: ReviewItem[];
+  anclas: Map<string, Ancla>;
+  error: string | null;
+  borrador: Borrador | null;
+  alElegir: (r: ReviewItem) => void;
+  alCerrar: () => void;
+  alGuardar: (r: ReviewItem) => void;
+}
+
+function Margen({ doc, raiz, notas, mostrarForm }: { doc: DocumentView; raiz: { current: HTMLElement | null }; notas: Notas; mostrarForm: boolean }) {
   const [sinUbicar, setSinUbicar] = useState<number | null>(null);
   const irAnclaje = (anchor: string): void => {
     const el = raiz.current?.querySelector<HTMLElement>(`[id="${CSS.escape(anchor)}"]`);
@@ -61,6 +73,7 @@ function Margen({ doc, raiz }: { doc: DocumentView; raiz: { current: HTMLElement
   };
   return (
     <div class="margen-doc">
+      {mostrarForm && notas.borrador && <FormComentario key={`${notas.borrador.file}:${notas.borrador.line}:${notas.borrador.quote}`} borrador={notas.borrador} tipo={doc.type} alCerrar={notas.alCerrar} alGuardar={notas.alGuardar} />}
       <h2>Índice</h2>
       {doc.outline.length === 0 ? (
         <p class="ayuda">El documento no tiene títulos. Los encabezados <code>##</code> del manual forman este índice.</p>
@@ -73,6 +86,7 @@ function Margen({ doc, raiz }: { doc: DocumentView; raiz: { current: HTMLElement
           ))}
         </ol>
       )}
+      <ListaComentarios items={notas.items} anclas={notas.anclas} error={notas.error} alElegir={notas.alElegir} />
       <h2>Avisos del lint<span class="n-grupo">{doc.lint.length}</span></h2>
       {doc.lint.length === 0 ? (
         <p class="ayuda">El lint no encontró nada que corregir en este documento.</p>
@@ -127,10 +141,39 @@ export function Expediente() {
   const raiz = useRef<HTMLElement | null>(null);
   const { datos, error, cargando, recargar } = useRecurso<DocumentView | null>(() => (tipo ? getDocument(tipo) : Promise.resolve(null)), ['state', 'evidence'], [tipo]);
   const doc = datos && datos.type === tipo ? datos : null;
+  const contenedor = useRef<HTMLDivElement | null>(null);
+  const [borrador, setBorrador] = useState<Borrador | null>(null);
+  const [anotado, setAnotado] = useState<string | null>(null);
+  const resenas = useRecurso<ReviewItem[]>(() => (tipo ? getReviews(tipo) : Promise.resolve([])), ['review'], [tipo]);
+  const items = comentariosDe(resenas.datos, tipo);
+  const clave = `${doc?.html.length ?? 0}|${items.map((r) => `${r.id}${r.status}${r.target.quote ?? ''}${r.target.line}${r.target.lineEnd ?? ''}`).join(';')}`;
+  const { anclas } = useResaltes(raiz, items, clave);
+  const { sel, limpiar } = useSeleccion(raiz, contenedor, (b) => {
+    setAnotado(null);
+    setBorrador(b);
+  });
+  const notas: Notas = {
+    items,
+    anclas,
+    error: resenas.error,
+    borrador,
+    alElegir: (r) => {
+      const a = anclas.get(r.id);
+      if (a) irAlPasaje(a);
+    },
+    alCerrar: () => setBorrador(null),
+    alGuardar: (r) => {
+      setBorrador(null);
+      setAnotado(`Comentario anotado como ${r.id}. El agente lo verá en su próxima pasada.`);
+      resenas.recargar();
+    },
+  };
   const esperando = cargando || !state;
 
   useEffect(() => {
     window.scrollTo({ top: 0 });
+    setBorrador(null);
+    setAnotado(null);
   }, [tipo]);
 
   // Los enlaces internos del documento (#anclaje) no deben cambiar la ruta de la interfaz.
@@ -146,7 +189,7 @@ export function Expediente() {
   return (
     <>
       <main class="hoja" id="contenido" tabIndex={-1}>
-        <div class="hoja-int hoja-doc">
+        <div class="hoja-int hoja-doc" ref={contenedor}>
           <ErrorLectura error={error} alReintentar={recargar} />
           {!doc && esperando && !error && <p class="producto">Leyendo el documento…</p>}
           {!doc && !esperando && !error && <p class="ayuda">El acta todavía no tiene documentos. Crea el primero con <code>handover new</code>.</p>}
@@ -155,10 +198,12 @@ export function Expediente() {
               <Encabezado doc={doc} folio={folio} />
               {angosto && (
                 <details class="margen-bajo">
-                  <summary>Índice y avisos del lint ({doc.lint.length})</summary>
-                  <Margen doc={doc} raiz={raiz} />
+                  <summary>Índice, comentarios y avisos del lint ({doc.lint.length})</summary>
+                  <Margen doc={doc} raiz={raiz} notas={notas} mostrarForm={false} />
                 </details>
               )}
+              {angosto && borrador && <FormComentario key={`${borrador.file}:${borrador.line}:${borrador.quote}`} borrador={borrador} tipo={doc.type} alCerrar={notas.alCerrar} alGuardar={notas.alGuardar} />}
+              {anotado && <p class="ayuda aviso-ok" role="status">{anotado}</p>}
               {doc.html ? (
                 <article
                   class="documento"
@@ -175,10 +220,11 @@ export function Expediente() {
               )}
             </>
           )}
+          {sel && <BotonComentar sel={sel} alPulsar={() => { setAnotado(null); setBorrador(sel); limpiar(); }} />}
         </div>
       </main>
-      <aside class="margen" aria-label="Índice y avisos del lint">
-        {!angosto && doc && <Margen doc={doc} raiz={raiz} />}
+      <aside class="margen" aria-label="Índice, comentarios y avisos del lint">
+        {!angosto && doc && <Margen doc={doc} raiz={raiz} notas={notas} mostrarForm />}
       </aside>
     </>
   );

@@ -447,6 +447,132 @@ describe('interfaz web: expediente', () => {
   });
 });
 
+/** Elige con la selección del navegador desde `desde` (inicio) hasta `hasta` (fin incluido) dentro de la hoja y suelta el ratón. */
+async function elegirTexto(page: Page, desde: string, hasta: string): Promise<void> {
+  await page.evaluate(
+    ([a, b]) => {
+      const raiz = document.querySelector('.documento') as HTMLElement;
+      const walker = document.createTreeWalker(raiz, NodeFilter.SHOW_TEXT);
+      let ini: [Node, number] | null = null;
+      let fin: [Node, number] | null = null;
+      for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+        const t = n.textContent ?? '';
+        if (!ini && t.includes(a)) ini = [n, t.indexOf(a)];
+        if (ini && !fin) {
+          const desdeIdx = n === ini[0] ? ini[1] : 0;
+          const i = t.indexOf(b, desdeIdx);
+          if (i >= 0) fin = [n, i + b.length];
+        }
+      }
+      if (!ini || !fin) throw new Error('No se encontró el texto a elegir');
+      const r = document.createRange();
+      r.setStart(ini[0], ini[1]);
+      r.setEnd(fin[0], fin[1]);
+      const s = window.getSelection()!;
+      s.removeAllRanges();
+      s.addRange(r);
+      document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+    },
+    [desde, hasta],
+  );
+}
+
+describe('interfaz web: comentarios anclados', () => {
+  it('subraya los comentarios abiertos, marca el desactualizado y pliega los resueltos', async () => {
+    const { page, ctx } = await abrir(1440, '#/expediente?doc=manual-usuario');
+    await page.locator('.margen .comentarios button').first().waitFor();
+    expect(await page.locator('.margen .comentarios').first().locator('button').count()).toBe(3);
+    expect(await page.locator('.margen h2', { hasText: 'Comentarios' }).locator('.n-grupo').textContent()).toBe('3');
+    await page.waitForFunction(() => (CSS as unknown as { highlights: Map<string, { size: number }> }).highlights.get('ancla')?.size === 2);
+    const marcados = page.locator('.documento .ancla-marca');
+    expect(await marcados.count()).toBe(1);
+    expect(await marcados.getAttribute('data-src')).toMatch(/manual\.md:32$/);
+    expect(await page.locator('.margen .comentario.cambio').textContent()).toContain('El texto cambió desde el comentario');
+    // Los resueltos van plegados, con la nota del agente.
+    const resueltos = page.locator('.margen details.resueltos');
+    expect(await resueltos.locator('summary').textContent()).toBe('Resueltos (1)');
+    expect(await resueltos.evaluate((d) => (d as HTMLDetailsElement).open)).toBe(false);
+    await resueltos.locator('summary').click();
+    expect(await resueltos.textContent()).toContain('el límite depende del tipo de cuenta');
+    // Un comentario lleva al pasaje y lo deja con el foco.
+    await page.locator('.margen .comentarios button', { hasText: 'diez caracteres' }).click();
+    await page.locator('.documento .resaltado').waitFor();
+    expect(await page.locator('.documento .resaltado').textContent()).toContain('una contraseña de al menos ocho caracteres');
+    expect(await page.evaluate(() => (document.activeElement as HTMLElement).classList.contains('resaltado'))).toBe(true);
+    expect(problemas.get(page)).toEqual([]);
+    await ctx.close();
+  });
+
+  it('elegir un texto muestra «Comentar» sin mover la hoja y la tecla C abre el formulario en el margen', async () => {
+    const { page, ctx } = await abrir(1440, '#/expediente?doc=manual-usuario');
+    await page.locator('.documento h2').first().waitFor();
+    const antes = await page.locator('.documento').boundingBox();
+    await elegirTexto(page, 'se puede abrir sin conexión', 'se puede abrir sin conexión');
+    const boton = page.getByRole('button', { name: 'Comentar', exact: true });
+    await boton.waitFor();
+    expect(await page.locator('.documento').boundingBox()).toEqual(antes);
+    await page.keyboard.press('c');
+    const form = page.locator('.margen form.comentar');
+    await form.waitFor();
+    expect(await form.locator('.cita').textContent()).toBe('se puede abrir sin conexión');
+    await page.waitForFunction(() => document.activeElement?.id === 'comentario-texto');
+    expect(await boton.count()).toBe(0);
+    await page.keyboard.press('Escape');
+    expect(await form.count()).toBe(0);
+    await ctx.close();
+  });
+
+  it('guarda el comentario con el destino de la selección y aparece en la lista', async () => {
+    const { page, ctx } = await abrir(1440, '#/expediente?doc=manual-usuario');
+    await page.locator('.documento h2').first().waitFor();
+    await elegirTexto(page, 'se puede abrir sin conexión', 'se puede abrir sin conexión');
+    await page.getByRole('button', { name: 'Comentar', exact: true }).click();
+    await page.getByLabel('Tu comentario').fill('Aclarar cómo se descargan las rutas.');
+    const pedido = page.waitForRequest((r) => r.url().endsWith('/api/review') && r.method() === 'POST');
+    await page.getByRole('button', { name: 'Guardar comentario' }).click();
+    const cuerpo = (await pedido).postDataJSON() as NewReviewRequest;
+    expect(cuerpo).toEqual({
+      kind: 'comment',
+      target: { document: 'manual-usuario', file: 'documents/manual-usuario/manual.md', line: 38, lineEnd: 38, sha256: null, quote: 'se puede abrir sin conexión' },
+      prompt: 'Aclarar cómo se descargan las rutas.',
+    });
+    await page.locator('.margen .comentarios button', { hasText: 'Aclarar cómo se descargan' }).waitFor();
+    expect(await page.locator('.margen form.comentar').count()).toBe(0);
+    await page.waitForFunction(() => (CSS as unknown as { highlights: Map<string, { size: number }> }).highlights.get('ancla')?.size === 3);
+    expect(problemas.get(page)).toEqual([]);
+    await ctx.close();
+  });
+
+  it('una selección de varios bloques toma la línea del primero y la del último', async () => {
+    const { page, ctx } = await abrir(1440, '#/expediente?doc=manual-usuario');
+    await page.locator('.documento h2').first().waitFor();
+    await elegirTexto(page, 'Este manual explica', 'escribe a ');
+    await page.getByRole('button', { name: 'Comentar', exact: true }).click();
+    await page.getByLabel('Tu comentario').fill('Revisar la apertura.');
+    const pedido = page.waitForRequest((r) => r.url().endsWith('/api/review') && r.method() === 'POST');
+    await page.getByRole('button', { name: 'Guardar comentario' }).click();
+    const cuerpo = (await pedido).postDataJSON() as NewReviewRequest;
+    expect(cuerpo.target.line).toBe(12);
+    expect(cuerpo.target.lineEnd).toBe(14);
+    expect(cuerpo.target.quote?.startsWith('Este manual explica')).toBe(true);
+    expect(cuerpo.target.quote?.endsWith('escribe a')).toBe(true);
+    await ctx.close();
+  });
+
+  it('una selección de más de 500 caracteres no se puede guardar', async () => {
+    const { page, ctx } = await abrir(1440, '#/expediente?doc=manual-usuario');
+    await page.locator('.documento h2').first().waitFor();
+    await elegirTexto(page, 'Abre la aplicación', 'hora de Lima');
+    await page.keyboard.press('c');
+    const form = page.locator('.margen form.comentar');
+    await form.waitFor();
+    expect(await form.locator('[role="alert"]').textContent()).toContain('el máximo es 500');
+    expect(await form.getByRole('button', { name: 'Guardar comentario' }).count()).toBe(0);
+    expect((await form.locator('.cita').textContent())?.length).toBeGreaterThanOrEqual(500);
+    await ctx.close();
+  });
+});
+
 describe('interfaz web: pantallas nuevas en 1024 px', () => {
   it.each([['hallazgos'], ['datos'], ['evidencia'], ['expediente?doc=manual-usuario']])('%s no se desborda y la anotación va bajo la fila', async (vista) => {
     const { page, ctx } = await abrir(1024, `#/${vista}`, 800);

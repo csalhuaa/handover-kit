@@ -115,6 +115,7 @@ Las cuatro reutilizan el lomo, la hoja y el margen. Ninguna introduce un compone
 - **Hoja:** el documento resuelto, con variables, bloques y referencias ya expandidos, en una columna de unos 70 caracteres. Texto del documento en Schibsted Grotesk a 16px con interlineado de 1.6; las tablas se ven como en Word, con su pie.
 - **Margen:** el índice del documento (enlaces a los anclajes) y debajo los avisos del lint con su línea. Al elegir un aviso, la hoja se desplaza al pasaje.
 - **Encabezado de la hoja:** código, versión, estado, vigencia del build y «Abrir el PDF» si existe.
+- **Comentarios anclados:** al elegir texto de la hoja aparece un botón «Comentar» junto al final de la selección (o la tecla C). Va en posición absoluta, así que la hoja no se mueve. El formulario se abre en el margen, no en un modal: la cita (hasta 500 caracteres; si es más larga no se guarda y se pide elegir menos), un cuadro de texto y «Guardar comentario» o «Cancelar». El pasaje de cada comentario abierto lleva un subrayado violeta de sello; si el texto ya no se encuentra, el bloque lleva una marca violeta en el margen izquierdo. Bajo el índice, la lista «Comentarios» muestra la cita, la nota y el estado; los resueltos van plegados en «Resueltos (N)» con la nota del agente, y los desactualizados dicen «El texto cambió desde el comentario». Al elegir un comentario, la hoja va a su pasaje y lo deja marcado con el foco. No añade colores ni tipografías: usa el violeta, el ocre y el visto bueno de siempre.
 
 ### Aceptación y acta
 

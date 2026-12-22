@@ -5,6 +5,7 @@ import type { AcceptanceCase, AcceptanceObservation, AcceptanceResponse, ActionE
 import { casosIniciales, finalCheckInicial, observacionesIniciales, trazabilidadInicial } from './fixtures/aceptacion';
 import { notasIniciales, pagina } from './fixtures/datos';
 import { recontar } from './src/aceptacion';
+import { comentariosIniciales } from './fixtures/comentarios';
 import { documento, imagenDeEjemplo } from './fixtures/documentos';
 import { evidence } from './fixtures/evidencia';
 import { findings, results } from './fixtures/hallazgos';
@@ -34,6 +35,7 @@ function sse(res: ServerResponse): (msg: unknown) => void {
 }
 
 let reviews = 0;
+const revisiones: ReviewItem[] = comentariosIniciales();
 let hallazgos: FindingView[] = structuredClone(findings.findings);
 let etagHallazgos = findings.etag ?? 'e0';
 let version = 0;
@@ -168,10 +170,15 @@ async function handle(req: IncomingMessage, res: ServerResponse, next: Next): Pr
     const d = documento(decodeURIComponent(doc[1]), freshState());
     return d ? json(res, 200, d) : json(res, 404, { error: `No existe el documento ${doc[1]}.` } satisfies ApiError);
   }
+  if (method === 'GET' && p === '/api/review') {
+    const documentoPedido = url.searchParams.get('document');
+    const items = documentoPedido ? revisiones.filter((r) => r.target.document === documentoPedido) : revisiones;
+    return json(res, 200, { items, etag: `r${revisiones.length}` });
+  }
   if (method === 'POST' && p === '/api/review') {
     const body = JSON.parse((await readBody(req)) || '{}') as NewReviewRequest;
     const item: ReviewItem = {
-      id: `R-${String(++reviews + 100).padStart(4, '0')}`,
+      id: `R-${String(++reviews + 200).padStart(4, '0')}`,
       kind: body.kind,
       status: 'open',
       target: body.target,
@@ -181,6 +188,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, next: Next): Pr
       resolvedAt: null,
       resolution: null,
     };
+    revisiones.push(item);
     return json(res, 201, item);
   }
   if (method === 'POST' && p === '/api/actions') {
