@@ -218,6 +218,20 @@ export interface BlocksStrings {
   depsKindDirectDev: string;
   emptyBlock: string;
   depsKindTransitiveDev: string;
+  acceptance: {
+    logCaption: string;
+    logHeaders: [string, string, string, string, string];
+    /** Labels of the checkbox line of the Estado column (the recorded result is marked). */
+    checks: { pass: string; fail: string; na: string };
+    obsCaption: string;
+    obsHeaders: [string, string, string, string, string, string];
+    severities: Record<'critical' | 'medium' | 'low', string>;
+    statuses: Record<'open' | 'resolved', string>;
+    findingRef: (id: string) => string;
+    summaryCaption: string;
+    summaryHeaders: [string, string];
+    summaryRows: { total: string; critical: string; pass: string; fail: string; na: string; pending: string };
+  };
   defaultClientRole: string;
   taxIdLabel: string;
   defaultProviderRole: string;
@@ -338,6 +352,11 @@ export interface CheckStrings {
   unknownFindingRef: (id: string) => string;
   reviewOpen: (count: number) => string;
   reviewInvalid: (details: string) => string;
+  acceptanceInvalid: (details: string) => string;
+  acceptanceUnknownCase: (id: string, where: string) => string;
+  acceptancePending: (pending: number, total: number) => string;
+  acceptanceCriticalFailed: (ids: string[]) => string;
+  acceptanceCriticalObservation: (ids: string[]) => string;
 }
 
 export interface CliStrings {
@@ -620,6 +639,12 @@ export interface UiStrings {
   findingsConflict: string;
   findingsNotFound: (id: string) => string;
   findingsInvalidBody: (details: string) => string;
+  acceptanceConflict: string;
+  acceptanceCaseNotFound: (id: string) => string;
+  acceptanceObservationNotFound: (id: string) => string;
+  acceptanceInvalidBody: (details: string) => string;
+  acceptanceAlreadyPromoted: (id: string, finding: string) => string;
+  acceptancePromotedNote: (obsId: string, caseId: string, action: string | null) => string;
   notesConflict: (file: string) => string;
   notesInvalidBody: (details: string) => string;
   notesUnknownKey: (key: string) => string;
@@ -930,6 +955,26 @@ const STRINGS: Record<Locale, I18nStrings> = {
       depsKindDirectDev: 'Directa (dev)',
       emptyBlock: 'Sin registros',
       depsKindTransitiveDev: 'Transitiva (dev)',
+      acceptance: {
+        logCaption: 'Registro de ejecución de los casos de prueba',
+        logHeaders: ['Caso', 'Resultado real obtenido', 'Estado', 'Probador y fecha', 'Evidencia u observación'],
+        checks: { pass: 'Conforme', fail: 'No conforme', na: 'No aplica' },
+        obsCaption: 'Registro de no conformidades y observaciones',
+        obsHeaders: ['ID obs.', 'Caso PA', 'Descripción y evidencia', 'Criticidad', 'Acción acordada y plazo', 'Estado'],
+        severities: { critical: 'Crítica', medium: 'Media', low: 'Baja' },
+        statuses: { open: 'Abierta', resolved: 'Resuelta' },
+        findingRef: (id) => `Hallazgo ${id}`,
+        summaryCaption: 'Resumen de resultados de aceptación',
+        summaryHeaders: ['Concepto', 'Casos'],
+        summaryRows: {
+          total: 'Total de casos',
+          critical: 'Casos críticos',
+          pass: 'Conformes',
+          fail: 'No conformes',
+          na: 'No aplica',
+          pending: 'Sin ejecutar',
+        },
+      },
       defaultClientRole: 'Representante del cliente',
       taxIdLabel: 'ID fiscal',
       defaultProviderRole: 'Proveedor',
@@ -1088,6 +1133,17 @@ const STRINGS: Record<Locale, I18nStrings> = {
           ? '1 respuesta abierta en review.yaml sin aplicar.'
           : `${count} respuestas abiertas en review.yaml sin aplicar.`,
       reviewInvalid: (details) => `review.yaml inválido: ${details}`,
+      acceptanceInvalid: (details) => `acceptance.yaml inválido: ${details}`,
+      acceptanceUnknownCase: (id, where) =>
+        `acceptance.yaml menciona el caso "${id}" (${where}), que no está en la sección 5 del documento de pruebas de aceptación. Corrija el identificador o agregue el caso al documento.`,
+      acceptancePending: (pending, total) =>
+        pending === 1
+          ? `1 de ${total} casos de aceptación sin resultado registrado en acceptance.yaml.`
+          : `${pending} de ${total} casos de aceptación sin resultado registrado en acceptance.yaml.`,
+      acceptanceCriticalFailed: (ids) =>
+        `Casos críticos de aceptación no conformes: ${ids.join(', ')}. Corrija el sistema y repita la prueba antes de la entrega final.`,
+      acceptanceCriticalObservation: (ids) =>
+        `Observaciones críticas de aceptación abiertas: ${ids.join(', ')}. Ciérrelas (estado resuelto) antes de la entrega final.`,
     },
     layout: {
       pageLabel: (n) => `página ${n}`,
@@ -1298,6 +1354,13 @@ const STRINGS: Record<Locale, I18nStrings> = {
       findingsConflict: 'findings.yaml cambió desde que lo leíste. Recarga y vuelve a intentarlo.',
       findingsNotFound: (id) => `No existe el hallazgo "${id}" en findings.yaml.`,
       findingsInvalidBody: (details) => `Datos de hallazgo inválidos: ${details}`,
+      acceptanceConflict: 'acceptance.yaml cambió desde que lo leíste. Recarga y vuelve a intentarlo.',
+      acceptanceCaseNotFound: (id) => `El caso "${id}" no está en la sección 5 del documento de pruebas de aceptación.`,
+      acceptanceObservationNotFound: (id) => `No existe la observación "${id}" en acceptance.yaml.`,
+      acceptanceInvalidBody: (details) => `Datos de aceptación inválidos: ${details}`,
+      acceptanceAlreadyPromoted: (id, finding) => `La observación ${id} ya se registró como hallazgo ${finding}.`,
+      acceptancePromotedNote: (obsId, caseId, action) =>
+        `Observación ${obsId} del caso ${caseId} de las pruebas de aceptación.${action ? ` Acción acordada: ${action}` : ''}`,
       notesConflict: (file) => `${file} cambió desde que lo leíste. Recarga y vuelve a intentarlo.`,
       notesInvalidBody: (details) => `Datos de notas inválidos: ${details}`,
       notesUnknownKey: (key) => `La clave "${key}" no existe en los datos extraídos.`,
@@ -1835,6 +1898,26 @@ Comandos:
       depsKindDirectDev: 'Direct (dev)',
       emptyBlock: 'No entries',
       depsKindTransitiveDev: 'Transitive (dev)',
+      acceptance: {
+        logCaption: 'Execution log of the test cases',
+        logHeaders: ['Case', 'Actual result', 'Status', 'Tester and date', 'Evidence or observation'],
+        checks: { pass: 'Accepted', fail: 'Not accepted', na: 'Not applicable' },
+        obsCaption: 'Register of non-conformities and observations',
+        obsHeaders: ['Obs. ID', 'PA case', 'Description and evidence', 'Severity', 'Agreed action and deadline', 'Status'],
+        severities: { critical: 'Critical', medium: 'Medium', low: 'Low' },
+        statuses: { open: 'Open', resolved: 'Resolved' },
+        findingRef: (id) => `Finding ${id}`,
+        summaryCaption: 'Acceptance results summary',
+        summaryHeaders: ['Item', 'Cases'],
+        summaryRows: {
+          total: 'Total cases',
+          critical: 'Critical cases',
+          pass: 'Accepted',
+          fail: 'Not accepted',
+          na: 'Not applicable',
+          pending: 'Not executed',
+        },
+      },
       defaultClientRole: 'Client representative',
       taxIdLabel: 'Tax ID',
       defaultProviderRole: 'Provider',
@@ -1993,6 +2076,17 @@ Comandos:
           ? '1 open response in review.yaml not yet applied.'
           : `${count} open responses in review.yaml not yet applied.`,
       reviewInvalid: (details) => `Invalid review.yaml: ${details}`,
+      acceptanceInvalid: (details) => `Invalid acceptance.yaml: ${details}`,
+      acceptanceUnknownCase: (id, where) =>
+        `acceptance.yaml mentions case "${id}" (${where}), which is not in section 5 of the acceptance tests document. Fix the identifier or add the case to the document.`,
+      acceptancePending: (pending, total) =>
+        pending === 1
+          ? `1 of ${total} acceptance cases has no result recorded in acceptance.yaml.`
+          : `${pending} of ${total} acceptance cases have no result recorded in acceptance.yaml.`,
+      acceptanceCriticalFailed: (ids) =>
+        `Critical acceptance cases not accepted: ${ids.join(', ')}. Fix the system and repeat the test before the final delivery.`,
+      acceptanceCriticalObservation: (ids) =>
+        `Open critical acceptance observations: ${ids.join(', ')}. Close them (status resolved) before the final delivery.`,
     },
     layout: {
       pageLabel: (n) => `page ${n}`,
@@ -2203,6 +2297,13 @@ Comandos:
       findingsConflict: 'findings.yaml changed since you read it. Reload and try again.',
       findingsNotFound: (id) => `Finding "${id}" was not found in findings.yaml.`,
       findingsInvalidBody: (details) => `Invalid finding payload: ${details}`,
+      acceptanceConflict: 'acceptance.yaml changed since you read it. Reload and try again.',
+      acceptanceCaseNotFound: (id) => `Case "${id}" is not in section 5 of the acceptance tests document.`,
+      acceptanceObservationNotFound: (id) => `Observation "${id}" was not found in acceptance.yaml.`,
+      acceptanceInvalidBody: (details) => `Invalid acceptance payload: ${details}`,
+      acceptanceAlreadyPromoted: (id, finding) => `Observation ${id} was already registered as finding ${finding}.`,
+      acceptancePromotedNote: (obsId, caseId, action) =>
+        `Observation ${obsId} of case ${caseId} of the acceptance tests.${action ? ` Agreed action: ${action}` : ''}`,
       notesConflict: (file) => `${file} changed since you read it. Reload and try again.`,
       notesInvalidBody: (details) => `Invalid notes payload: ${details}`,
       notesUnknownKey: (key) => `Key "${key}" does not exist in extracted data.`,

@@ -356,3 +356,62 @@ export async function patchFindingResponse(options: {
 
   return { status: 200, etag: newEtag, body: view };
 }
+
+export interface NewFindingInput {
+  title: string;
+  severity: Finding['severity'];
+  where: string;
+  /** ISO date (YYYY-MM-DD). */
+  date: string;
+  by?: string;
+  note?: string;
+}
+
+export class FindingAppendError extends Error {}
+
+/** Appends an open finding with the next free id (H-###), keeping the comments and format of findings.yaml. */
+export function appendFinding(pkg: LoadedPackage, input: NewFindingInput): { id: string; etag: string } {
+  const locale = pkg.config.locale;
+  const v = getStrings(locale).findings.validation;
+  const findingsPath = path.join(pkg.dir, FINDINGS_FILENAME);
+  let existing: Finding[] = [];
+  let doc: YAML.Document;
+  if (fs.existsSync(findingsPath)) {
+    try {
+      existing = loadFindings(findingsPath, locale);
+    } catch (err) {
+      throw new FindingAppendError(err instanceof Error ? err.message : String(err));
+    }
+    doc = YAML.parseDocument(fs.readFileSync(findingsPath, 'utf8'));
+  } else {
+    doc = YAML.parseDocument('');
+  }
+  let max = 0;
+  for (const f of existing) {
+    const m = /^H-(\d+)$/.exec(f.id);
+    if (m) max = Math.max(max, Number(m[1]));
+  }
+  const id = `H-${String(max + 1).padStart(3, '0')}`;
+  const finding = {
+    id,
+    title: input.title,
+    severity: input.severity,
+    where: input.where,
+    found: { date: input.date, ...(input.by ? { by: input.by } : {}) },
+    status: 'open' as const,
+    ...(input.note ? { note: input.note } : {}),
+  };
+  const validated = createFindingSchema(locale).safeParse(finding);
+  if (!validated.success) {
+    throw new FindingAppendError(validated.error.issues.map((i) => `${i.path.join('.') || '<root>'}: ${i.message}`).join('; '));
+  }
+  if (!isSeq(doc.contents)) {
+    if (doc.contents !== null && doc.contents !== undefined) throw new FindingAppendError(v.mustBeSequence);
+    doc.contents = new YAML.YAMLSeq();
+  } else if (doc.contents.items.length === 0) {
+    doc.contents.flow = false;
+  }
+  doc.contents.add(doc.createNode(finding));
+  const etag = writeFindingsAtomic(findingsPath, doc.toString({ lineWidth: 0 }));
+  return { id, etag };
+}

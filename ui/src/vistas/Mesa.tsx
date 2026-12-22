@@ -15,6 +15,7 @@ const unido = (texto: string): string => texto.replace(' ', '\u00a0');
 
 export function veredicto(s: StateResponse['seal']): string {
   const observaciones = s.errors + s.warnings;
+  if (s.readyToSign) return 'La aceptación está completa: puedes firmar el acta';
   if (s.state === 'blocked') return `No puedes entregar: ${unido(plural(s.blocking, 'error bloquea', 'errores bloquean'))} la entrega`;
   if (s.state === 'observations') return `Puedes entregar, pero ${observaciones === 1 ? 'queda' : 'quedan'} ${unido(plural(observaciones, 'observación', 'observaciones'))} por cerrar`;
   return 'Todo está en orden: puedes entregar';

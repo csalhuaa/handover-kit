@@ -38,6 +38,9 @@ const HUMAN_CODES = new Set([
   'findings-invalid',
   'result-invalid',
   'deps-notes-invalid',
+  'acceptance-pending',
+  'acceptance-critical-failed',
+  'acceptance-invalid',
 ]);
 
 const AGENT_CODES = new Set([

@@ -47,6 +47,7 @@ import {
   type ApiData,
   type ApiNotes,
 } from './api.js';
+import { ACCEPTANCE_FILENAME, acceptancePath, buildAcceptanceView, loadAcceptance, type CaseDef } from './acceptance.js';
 import { loadDocumentSource, prepareDocument, type DocumentSource } from './document.js';
 import { checkFacts } from './facts-check.js';
 import { FACTS_BLOCK_NAMES } from './facts-blocks.js';
@@ -862,6 +863,60 @@ function collectManifestPlaceholders(
   return issues;
 }
 
+/** acceptance.yaml against the cases of the pruebas-aceptacion document (rules acceptance-*). */
+function inspectAcceptance(
+  pkg: LoadedPackage,
+  doc: ResolvedDocument,
+  cases: CaseDef[],
+  final: boolean,
+  locale: Locale,
+): CheckIssue[] {
+  const c = getStrings(locale).check;
+  const issues: CheckIssue[] = [];
+  const file = acceptancePath(pkg.dir);
+  if (!fs.existsSync(file)) return issues;
+  const base = { area: doc.type, file: ACCEPTANCE_FILENAME } as const;
+  let loaded;
+  try {
+    loaded = loadAcceptance(pkg.dir);
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err);
+    issues.push({ ...base, code: 'acceptance-invalid', level: 'error', message: c.acceptanceInvalid(detail) });
+    return issues;
+  }
+  const parsedYaml = parseYamlWithLines(file);
+  const lineOf = (yamlPath: Array<string | number>): { line: number } | Record<string, never> => {
+    const line = parsedYaml ? getLineForPath(parsedYaml.doc, parsedYaml.lineCounter, yamlPath) : undefined;
+    return line !== undefined ? { line } : {};
+  };
+  const known = new Set(cases.map((x) => x.id));
+  for (const id of Object.keys(loaded.data.cases)) {
+    if (!known.has(id)) {
+      issues.push({ ...base, code: 'acceptance-unknown-case', level: 'error', ...lineOf(['cases', id]), message: c.acceptanceUnknownCase(id, `cases.${id}`) });
+    }
+  }
+  loaded.data.observations.forEach((o, idx) => {
+    if (!known.has(o.case)) {
+      issues.push({ ...base, code: 'acceptance-unknown-case', level: 'error', ...lineOf(['observations', idx, 'case']), message: c.acceptanceUnknownCase(o.case, `observations.${o.id}`) });
+    }
+  });
+  const view = buildAcceptanceView(cases, loaded.data);
+  if (view.totals.pending > 0) {
+    issues.push({ ...base, code: 'acceptance-pending', level: 'warning', message: c.acceptancePending(view.totals.pending, view.totals.total) });
+  }
+  if (final) {
+    const failed = view.cases.filter((x) => x.critical && x.result === 'fail').map((x) => x.id);
+    if (failed.length > 0) {
+      issues.push({ ...base, code: 'acceptance-critical-failed', level: 'error', message: c.acceptanceCriticalFailed(failed) });
+    }
+    const open = view.observations.filter((o) => o.severity === 'critical' && o.status === 'open').map((o) => o.id);
+    if (open.length > 0) {
+      issues.push({ ...base, code: 'acceptance-critical-failed', level: 'error', message: c.acceptanceCriticalObservation(open) });
+    }
+  }
+  return issues;
+}
+
 export async function checkPackage(options: CheckPackageOptions): Promise<CheckResult> {
   const { pkg, final = false } = options;
   const locale = pkg.config.locale;
@@ -1530,6 +1585,11 @@ export async function checkPackage(options: CheckPackageOptions): Promise<CheckR
 
     // Rule 6: unresolved variables and unknown blocks (reuse build resolver without rendering)
     const { resolvedMarkdown, parsed, varIssues, blockIssues } = prepared;
+
+    // Rule 12: acceptance.yaml against the cases of the acceptance document
+    if (pkg.mode === 'manifest' && doc.type === 'pruebas-aceptacion') {
+      issues.push(...inspectAcceptance(pkg, doc, prepared.acceptanceCases, final, locale));
+    }
 
     // Rule 6a: rendered diagram images must match their sources (.mmd/.drawio)
     // Generated diagrams (ER) are compared in memory: check never writes their source.

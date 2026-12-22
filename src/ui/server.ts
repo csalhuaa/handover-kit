@@ -2,14 +2,13 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
-import { checkPackage } from '../check.js';
 import type { Locale } from '../config.js';
 import { getStrings } from '../i18n.js';
 import { loadPackage, type LoadedPackage } from '../manifest.js';
-import { loadReviewFile } from '../review.js';
 import { kitRoot } from '../sbom-hints.js';
-import type { ApiError, ReviewItem } from './contract.js';
+import type { ApiError } from './contract.js';
 import { ActionApiError, createActionRunner } from './api/actions.js';
+import { getAcceptanceResponse, patchCaseResponse, patchObservationResponse, postObservationResponse, type AcceptanceHttpResult } from './api/acceptance.js';
 import { resolvePackageAsset, SVG_CSP_VALUE } from './api/asset.js';
 import { getDataResponse, patchNotesResponse } from './api/data.js';
 import { getDocumentResponse } from './api/document.js';
@@ -17,10 +16,9 @@ import { createEventHub } from './api/events.js';
 import { buildEvidenceResponse } from './api/evidence.js';
 import { FileApiError, parseFileQuery, readRepoFileSnippet } from './api/file.js';
 import { getFindingsResponse, patchFindingResponse } from './api/findings.js';
-import { buildInboxFromCheck } from './api/inbox.js';
 import { getResultsResponse } from './api/results.js';
 import { getReviewResponse, patchReviewResponse, postReviewResponse } from './api/review.js';
-import { buildStateResponse } from './api/state.js';
+import { computeCheckBundle, createBundleCache } from './api/state-cache.js';
 
 const COOKIE_NAME = 'handover_ui';
 const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
@@ -57,6 +55,8 @@ export interface UiServerOptions {
   uiDir?: string;
   /** CLI entrypoint invoked by POST /api/actions (default: <kit>/dist/cli.js). */
   cliEntry?: string;
+  /** Start computing the checks behind the seal right away (the CLI does; tests compute on the first request). */
+  warmChecks?: boolean;
 }
 
 export interface UiServerHandle {
@@ -327,14 +327,6 @@ function loadFreshPackage(packageDir: string): LoadedPackage {
   return loadPackage(packageDir);
 }
 
-function safeLoadOpenReviews(pkgDir: string, locale: Locale, repoDir: string): ReviewItem[] {
-  try {
-    return loadReviewFile(pkgDir, locale, repoDir).items.filter((i) => i.status === 'open');
-  } catch {
-    return [];
-  }
-}
-
 export async function startUiServer(options: UiServerOptions): Promise<UiServerHandle> {
   const packageDir = path.resolve(options.packageDir);
   const repoDir = path.resolve(options.repoDir);
@@ -353,7 +345,16 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServerH
   const token = randomBytes(24).toString('base64url');
   let boundPort = requestedPort;
 
-  const eventsHub = createEventHub(packageDir, repoDir);
+  // The checks behind the seal take seconds: the last result is served at once and recomputed when files change.
+  const bundleCache = createBundleCache(() => computeCheckBundle(packageDir, repoDir), {
+    onRefreshed: () => eventsHub.announce(['state', 'inbox', 'acceptance']),
+  });
+  const eventsHub = createEventHub(packageDir, repoDir, {
+    onChanged: (areas) => {
+      if (areas.some((a) => a === 'state' || a === 'inbox')) bundleCache.invalidate();
+    },
+  });
+  if (options.warmChecks) bundleCache.warm();
   const actionRunner = createActionRunner({
     packageDir,
     repoDir,
@@ -411,28 +412,61 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServerH
         }
 
         if (method === 'GET' && pathname === '/api/state') {
-          const pkg = loadFreshPackage(packageDir);
-          const normalCheck = await checkPackage({ pkg, final: false });
-          const finalCheck = await checkPackage({ pkg, final: true });
-          const openReviews = safeLoadOpenReviews(pkg.dir, pkg.config.locale, repoDir);
-          const inbox = buildInboxFromCheck(pkg, normalCheck, openReviews);
-          const state = await buildStateResponse({
-            pkg,
-            repoDir,
-            normalCheck,
-            finalCheck,
-            inbox,
-          });
-          sendJson(res, 200, state);
+          sendJson(res, 200, (await bundleCache.get()).state);
           return;
         }
 
         if (method === 'GET' && pathname === '/api/inbox') {
+          sendJson(res, 200, (await bundleCache.get()).inbox);
+          return;
+        }
+
+        const sendAcceptance = (result: AcceptanceHttpResult): void => {
+          if (result.changed && result.status < 300) eventsHub.emitChanged([...result.changed, 'state', 'inbox']);
+          sendJson(res, result.status, result.body, result.etag ? { ETag: `"${result.etag}"` } : undefined);
+        };
+
+        if (pathname === '/api/acceptance' && method === 'GET') {
           const pkg = loadFreshPackage(packageDir);
-          const normalCheck = await checkPackage({ pkg, final: false });
-          const openReviews = safeLoadOpenReviews(pkg.dir, pkg.config.locale, repoDir);
-          const inbox = buildInboxFromCheck(pkg, normalCheck, openReviews);
-          sendJson(res, 200, inbox);
+          sendAcceptance(getAcceptanceResponse(pkg, (await bundleCache.get()).finalIssues));
+          return;
+        }
+
+        const acceptanceCaseMatch = /^\/api\/acceptance\/cases\/([^/]+)$/.exec(pathname);
+        const acceptanceObsMatch = /^\/api\/acceptance\/observations(?:\/([^/]+))?$/.exec(pathname);
+        if ((acceptanceCaseMatch && method === 'PATCH') || (acceptanceObsMatch && (acceptanceObsMatch[1] ? method === 'PATCH' : method === 'POST'))) {
+          const pkg = loadFreshPackage(packageDir);
+          let id = '';
+          try {
+            id = decodeURIComponent((acceptanceCaseMatch ?? acceptanceObsMatch)![1] ?? '');
+          } catch {
+            sendError(res, 400, getStrings(pkg.config.locale).ui.invalidQuery('id'));
+            return;
+          }
+          let payload: unknown;
+          try {
+            payload = await readJsonBody(req, pkg.config.locale);
+          } catch (err) {
+            if (err instanceof BodyError) {
+              sendError(res, err.status, err.message);
+              return;
+            }
+            throw err;
+          }
+          const ifMatch = req.headers['if-match'];
+          const common = {
+            pkg,
+            payload,
+            ifMatchHeader: Array.isArray(ifMatch) ? ifMatch[0] : ifMatch,
+            finalCheck: (await bundleCache.get()).finalIssues,
+          };
+          sendAcceptance(
+            acceptanceCaseMatch
+              ? patchCaseResponse({ ...common, id })
+              : id
+                ? patchObservationResponse({ ...common, id })
+                : postObservationResponse(common),
+          );
           return;
         }
 
@@ -813,6 +847,7 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServerH
 
   const close = async (): Promise<void> => {
     actionRunner.stopAll();
+    const settled = bundleCache.close();
     eventsHub.close();
     if (typeof server.closeAllConnections === 'function') {
       server.closeAllConnections();
@@ -820,6 +855,7 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServerH
     await new Promise<void>((resolve, reject) => {
       server.close((err) => (err ? reject(err) : resolve()));
     });
+    await settled;
   };
 
   return { url, port: boundPort, token, server, close };

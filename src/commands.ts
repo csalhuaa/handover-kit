@@ -2681,7 +2681,7 @@ export async function runUi(args: string[], deps: CliDeps = {}): Promise<number>
       ? path.resolve(pkg.dir, '..', '..')
       : pkg.dir;
 
-  const uiServer = await startUiServer({ packageDir: pkg.dir, repoDir, port, locale });
+  const uiServer = await startUiServer({ packageDir: pkg.dir, repoDir, port, locale, warmChecks: true });
   io.log(uiStrings.started(uiServer.url));
   io.log(uiStrings.stopHint);
 

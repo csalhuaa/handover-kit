@@ -18,6 +18,7 @@ export function mapPathToAreas(relPath: string): ChangeArea[] {
   const lower = norm.toLowerCase();
   if (lower === 'review.yaml') return ['review', 'inbox'];
   if (lower === 'findings.yaml') return ['findings', 'state'];
+  if (lower === 'acceptance.yaml') return ['acceptance', 'state', 'inbox'];
   if (lower === 'handover.yaml') return ['state', 'inbox'];
   if (lower.startsWith('notes/')) return ['data', 'state', 'inbox'];
   if (lower.startsWith('documents/')) {
@@ -85,11 +86,18 @@ function snapshotDir(rootDir: string): Map<string, string> {
 export interface EventHub {
   subscribe: (req: http.IncomingMessage, res: http.ServerResponse) => void;
   emitChanged: (areas: ChangeArea[]) => void;
+  /** Announces areas right away, without invalidating anything (the data is already fresh). */
+  announce: (areas: ChangeArea[]) => void;
   emitAction: (runId: string, name: string, state: 'started' | 'finished') => void;
   close: () => void;
 }
 
-export function createEventHub(packageDir: string, repoDir: string): EventHub {
+export interface EventHubOptions {
+  /** Runs before a batch of changes is announced, so derived caches are already stale when clients ask again. */
+  onChanged?: (areas: ChangeArea[]) => void;
+}
+
+export function createEventHub(packageDir: string, repoDir: string, options: EventHubOptions = {}): EventHub {
   const clients = new Set<http.ServerResponse>();
   const watchers: fs.FSWatcher[] = [];
   let pollTimer: NodeJS.Timeout | null = null;
@@ -118,6 +126,7 @@ export function createEventHub(packageDir: string, repoDir: string): EventHub {
       if (pendingAreas.size === 0) return;
       const list = [...pendingAreas];
       pendingAreas.clear();
+      options.onChanged?.(list);
       broadcast({ type: 'changed', areas: list });
     }, DEBOUNCE_MS);
     debounceTimer.unref?.();
@@ -226,6 +235,7 @@ export function createEventHub(packageDir: string, repoDir: string): EventHub {
   };
 
   const emitChanged = (areas: ChangeArea[]) => scheduleAreas(areas);
+  const announce = (areas: ChangeArea[]) => broadcast({ type: 'changed', areas });
   const emitAction = (runId: string, name: string, state: 'started' | 'finished') => {
     broadcast({ type: 'action', runId, name, state });
   };
@@ -260,5 +270,5 @@ export function createEventHub(packageDir: string, repoDir: string): EventHub {
     clients.clear();
   };
 
-  return { subscribe, emitChanged, emitAction, close };
+  return { subscribe, emitChanged, announce, emitAction, close };
 }

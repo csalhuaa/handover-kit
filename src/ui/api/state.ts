@@ -68,8 +68,9 @@ export async function buildStateResponse(options: {
   normalCheck: CheckResult;
   finalCheck: CheckResult;
   inbox: InboxResponse;
+  readyToSign?: boolean;
 }): Promise<StateResponse> {
-  const { pkg, repoDir, normalCheck, finalCheck, inbox } = options;
+  const { pkg, repoDir, normalCheck, finalCheck, inbox, readyToSign = false } = options;
   const locale = pkg.config.locale;
   const deliveredCommit = pkg.manifest?.delivery.source?.commit ?? null;
 
@@ -169,6 +170,7 @@ export async function buildStateResponse(options: {
       head,
       sameCodeTree: sameTree,
       dirty,
+      readyToSign,
       checkedAt: new Date().toISOString(),
     },
     folios,

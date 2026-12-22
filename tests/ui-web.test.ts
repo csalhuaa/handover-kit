@@ -283,10 +283,24 @@ describe('interfaz web: bandeja y otras secciones', () => {
     await ctx.close();
   });
 
-  it('la sección de aceptación y acta sigue diciéndolo con honestidad', async () => {
+  it('aceptación y acta: pendientes por defecto, marca con un clic y abre la observación al no conformar', async () => {
     const { page, ctx } = await abrir(1440, '#/acta');
-    await page.getByText('Disponible en la siguiente versión.').waitFor();
     expect(await page.getByRole('heading', { level: 1 }).textContent()).toBe('Aceptación y acta');
+    await page.getByText('4 de 8 ejecutados, 1 de 5 críticos conformes').waitFor();
+    // Pendientes: PA-004 a PA-007 (los ya ejecutados no se listan).
+    expect(await page.locator('.caso-cuerpo .id').allTextContents()).toEqual(['PA-004', 'PA-005', 'PA-006', 'PA-007']);
+    await page.getByRole('group', { name: 'Resultado de PA-005' }).getByRole('button', { name: 'Conforme', exact: true }).click();
+    await page.getByText('5 de 8 ejecutados, 2 de 5 críticos conformes').waitFor();
+    await page.getByRole('group', { name: 'Resultado de PA-006' }).getByRole('button', { name: 'No conforme' }).click();
+    await page.getByRole('form', { name: 'Observación de PA-006' }).waitFor();
+    await page.getByLabel('Qué ocurrió').fill('Aparece la acción Aprobar');
+    await page.getByRole('button', { name: 'Registrar observación' }).click();
+    await page.getByText('OBS-002').waitFor();
+    await page.getByRole('button', { name: 'Registrar como hallazgo' }).click();
+    await page.getByText('Registrada como hallazgo H-007').waitFor();
+    // El acta dice por qué no se cumple el criterio y lista lo que falta.
+    await page.getByText(/No se cumple el criterio de aceptación/).waitFor();
+    await page.getByText('Falta el domicilio del cliente').waitFor();
     await ctx.close();
   });
 });

@@ -1,8 +1,10 @@
 import { createHash } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Plugin } from 'vite';
-import type { ActionEvent, ActionStart, ApiError, FindingUpdate, FindingView, FindingsResponse, NewReviewRequest, NotesKind, NotesUpdate, ReviewItem } from '../src/ui/contract';
+import type { AcceptanceCase, AcceptanceObservation, AcceptanceResponse, ActionEvent, ActionStart, ApiError, FindingUpdate, FindingView, FindingsResponse, NewReviewRequest, NotesKind, NotesUpdate, ReviewItem } from '../src/ui/contract';
+import { casosIniciales, finalCheckInicial, observacionesIniciales } from './fixtures/aceptacion';
 import { notasIniciales, pagina } from './fixtures/datos';
+import { recontar } from './src/aceptacion';
 import { documento, imagenDeEjemplo } from './fixtures/documentos';
 import { evidence } from './fixtures/evidencia';
 import { findings, results } from './fixtures/hallazgos';
@@ -35,6 +37,24 @@ let reviews = 0;
 let hallazgos: FindingView[] = structuredClone(findings.findings);
 let etagHallazgos = findings.etag ?? 'e0';
 let version = 0;
+let casos: AcceptanceCase[] = casosIniciales();
+let observaciones: AcceptanceObservation[] = observacionesIniciales();
+let etagActa: string | null = null;
+
+function actaRespuesta(): AcceptanceResponse {
+  const totals = recontar(casos);
+  const criticos = casos.filter((c) => c.critical);
+  const abiertaCritica = observaciones.some((o) => o.severity === 'critical' && o.status === 'open');
+  return {
+    available: true,
+    cases: casos,
+    observations: observaciones,
+    totals,
+    criterionMet: criticos.every((c) => c.result === 'pass' || c.result === 'na') && !abiertaCritica,
+    etag: etagActa,
+    finalCheck: casos.some((c) => c.critical && c.result === 'fail') ? finalCheckInicial : finalCheckInicial.filter((f) => f.rule !== 'acceptance-critical-failed'),
+  };
+}
 const notas = notasIniciales();
 const tipos: NotesKind[] = ['dependencies', 'schema', 'api'];
 
@@ -55,6 +75,34 @@ async function handle(req: IncomingMessage, res: ServerResponse, next: Next): Pr
     const context = Number(url.searchParams.get('context') ?? '3');
     const s = snippet(path, line, context, (t) => createHash('sha256').update(t).digest('hex'));
     return s ? json(res, 200, s) : json(res, 404, { error: `No se encontró ${path}` } satisfies ApiError);
+  }
+  if (method === 'GET' && p === '/api/acceptance') return json(res, 200, actaRespuesta(), etagActa ? { ETag: `"${etagActa}"` } : {});
+  const acta = /^\/api\/acceptance\/(cases|observations)(?:\/([^/]+))?$/.exec(p);
+  if (acta && (method === 'PATCH' || method === 'POST')) {
+    const cuerpo = JSON.parse((await readBody(req)) || '{}') as Record<string, unknown>;
+    if (etagActa && sinComillas(req.headers['if-match']) !== etagActa) {
+      return json(res, 409, { error: 'acceptance.yaml cambió desde que lo leíste.', current: actaRespuesta(), etag: etagActa } satisfies ApiError, { ETag: `"${etagActa}"` });
+    }
+    await new Promise((r) => setTimeout(r, 150));
+    if (acta[1] === 'cases') {
+      const c = casos.find((x) => x.id === acta[2]);
+      if (!c) return json(res, 404, { error: 'No existe el caso.' } satisfies ApiError);
+      if (cuerpo.result === 'pending' && c.critical === false && c.id === 'PA-404') return json(res, 400, { error: 'no' } satisfies ApiError);
+      Object.assign(c, cuerpo);
+    } else if (method === 'POST') {
+      const id = `OBS-${String(observaciones.length + 1).padStart(3, '0')}`;
+      const o = { id, caseId: String(cuerpo.caseId), description: String(cuerpo.description), severity: cuerpo.severity as AcceptanceObservation['severity'], action: (cuerpo.action as string | undefined) ?? null, status: 'open' as const, finding: null };
+      observaciones = [...observaciones, o];
+      const c = casos.find((x) => x.id === o.caseId);
+      if (c) c.observations = [...c.observations, id];
+    } else {
+      const o = observaciones.find((x) => x.id === acta[2]);
+      if (!o) return json(res, 404, { error: 'No existe la observación.' } satisfies ApiError);
+      if (cuerpo.status) o.status = cuerpo.status as 'open' | 'resolved';
+      if (cuerpo.promote) o.finding = 'H-007';
+    }
+    etagActa = `acta${++version}`;
+    return json(res, method === 'POST' ? 201 : 200, actaRespuesta(), { ETag: `"${etagActa}"` });
   }
   if (method === 'GET' && p === '/api/findings') {
     return json(res, 200, { findings: hallazgos, etag: etagHallazgos } satisfies FindingsResponse, { ETag: `"${etagHallazgos}"` });

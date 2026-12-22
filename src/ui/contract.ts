@@ -20,6 +20,8 @@ export interface SealInfo {
   sameCodeTree: boolean | null;
   /** Working tree has uncommitted changes outside docs/handover. */
   dirty: boolean;
+  /** `check --final` has no errors and the acceptance criterion is met: the seal shows "ready to sign". */
+  readyToSign: boolean;
   checkedAt: string;
 }
 
@@ -130,7 +132,7 @@ export type ActionEvent =
 
 /** Messages of GET /api/events (SSE `data:` JSON). */
 export type PackageEvent =
-  | { type: 'changed'; areas: Array<'state' | 'inbox' | 'review' | 'findings' | 'results' | 'evidence' | 'data'> }
+  | { type: 'changed'; areas: Array<'state' | 'inbox' | 'review' | 'findings' | 'results' | 'evidence' | 'data' | 'acceptance'> }
   | { type: 'action'; runId: string; name: string; state: 'started' | 'finished' };
 
 export interface ApiError {
@@ -382,6 +384,8 @@ export interface AcceptanceResponse {
   /** What `handover check --final` would report (errors only), so the acta screen can show readiness. */
   finalCheck: FinalCheckIssue[];
 }
+
+/** The three mutations answer with the whole AcceptanceResponse (and its new etag in the ETag header); 409 carries the current one in `current`. A missing acceptance.yaml needs no If-Match. */
 
 /** PATCH /api/acceptance/cases/:id with If-Match. */
 export interface CaseUpdate {

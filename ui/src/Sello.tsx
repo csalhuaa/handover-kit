@@ -9,6 +9,7 @@ interface Props {
 
 const VIOLETA = '#4A3AA8';
 const LACRE = '#9E1B32';
+const VISTO = '#23704F';
 
 /** Texto del sello: borde, centro y descripción accesible. */
 export function textosSello(seal: SealInfo, producto: string, version: string) {
@@ -16,21 +17,23 @@ export function textosSello(seal: SealInfo, producto: string, version: string) {
   const borde = `${commit ? `COMMIT ${commit}` : 'SIN COMMIT ENTREGADO'} · ${fechaSello(seal.checkedAt)} · ${`${producto} V${version}`.toUpperCase()} ·`;
   const observaciones = seal.errors + seal.warnings;
   let centro: { grande: string; rotulo: string; pie: string };
-  if (seal.state === 'blocked') {
+  if (seal.readyToSign) {
+    centro = { grande: 'LISTA', rotulo: 'PARA FIRMAR', pie: 'aceptada' };
+  } else if (seal.state === 'blocked') {
     centro = { grande: String(seal.blocking), rotulo: seal.blocking === 1 ? 'BLOQUEO' : 'BLOQUEOS', pie: 'no se puede entregar' };
   } else if (seal.state === 'observations') {
     centro = { grande: String(observaciones), rotulo: observaciones === 1 ? 'OBSERVACIÓN' : 'OBSERVACIONES', pie: 'ninguna bloquea' };
   } else {
     centro = { grande: 'LISTO', rotulo: 'PARA ENTREGAR', pie: 'sin observaciones' };
   }
-  const estado = { ready: 'listo para entregar', observations: `con ${plural(observaciones, 'observación', 'observaciones')}`, blocked: `bloqueado por ${plural(seal.blocking, 'error', 'errores')}` }[seal.state];
+  const estado = seal.readyToSign ? 'lista para firmar, con la aceptación completa' : { ready: 'listo para entregar', observations: `con ${plural(observaciones, 'observación', 'observaciones')}`, blocked: `bloqueado por ${plural(seal.blocking, 'error', 'errores')}` }[seal.state];
   const deriva = seal.sameCodeTree === false ? ', el código cambió después del commit entregado' : '';
   const etiqueta = `Sello de la entrega: ${estado}, ${commit ? `commit ${corto(seal.deliveredCommit)}` : 'sin commit entregado'}${deriva}`;
   return { borde, centro, etiqueta };
 }
 
 export function Sello({ seal, producto, version }: Props) {
-  const color = seal.state === 'blocked' ? LACRE : VIOLETA;
+  const color = seal.readyToSign ? VISTO : seal.state === 'blocked' ? LACRE : VIOLETA;
   const { borde, centro, etiqueta } = textosSello(seal, producto, version);
   const fuente = { fontFamily: 'Schibsted Grotesk, system-ui, sans-serif' };
   const grande = centro.grande.length > 3 ? 25 : 30;
@@ -38,6 +41,7 @@ export function Sello({ seal, producto, version }: Props) {
     <g class={clase} filter="url(#sello-tinta)" fill="none" stroke={color}>
       <circle cx="100" cy="100" r="94" stroke-width="3" />
       <circle cx="100" cy="100" r="66" stroke-width="1.6" />
+      {seal.readyToSign && <circle cx="100" cy="100" r="59" stroke-width="0.9" />}
       <text fill={color} stroke="none" style={fuente} font-weight="700" font-size="12.6" letter-spacing="2.4">
         <textPath href="#sello-borde" textLength="484" lengthAdjust="spacing">{borde}</textPath>
       </text>

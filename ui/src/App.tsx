@@ -8,6 +8,7 @@ import { Evidencia } from './vistas/Evidencia';
 import { Expediente } from './vistas/Expediente';
 import { Hallazgos } from './vistas/Hallazgos';
 import { Mesa } from './vistas/Mesa';
+import { Acta } from './vistas/Acta';
 import { Pronto } from './vistas/Pronto';
 
 export function App() {
@@ -22,13 +23,12 @@ export function App() {
     document.title = `${nombre}${producto}`;
   }, [nombre, producto]);
 
-  const conMargen = vista !== 'acta';
   return (
     <DatosCtx.Provider value={datos}>
       <button class="saltar" type="button" onClick={() => document.getElementById('contenido')?.focus()}>Saltar al contenido</button>
-      <div class={`expediente ${conMargen ? '' : 'sin-margen'}`}>
+      <div class="expediente">
         <Lomo vista={vista} />
-        {vista === 'mesa' ? <Mesa /> : vista === 'bandeja' ? <Bandeja /> : vista === 'hallazgos' ? <Hallazgos /> : vista === 'datos' ? <Datos /> : vista === 'evidencia' ? <Evidencia /> : vista === 'expediente' ? <Expediente /> : <Pronto vista={vista} />}
+        {vista === 'mesa' ? <Mesa /> : vista === 'bandeja' ? <Bandeja /> : vista === 'hallazgos' ? <Hallazgos /> : vista === 'datos' ? <Datos /> : vista === 'evidencia' ? <Evidencia /> : vista === 'expediente' ? <Expediente /> : vista === 'acta' ? <Acta /> : <Pronto vista={vista} />}
       </div>
     </DatosCtx.Provider>
   );

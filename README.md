@@ -231,6 +231,7 @@ El extractor **lista lo que está escrito literalmente y nunca infiere significa
 
 - **Mesa de entrega:** el sello con el commit entregado y el estado (listo, con observaciones o bloqueado, con las mismas reglas que `handover check`), lo que falta agrupado por responsable (tú, el agente o el kit) y el estado de cada folio.
 - **Bandeja:** todos los pendientes con su `archivo:línea` y el fragmento del documento. Respondes en el margen y la respuesta queda en `docs/handover/review.yaml`; los pasos mecánicos (recompilar, sincronizar, diagramas) se ejecutan con un botón y muestran su salida en vivo.
+- **Aceptación y acta:** el cliente marca cada caso de las pruebas de aceptación (Conforme, No conforme, No aplica), abre una observación en los no conformes y puede registrarla como hallazgo. Todo queda en `docs/handover/acceptance.yaml`; los bloques `[[REGISTRO_ACEPTACION]]`, `[[OBSERVACIONES_ACEPTACION]]` y `[[RESUMEN_ACEPTACION]]` del documento de pruebas de aceptación lo llevan al papel, y `handover check` avisa de casos sin ejecutar y, con `--final`, de casos o observaciones críticas sin cerrar.
 - Se actualiza sola cuando el agente o tú cambian archivos.
 
 El agente consulta las respuestas con `handover review list --open` y las cierra con `handover review resolve <id> --note "…"`. La interfaz nunca muestra valores de secretos, no lee fuera del repositorio ni sirve archivos `.env`, y solo edita `handover.yaml`, `findings.yaml`, `notes/*.yaml` y `review.yaml`.
@@ -246,6 +247,7 @@ handover ui --no-open  # solo imprime la dirección
 docs/handover/
 ├── handover.yaml          # marca, app, datos de la entrega, lista de documentos
 ├── findings.yaml          # hallazgos (defectos encontrados durante la entrega)
+├── acceptance.yaml        # opcional: resultados de la aceptación (los llena el cliente en handover ui)
 ├── results/               # resultados de pruebas importados, con su commit
 ├── data/                  # datos extraídos (dependencies.json, schema.json, api.json, facts.json, context.md)
 └── documents/

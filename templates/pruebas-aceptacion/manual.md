@@ -163,36 +163,23 @@ Tabla: Casos de prueba — <Rol o módulo 2>
 
 ## 6. Registro de ejecución
 
-<!-- guía: Lo completa el cliente durante la ejecución, una fila por caso de la sección 5 (mismos identificadores). Nunca marque «Conforme» un caso que no se ejecutó: use «No aplica» con motivo o deje sin marcar. Adjunte evidencia (captura o archivo generado) con nombre estable. Agregue una fila por cada caso al duplicar grupos. -->
+<!-- guía: El bloque genera una fila por cada caso PA-### de la sección 5 (no agregue filas a mano). Sin resultados registrados queda como formulario en blanco para llenar en papel; los resultados que el cliente registra en la interfaz (handover ui, pantalla Aceptación y acta, archivo acceptance.yaml) marcan el estado, el probador, la fecha y la evidencia. Nunca marque «Conforme» un caso que no se ejecutó: use «No aplica» con motivo o deje sin marcar. Adjunte evidencia (captura o archivo generado) con nombre estable. -->
 
-Tabla: Registro de ejecución de los casos de prueba
-| Caso | Resultado real obtenido | Estado | Probador y fecha | Evidencia u observación |
-|---|---|---|---|---|
-| PA-001 | <Completar por el cliente: qué ocurrió realmente> | ☐ Conforme ☐ No conforme ☐ No aplica | <Nombre y fecha> | <Evidencia, ID de observación OBS-XXX> |
-| PA-002 | <Completar por el cliente> | ☐ Conforme ☐ No conforme ☐ No aplica | <Nombre y fecha> | <Evidencia u observación> |
-| PA-003 | <Completar por el cliente> | ☐ Conforme ☐ No conforme ☐ No aplica | <Nombre y fecha> | <Evidencia u observación> |
+[[REGISTRO_ACEPTACION]]
 
 ## 7. Registro de no conformidades y observaciones
 
-<!-- guía: Consigne aquí cada resultado «No conforme» o diferencia menor detectada durante la ejecución. Evidencia necesaria: identificador PA-XXX, captura o archivo adjunto, criticidad acordada, acción correctiva y plazo. Si no se registran incidencias, conserve la primera fila indicando «Sin observaciones». -->
+<!-- guía: El bloque lista las observaciones de acceptance.yaml (cada «No conforme» registrado en la interfaz crea una: caso PA, descripción, criticidad, acción acordada y estado). Sin observaciones registradas deja una fila en blanco para el papel. Una observación puede registrarse además como hallazgo en findings.yaml. -->
 
-Tabla: Registro de no conformidades y observaciones
-| ID obs. | Caso PA | Descripción y evidencia | Criticidad | Acción acordada y plazo | Estado |
-|---|---|---|---|---|---|
-| OBS-001 | <PA-XXX> | <Qué ocurrió, mensaje exacto y referencia a captura o archivo> | <Crítica / Media / Baja> | <Corrección o aceptación acordada, responsable y fecha objetivo> | <Abierta / Resuelta> |
+[[OBSERVACIONES_ACEPTACION]]
 
 ## 8. Resumen de resultados, aceptación y firmas
 
-<!-- guía: Consolide los conteos finales desde el registro de la sección 6, marque una sola decisión de aceptación y recopile las firmas de las partes. La tabla de firmas se genera automáticamente desde delivery.client.representative y delivery.provider en handover.yaml. -->
+<!-- guía: Los conteos del resumen se calculan solos desde el registro de la sección 6 (casos de la sección 5 y acceptance.yaml). Marque una sola decisión de aceptación y recopile las firmas de las partes. La tabla de firmas se genera automáticamente desde delivery.client.representative y delivery.provider en handover.yaml. -->
 
 ### 8.1 Resumen cuantitativo
 
-Tabla: Resumen de resultados por grupo
-| Grupo | Total | Conforme | No conforme | No aplica | Sin ejecutar |
-|---|---|---|---|---|---|
-| 5.1 <Rol o módulo 1> | 2 | | | | |
-| 5.2 <Rol o módulo 2> | 1 | | | | |
-| **Total** | **3** | | | | |
+[[RESUMEN_ACEPTACION]]
 
 ### 8.2 Decisión de aceptación
 

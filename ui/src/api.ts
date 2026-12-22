@@ -1,6 +1,8 @@
 import type {
+  AcceptanceResponse,
   ActionStart,
   ApiError,
+  CaseUpdate,
   DataPage,
   DependencyRow,
   DocumentView,
@@ -11,9 +13,11 @@ import type {
   FindingView,
   FindingsResponse,
   InboxResponse,
+  NewObservation,
   NewReviewRequest,
   NotesKind,
   NotesUpdate,
+  ObservationUpdate,
   ResultsResponse,
   ReviewItem,
   StateResponse,
@@ -56,12 +60,12 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 const sinComillas = (etag: string | null): string | null => (etag ? etag.replace(/^W\//, '').replace(/^"|"$/g, '') : null);
 
-/** PATCH con If-Match; devuelve el cuerpo y el etag nuevo del archivo. */
-async function patchConEtag<T>(path: string, etag: string | null, cuerpo: unknown): Promise<{ cuerpo: T; etag: string | null }> {
+/** PATCH o POST con If-Match; devuelve el cuerpo y el etag nuevo del archivo. */
+async function enviarConEtag<T>(method: 'PATCH' | 'POST', path: string, etag: string | null, cuerpo: unknown): Promise<{ cuerpo: T; etag: string | null }> {
   let res: Response;
   try {
     res = await fetch(path, {
-      method: 'PATCH',
+      method,
       credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json', 'If-Match': etag ? `"${etag}"` : '*' },
       body: JSON.stringify(cuerpo),
@@ -81,6 +85,8 @@ async function patchConEtag<T>(path: string, etag: string | null, cuerpo: unknow
   }
   return { cuerpo: (await res.json()) as T, etag: sinComillas(res.headers.get('ETag')) };
 }
+
+const patchConEtag = <T,>(path: string, etag: string | null, cuerpo: unknown) => enviarConEtag<T>('PATCH', path, etag, cuerpo);
 
 export const getState = (): Promise<StateResponse> => request('/api/state');
 export const getInbox = (): Promise<InboxResponse> => request('/api/inbox');
@@ -124,3 +130,14 @@ export function getData(kind: NotesKind, f: FiltroDatos): Promise<DataPage<Depen
 
 export const patchNotes = (kind: NotesKind, etag: string | null, cambio: NotesUpdate) =>
   patchConEtag<unknown>(`/api/notes/${kind}`, etag, cambio);
+
+export const getAcceptance = (): Promise<AcceptanceResponse> => request('/api/acceptance');
+
+export const patchCase = (id: string, etag: string | null, cambios: CaseUpdate) =>
+  patchConEtag<AcceptanceResponse>(`/api/acceptance/cases/${encodeURIComponent(id)}`, etag, cambios);
+
+export const postObservation = (etag: string | null, nueva: NewObservation) =>
+  enviarConEtag<AcceptanceResponse>('POST', '/api/acceptance/observations', etag, nueva);
+
+export const patchObservation = (id: string, etag: string | null, cambios: ObservationUpdate) =>
+  patchConEtag<AcceptanceResponse>(`/api/acceptance/observations/${encodeURIComponent(id)}`, etag, cambios);

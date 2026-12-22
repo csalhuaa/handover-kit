@@ -31,15 +31,15 @@ It is a recommended document of the package (skill `entrega`). Write it after th
    - Include for each role the permission case: the authorized action works and the restricted one is blocked.
    - Test data are fictitious. Never write real data or credentials.
    - Order the cases so that data created in one is used by the next, and say it in the preconditions.
-7. **Execution record (6) and non-conformities (7):** leave them empty for the client. Only the client fills actual result, status, tester, date and evidence.
-8. **Results and sign-off (8):** keep the totals table consistent with the groups of section 5. The signature table is `[[PARTES]]`; fill `client.representative` and `provider.members` in `handover.yaml`.
+7. **Execution record (6), non-conformities (7) and totals (8.1):** use the blocks `[[REGISTRO_ACEPTACION]]`, `[[OBSERVACIONES_ACEPTACION]]` and `[[RESUMEN_ACEPTACION]]`; they list the cases of section 5 and read `acceptance.yaml`, which the client fills in `handover ui` (Aceptación y acta). Without results they print as a blank paper form. Never fill `acceptance.yaml` for the client.
+8. **Sign-off (8):** the signature table is `[[PARTES]]`; fill `client.representative` and `provider.members` in `handover.yaml`.
 
 ## Check
 
 - `handover lint pruebas-aceptacion` with no errors; review each warning. Placeholders such as `[por confirmar]` in tester names are acceptable in a draft, not in the final version.
 - Every feature of section 4 has at least one case, and every case cites a manual anchor that exists (`handover lint --refs` for internal references).
 - `handover build pruebas-aceptacion`, then look at the PDF: wide tables, cut-off identifiers, the checkbox columns.
-- The case ids and the group totals match between sections 4, 5, 6 and 8.
+- The case ids match between sections 4 and 5 (sections 6 to 8 are generated).
 
 ## Never
 
