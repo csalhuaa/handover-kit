@@ -4,6 +4,15 @@ description: Deployment manual verification checklist (what to prove and how, wi
 
 # Verifying and writing the deployment manual
 
+## One manual, one destination
+
+Write for `delivery.plan.destination` only (`handover guide plan`):
+
+- No mixed steps: another platform (the temporary one included) gets at most the short section 1.5, never steps inside the deployment chapters.
+- A configuration file the destination needs (compose override, proxy config, env template) belongs in the product repository as a fix the person approves: record a finding. Do not paste it for the operator to create.
+- What you did not run on the real server is marked as not verified there, even if it worked on your copy.
+- A finding that prevents deploying to that destination is `blocker`.
+
 ## Checks to run and evidence to keep
 
 Check, at least, and keep the evidence (command and key output line) for the verification report:

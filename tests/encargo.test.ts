@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { FindingsResponse, InboxItem, KitInfo, ReviewItem, SetupResponse, StateResponse } from '../src/ui/contract.js';
-import { sinAplicar, textoAviso, textoEncargo } from '../ui/src/encargo';
+import type { FindingsResponse, InboxItem, KitInfo, PlanResponse, ReviewItem, SetupResponse, StateResponse } from '../src/ui/contract.js';
+import { modoPorDefecto, sinAplicar, textoAviso, textoEncargo } from '../ui/src/encargo';
 
 const state = { product: { name: 'Demo', version: '1.0' }, folios: [] } as unknown as StateResponse;
 const item = (rule: string, title: string): InboxItem => ({ id: rule, rule, title, owner: 'agent', file: null, line: null }) as unknown as InboxItem;
@@ -89,5 +89,30 @@ describe('notice of what the agent has not applied', () => {
     const command = 'node "C:/Mis cosas/kit/dist/cli.js"';
     for (const part of [`${command} review list --open`, `${command} review resolve`, `${command} build --all`, `${command} check`, 'H-001', 'sin hacer push', 'docs/handover']) expect(text).toContain(part);
     expect(textoAviso({ state, items: [], notas: [decision('person')], hallazgos, setup: setup(installed) })).toBe('');
+  });
+});
+
+describe('order of work in the brief', () => {
+  const folio = (content: string) => ({ type: 'manual-usuario', content });
+  const nuevo = { ...state, folios: [folio('template')] } as unknown as StateResponse;
+  const plan = {
+    plan: { destination: { type: 'server', domain: 'app.example.org' } },
+    parts: Object.fromEntries(['destination', 'temporary', 'handover', 'accounts', 'support', 'acceptance'].map((p) => [p, { state: p === 'destination' ? 'decided' : 'pending', missing: p === 'destination' ? [] : ['x'], documents: [] }])),
+  } as unknown as PlanResponse;
+
+  it('with nothing written it asks to review the system, mark destination blockers and stop', () => {
+    const d = { state: nuevo, items: [], notas: [], setup: setup(installed), plan };
+    expect(modoPorDefecto(d)).toBe('revisar');
+    const text = textoEncargo(d);
+    for (const part of ['copia desechable', 'es `blocker`', 'Detente ahí', 'Servidor propio del cliente con Docker (app.example.org)', 'Todavía no está decidido', 'No lo inventes']) expect(text).toContain(part);
+    expect(text).not.toContain('Compila con');
+  });
+
+  it('writing directly keeps the undecided statement and ends with the cross-review; a written package writes by default', () => {
+    const text = textoEncargo({ state: nuevo, items: [], notas: [], setup: setup(installed), plan }, 'escribir');
+    expect(text).toContain('Todavía no está decidido');
+    expect(text.indexOf('revisión cruzada')).toBeGreaterThan(0);
+    expect(text.indexOf('revisión cruzada')).toBeLessThan(text.indexOf('Compila con'));
+    expect(modoPorDefecto({ state: { ...state, folios: [folio('written')] } as unknown as StateResponse, items: [], notas: [], setup: setup(installed) })).toBe('escribir');
   });
 });

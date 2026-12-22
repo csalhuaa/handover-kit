@@ -1,7 +1,7 @@
 import { Fragment } from 'preact';
-import { useEffect } from 'preact/hooks';
+import { useEffect, useState } from 'preact/hooks';
 import type { FindingSeverity, FindingStatus, FindingView, ResultSuiteView } from '../../../src/ui/contract';
-import { getFindings, getResults } from '../api';
+import { ApiFailure, getFindings, getResults, patchFinding } from '../api';
 import { useDatos } from '../datos';
 import { corto, duracion, fechaDia, plural } from '../format';
 import { FichaHallazgo, GRAVEDAD } from '../hallazgo';
@@ -9,6 +9,7 @@ import { useLista } from '../lista';
 import { Panel } from '../panel';
 import { useRecurso } from '../recurso';
 import { useRuta } from '../router';
+import { decisionDe } from '../tuyo';
 import { conMarcas, Encabezado, ErrorLectura } from './comunes';
 
 const ORDEN_GRAVEDAD: FindingSeverity[] = ['blocker', 'high', 'medium', 'low'];
@@ -30,6 +31,66 @@ function Correccion({ f }: { f: FindingView }) {
 }
 
 type AtributosFila = ReturnType<ReturnType<typeof useLista>['fila']>;
+
+/** Aceptar varios a la vez como limitaciones conocidas, con un mismo motivo. */
+function AceptarVarios({ lista, etag, alTerminar }: { lista: FindingView[]; etag: string | null; alTerminar: () => void }) {
+  const [marcados, setMarcados] = useState<string[]>([]);
+  const [motivo, setMotivo] = useState('');
+  const [ocupado, setOcupado] = useState(false);
+  const [aviso, setAviso] = useState<{ ok: boolean; texto: string } | null>(null);
+  const elegidos = lista.filter((f) => marcados.includes(f.id));
+
+  const aceptar = async (e: Event): Promise<void> => {
+    e.preventDefault();
+    if (!elegidos.length || !motivo.trim() || ocupado) return;
+    setOcupado(true);
+    setAviso(null);
+    let actual = etag;
+    const hechos: string[] = [];
+    try {
+      // Uno tras otro: cada escritura devuelve la versión sobre la que va la siguiente.
+      for (const f of elegidos) {
+        const r = await patchFinding(f.id, actual, { status: 'accepted', note: f.note ? `${f.note.trimEnd()}\n${motivo.trim()}` : motivo.trim() });
+        actual = r.etag;
+        hechos.push(f.id);
+      }
+      setMarcados([]);
+      setMotivo('');
+      setAviso({ ok: true, texto: `${plural(hechos.length, 'hallazgo aceptado', 'hallazgos aceptados')} como limitación conocida: ${hechos.join(', ')}.` });
+    } catch (err) {
+      setAviso({ ok: false, texto: `${err instanceof ApiFailure && err.status === 409 ? 'findings.yaml cambió mientras guardabas.' : 'No se pudo guardar.'} ${hechos.length ? `Sí se guardaron: ${hechos.join(', ')}.` : 'No se guardó ninguno.'} Sin guardar: ${elegidos.filter((f) => !hechos.includes(f.id)).map((f) => f.id).join(', ')}. Revisa y vuelve a aceptar esos.` });
+      setMarcados((m) => m.filter((x) => !hechos.includes(x)));
+    } finally {
+      setOcupado(false);
+      alTerminar();
+    }
+  };
+
+  return (
+    <details class="aceptar-varios">
+      <summary>Aceptar varios a la vez como limitaciones conocidas</summary>
+      <form onSubmit={aceptar}>
+        <fieldset disabled={ocupado}>
+          <legend class="sr">Hallazgos que se entregan así</legend>
+          {lista.map((f) => (
+            <label key={f.id} class="casilla">
+              <input type="checkbox" checked={marcados.includes(f.id)} onChange={(e) => setMarcados((m) => (e.currentTarget.checked ? [...m, f.id] : m.filter((x) => x !== f.id)))} />
+              <span><span class="id">{f.id}</span> {conMarcas(f.title)}</span>
+            </label>
+          ))}
+        </fieldset>
+        <label class="dato">
+          <span>Motivo para entregar así (el mismo para todos; no se imprime)</span>
+          <textarea rows={2} value={motivo} onInput={(e) => setMotivo(e.currentTarget.value)} />
+        </label>
+        <button class="boton" type="submit" disabled={!elegidos.length || !motivo.trim() || ocupado}>
+          {ocupado ? 'Guardando…' : `Aceptar ${plural(elegidos.length, 'marcado', 'marcados')}`}
+        </button>
+      </form>
+      {aviso && <p class={aviso.ok ? 'ayuda' : 'mal'} role={aviso.ok ? 'status' : 'alert'}>{aviso.texto}</p>}
+    </details>
+  );
+}
 
 function FilaHallazgo({ f, attrs }: { f: FindingView; attrs: AtributosFila }) {
   return (
@@ -90,10 +151,10 @@ function FilaSuite({ s, attrs }: { s: ResultSuiteView; attrs: AtributosFila }) {
   );
 }
 
-function NotaHallazgo({ f, etag, alGuardar, alRecargar }: { f: FindingView; etag: string | null; alGuardar: () => void; alRecargar: () => void }) {
+function NotaHallazgo({ f, etag, alGuardar, alRecargar, alDecidir }: { f: FindingView; etag: string | null; alGuardar: () => void; alRecargar: () => void; alDecidir?: () => void }) {
   return (
     <div class="detalle">
-      <FichaHallazgo key={f.id} f={f} etag={etag} alGuardar={alGuardar} alRecargar={alRecargar} />
+      <FichaHallazgo key={f.id} f={f} etag={etag} alGuardar={alGuardar} alRecargar={alRecargar} alDecidir={alDecidir} />
     </div>
   );
 }
@@ -138,10 +199,13 @@ export function Hallazgos() {
     hallazgos.recargar();
     datos.recargar();
   };
-  const lista = ordenarHallazgos(hallazgos.datos?.findings ?? []);
+  const { params } = useRuta();
+  /** Solo los graves que esperan decisión, para resolverlos uno tras otro. */
+  const graves = params.get('filtro') === 'graves';
+  const todos = ordenarHallazgos(hallazgos.datos?.findings ?? []);
+  const lista = graves ? todos.filter((f) => f.status === 'open' && f.severity === 'high' && !decisionDe(datos.notas, f.id)) : todos;
   const suites = resultados.datos?.suites ?? [];
   const claves = [...lista.map((f) => `h:${f.id}`), ...suites.map((s) => `s:${s.name}`)];
-  const { params } = useRuta();
   const sel = useLista(claves);
   const pedido = params.get('id');
   useEffect(() => {
@@ -149,12 +213,19 @@ export function Hallazgos() {
   }, [pedido, claves.length]);
   const etag = hallazgos.datos?.etag ?? null;
   const cargando = (hallazgos.cargando && !hallazgos.datos) || (resultados.cargando && !resultados.datos);
-  const abiertos = lista.filter((f) => f.status === 'open').length;
+  const abiertos = todos.filter((f) => f.status === 'open').length;
 
   const hallazgoActual = lista.find((f) => `h:${f.id}` === sel.elegido) ?? null;
   const suiteActual = suites.find((s) => `s:${s.name}` === sel.elegido) ?? null;
+  /** Guardada una decisión, pasa al siguiente sin decidir. */
+  const siguiente = (f: FindingView) => (): void => {
+    if (!graves) return;
+    const i = lista.findIndex((x) => x.id === f.id);
+    const otro = lista[i + 1] ?? lista.find((x) => x.id !== f.id);
+    if (otro) sel.elegir(`h:${otro.id}`);
+  };
   const nota = hallazgoActual
-    ? <NotaHallazgo f={hallazgoActual} etag={etag} alGuardar={guardado} alRecargar={guardado} />
+    ? <NotaHallazgo f={hallazgoActual} etag={etag} alGuardar={guardado} alRecargar={guardado} alDecidir={siguiente(hallazgoActual)} />
     : suiteActual ? <NotaSuite s={suiteActual} /> : null;
 
   const reintentar = (): void => {
@@ -169,13 +240,17 @@ export function Hallazgos() {
           <ErrorLectura error={hallazgos.error ?? resultados.error} alReintentar={reintentar} />
           <Encabezado titulo="Hallazgos y pruebas">
             <p class="explica" aria-live="polite">
-              {cargando ? 'Leyendo la entrega…' : `${plural(abiertos, 'hallazgo abierto', 'hallazgos abiertos')} de ${lista.length}, ${plural(suites.length, 'suite de pruebas', 'suites de pruebas')}`}
+              {cargando ? 'Leyendo la entrega…' : `${plural(abiertos, 'hallazgo abierto', 'hallazgos abiertos')} de ${todos.length}, ${plural(suites.length, 'suite de pruebas', 'suites de pruebas')}`}
             </p>
           </Encabezado>
 
           <section class="grupo" aria-labelledby="g-hallazgos">
-            <h2 id="g-hallazgos">Hallazgos<span class="cuenta">{lista.length}</span></h2>
-            {lista.length === 0 && !cargando ? (
+            <h2 id="g-hallazgos">{graves ? 'Graves sin decidir' : 'Hallazgos'}<span class="cuenta">{lista.length}</span></h2>
+            {graves && <p class="ayuda">Decide cada uno en su ficha; al guardar pasa al siguiente. <a href="#/hallazgos">Ver todos los hallazgos</a></p>}
+            {graves && lista.length > 1 && <AceptarVarios lista={lista} etag={etag} alTerminar={guardado} />}
+            {graves && lista.length === 0 && !cargando ? (
+              <p role="status">No queda ningún hallazgo grave sin decidir. <a href="#/mesa">Volver a Entrega</a></p>
+            ) : lista.length === 0 && !cargando ? (
               <p>No hay hallazgos registrados. Cuando el equipo o el agente encuentren uno, anótalo en <code>findings.yaml</code> y aparecerá aquí.</p>
             ) : (
               <>
@@ -183,7 +258,7 @@ export function Hallazgos() {
                   {lista.map((f) => (
                     <Fragment key={f.id}>
                       <FilaHallazgo f={f} attrs={sel.fila(`h:${f.id}`)} />
-                      {sel.angosto && sel.elegido === `h:${f.id}` && <li role="none" class="detalle-en-fila"><NotaHallazgo f={f} etag={etag} alGuardar={guardado} alRecargar={guardado} /></li>}
+                      {sel.angosto && sel.elegido === `h:${f.id}` && <li role="none" class="detalle-en-fila"><NotaHallazgo f={f} etag={etag} alGuardar={guardado} alRecargar={guardado} alDecidir={siguiente(f)} /></li>}
                     </Fragment>
                   ))}
                 </ul>

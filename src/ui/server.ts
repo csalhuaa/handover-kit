@@ -11,6 +11,7 @@ import type { ApiError } from './contract.js';
 import { ActionApiError, createActionRunner } from './api/actions.js';
 import { createActivity } from './api/activity.js';
 import { getDeliveryResponse, patchDeliveryResponse } from './api/delivery.js';
+import { getPlanResponse, patchPlanResponse } from './api/plan.js';
 import { getAcceptanceResponse, getTraceabilityResponse, patchCaseResponse, patchObservationResponse, postObservationResponse, type AcceptanceHttpResult } from './api/acceptance.js';
 import { attachmentDisposition, resolvePackageAsset, SVG_CSP_VALUE } from './api/asset.js';
 import { getDataResponse, patchNotesResponse } from './api/data.js';
@@ -549,6 +550,31 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServerH
           const ifMatch = req.headers['if-match'];
           const result = patchDeliveryResponse({ pkg, payload, ifMatchHeader: Array.isArray(ifMatch) ? ifMatch[0] : ifMatch });
           if (result.status === 200) eventsHub.emitChanged(['state', 'inbox']);
+          sendJson(res, result.status, result.body, result.etag ? { ETag: `"${result.etag}"` } : undefined);
+          return;
+        }
+
+        if (pathname === '/api/plan' && method === 'GET') {
+          const result = getPlanResponse(loadFreshPackage(packageDir));
+          sendJson(res, result.status, result.body, result.etag ? { ETag: `"${result.etag}"` } : undefined);
+          return;
+        }
+
+        if (pathname === '/api/plan' && method === 'PATCH') {
+          const pkg = loadFreshPackage(packageDir);
+          let payload: unknown;
+          try {
+            payload = await readJsonBody(req, pkg.config.locale);
+          } catch (err) {
+            if (err instanceof BodyError) {
+              sendError(res, err.status, err.message);
+              return;
+            }
+            throw err;
+          }
+          const ifMatch = req.headers['if-match'];
+          const result = patchPlanResponse({ pkg, repoDir, payload, ifMatchHeader: Array.isArray(ifMatch) ? ifMatch[0] : ifMatch });
+          if (result.status === 200) eventsHub.emitChanged(['state', 'inbox', 'review']);
           sendJson(res, result.status, result.body, result.etag ? { ETag: `"${result.etag}"` } : undefined);
           return;
         }

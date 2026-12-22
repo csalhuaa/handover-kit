@@ -11,7 +11,13 @@
 
 ### 1.1 Propósito
 
-Este documento define el plan, los criterios de aceptación y los casos de prueba que permiten a **{{client.organization}}** validar **{{product.name}}**, versión {{product.version}} (rama {{source.branch}}, commit {{source.commitShort}}), con fecha de entrega {{dates.delivery}}. Los casos se derivan de los procedimientos documentados en el Manual de usuario ({{docs.manual-usuario.code}}, versión {{docs.manual-usuario.version}}). La estructura está basada en los elementos de especificación de pruebas de ISO/IEC/IEEE 29119-3 (diseño de pruebas, casos, procedimiento y registro de ejecución); no declara conformidad con la norma.
+Este documento define el plan, los criterios de aceptación y los casos de prueba que permiten a **{{client.organization}}** validar **{{product.name}}**, versión {{product.version}} (rama {{source.branch}}, commit {{source.commitShort}}), con fecha de entrega {{dates.delivery}}. La estructura está basada en los elementos de especificación de pruebas de ISO/IEC/IEEE 29119-3 (diseño de pruebas, casos, procedimiento y registro de ejecución); no declara conformidad con la norma.
+
+<!-- si-existe: manual-usuario -->
+Los casos se derivan de los procedimientos documentados en el Manual de usuario ({{docs.manual-usuario.code}}, versión {{docs.manual-usuario.version}}).
+<!-- si-no -->
+Los casos se derivan de las funciones del sistema entregado.
+<!-- fin-si -->
 
 Una vez ejecutados y firmados, los resultados de las secciones 6 y 8 sirven como registro formal de aceptación del sistema.
 
@@ -20,7 +26,7 @@ Una vez ejecutados y firmados, los resultados de las secciones 6 y 8 sirven como
 Tabla: Alcance de las pruebas de aceptación
 | Incluye | No incluye |
 |---|---|
-| <Módulos y flujos operativos principales por rol en la interfaz web o aplicación móvil; contrastar con {{docs.manual-usuario.code}}> | <Infraestructura de producción definitiva aún no aprovisionada, pruebas de carga masiva o plataformas no comprometidas> |
+| <Módulos y flujos operativos principales por rol en la interfaz web o aplicación móvil; contrastar con el manual de usuario> | <Infraestructura de producción definitiva aún no aprovisionada, pruebas de carga masiva o plataformas no comprometidas> |
 | <Validación de permisos por rol y documentos generados por el sistema> | <Nuevos requisitos o mejoras fuera del alcance acordado para esta entrega> |
 
 ### 1.3 Documentos relacionados
@@ -47,15 +53,9 @@ Tabla: Elementos técnicos del entorno de prueba
 
 ### 2.2 Participantes y roles evaluados
 
-Tabla: Participantes de las pruebas de aceptación
-| Participación | Nombre | Rol evaluado | Casos asignados |
-|---|---|---|---|
-| Coordinación y conformidad | {{client.representative.name}} ({{client.representative.role}}) | Supervisión general y firma | Todos |
-| Probador por rol | <Nombre designado por {{client.organization}}> | <Rol operativo principal> | <Rango, p. ej., PA-001 a PA-002> |
-| Probador por rol | <Nombre designado por {{client.organization}}> | <Rol administrador o supervisor> | <Rango, p. ej., PA-003 en adelante> |
-| Apoyo técnico | {{provider.name}} | Resolución de dudas y registro de observaciones | — |
+[[PLAN_ACEPTACION]]
 
-Período acordado de ejecución: <Fecha de inicio> a <Fecha de cierre>.
+<Indique qué casos ejecuta cada participante, por sus identificadores.>
 
 ## 3. Criterios de entrada, salida y ejecución
 
@@ -67,7 +67,7 @@ Tabla: Criterios de entrada antes de iniciar la ejecución
 | Criterio | Verificación | Estado |
 |---|---|---|
 | Entorno de prueba operativo sobre el commit {{source.commitShort}} | <Acceso verificado a la aplicación y servicios asociados> | ☐ Sí ☐ No |
-| Manual de usuario ({{docs.manual-usuario.code}}) disponible para los probadores | <Confirmar entrega de la versión {{docs.manual-usuario.version}}> | ☐ Sí ☐ No |
+| Guía de uso disponible para los probadores | <Confirmar la entrega del manual de usuario o de otra guía, con su versión> | ☐ Sí ☐ No |
 | Cuentas y datos de prueba ficticios preparados | <Confirmar entrega de accesos por canal seguro> | ☐ Sí ☐ No |
 | Verificación interna previa del equipo proveedor concluida | <Confirmar disponibilidad de la evidencia o informe de verificación> | ☐ Sí ☐ No |
 
@@ -115,7 +115,7 @@ Tabla: Datos de prueba requeridos
 | <Usuario de prueba adicional> | <Cuenta auxiliar para probar restricciones de rol o bloqueo de acceso, si aplica> |
 
 1. Ejecute los casos **en el orden indicado**: los casos posteriores pueden depender de los datos creados en casos previos.
-2. Siga los pasos exactos de cada caso (sección 5) y consulte el procedimiento completo en el Manual de usuario ({{docs.manual-usuario.code}}) mediante el ancla indicada en cada caso.
+2. Siga los pasos exactos de cada caso (sección 5); cada caso indica dónde consultar el procedimiento completo.
 3. Compare el resultado real con el resultado esperado, anótelo en el registro de ejecución (sección 6) y marque **Conforme**, **No conforme** o **No aplica**.
 4. Si un caso resulta **No conforme**, anote el detalle y el código de seguimiento (por ejemplo, `OBS-001`) en la columna «Observación», regístrelo en la sección 7 y adjunte evidencia (captura o archivo generado).
 5. Si un caso no puede ejecutarse debido al fallo de un caso previo, márquelo como **No conforme** e indique el ID del caso bloqueante.
@@ -127,8 +127,8 @@ Tabla: Datos de prueba requeridos
 Tabla: Características a probar y condiciones de prueba
 | ID | Característica a probar | Rol | Condiciones de prueba | Trazabilidad (requisito o manual) | Casos |
 |---|---|---|---|---|---|
-| CP-01 | <Función o flujo, p. ej., inicio de sesión y menú por rol> | <Rol> | <Situaciones que se ejercitan: dato válido, dato inválido, permiso denegado> | <Requisito acordado o apartado de {{docs.manual-usuario.code}}> | <PA-001> |
-| CP-02 | <Función o flujo principal del rol> | <Rol> | <Condiciones: datos mínimos, campos obligatorios, estados posibles> | <Requisito acordado o apartado de {{docs.manual-usuario.code}}> | <PA-002> |
+| CP-01 | <Función o flujo, p. ej., inicio de sesión y menú por rol> | <Rol> | <Situaciones que se ejercitan: dato válido, dato inválido, permiso denegado> | <Requisito acordado o apartado del manual de usuario> | <PA-001> |
+| CP-02 | <Función o flujo principal del rol> | <Rol> | <Condiciones: datos mínimos, campos obligatorios, estados posibles> | <Requisito acordado o apartado del manual de usuario> | <PA-002> |
 
 Las características que quedan fuera de esta ejecución se consignan en el alcance (sección 1.2).
 

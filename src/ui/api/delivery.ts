@@ -5,6 +5,8 @@ import { z } from 'zod';
 import { getStrings } from '../../i18n.js';
 import { createManifestSchema, type LoadedPackage } from '../../manifest.js';
 import { normalizeEtag } from '../../review.js';
+import { setYaml } from '../../yaml-edit.js';
+import { looksLikeCredential } from './plan.js';
 import type { ApiError, DeliveryKey, DeliveryResponse } from '../contract.js';
 
 /** The only fields of handover.yaml the interface writes, all under `delivery`, with the placeholder of the template. */
@@ -51,15 +53,20 @@ function read(configPath: string): { content: string; etag: string } {
   return { content: buf.toString('utf8'), etag: createHash('sha256').update(buf).digest('hex') };
 }
 
+const declaredAbsent = (doc: YAML.Document): string[] => ((doc.toJS() as { delivery?: { notApplicable?: string[] } })?.delivery?.notApplicable ?? []);
+
 function responseOf(content: string, etag: string): DeliveryResponse {
   const doc = YAML.parseDocument(content);
+  const notApplicable = declaredAbsent(doc);
   return {
     etag,
     fields: DELIVERY_KEYS.map((key) => {
       const raw = doc.getIn(pathOf(key));
       const text = raw === undefined || raw === null ? '' : String(raw);
-      const missing = isPlaceholder(text);
-      return { key, value: missing || !text ? null : text, missing };
+      const no = !text && notApplicable.includes(key);
+      // Optional and simply absent is not an answer: only «No aplica» is. The blank signature line needs none.
+      const missing = isPlaceholder(text) || (!text && !no && OPTIONAL.has(key) && key !== 'dates.signature');
+      return { key, value: isPlaceholder(text) || !text ? null : text, missing, ...(no ? { notApplicable: true } : {}) };
     }),
   };
 }
@@ -155,6 +162,7 @@ export function patchDeliveryResponse(options: { pkg: LoadedPackage; payload: un
       continue;
     }
     if (/[\r\n]/.test(value) || isPlaceholder(value)) return fail(s.badText);
+    if (looksLikeCredential(value)) return fail(getStrings(pkg.config.locale).ui.plan.secret);
     if (key.startsWith('dates.') && !isDate(value)) return fail(s.badDate(value));
     if (key === 'codePrefix' && !/^[A-Z0-9]{2,6}$/.test(value)) return fail(s.badPrefix);
     values.push([key, value]);
@@ -167,7 +175,11 @@ export function patchDeliveryResponse(options: { pkg: LoadedPackage; payload: un
     const path = pathOf(key);
     trimmed = removeKey(trimmed, key.endsWith('.name') ? path.slice(0, -1) : path);
   }
-  const next = writeValues(trimmed, values);
+  const before = declaredAbsent(doc);
+  const written = new Set(values.filter(([key, v]) => v !== PLACEHOLDERS[key]).map(([key]) => key as string));
+  const declared = [...new Set([...before, ...(parsed.data.notApplicable ?? [])])].filter((k) => !written.has(k));
+  let next = writeValues(trimmed, values);
+  if (declared.join() !== before.join()) next = setYaml(next, ['delivery', 'notApplicable'], declared.length ? declared : undefined);
   if (next === content) return { status: 200, etag, body: responseOf(content, etag) };
   const valid = createManifestSchema(pkg.config.locale).safeParse(YAML.parse(next));
   if (!valid.success) return fail(valid.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; '));
@@ -175,6 +187,6 @@ export function patchDeliveryResponse(options: { pkg: LoadedPackage; payload: un
   const tmp = `${pkg.configPath}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`;
   fs.writeFileSync(tmp, next, 'utf8');
   fs.renameSync(tmp, pkg.configPath);
-  const written = read(pkg.configPath).etag;
-  return { status: 200, etag: written, body: responseOf(next, written) };
+  const saved = read(pkg.configPath).etag;
+  return { status: 200, etag: saved, body: responseOf(next, saved) };
 }

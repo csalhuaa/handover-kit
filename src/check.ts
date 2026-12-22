@@ -51,7 +51,10 @@ import {
 } from './api.js';
 import { ACCEPTANCE_FILENAME, acceptancePath, buildAcceptanceView, loadAcceptance, type CaseDef } from './acceptance.js';
 import { buildTraceability } from './traceability.js';
-import { loadDocumentSource, prepareDocument, type DocumentSource } from './document.js';
+import { loadDocumentSource, prepareDocument, undecidedDeliveryData, type DocumentSource } from './document.js';
+import { partOfBlock, partStatus, type PlanPart, type PlanSource } from './plan.js';
+import { looksLikeTemplate } from './scaffold.js';
+import { readDecisions } from './review.js';
 import { checkFacts } from './facts-check.js';
 import { FACTS_BLOCK_NAMES } from './facts-blocks.js';
 import { FACTS_REL_PATH } from './facts-types.js';
@@ -73,6 +76,7 @@ import {
   findTemplatePlaceholdersOnLine,
   findUnresolvedMarkersOnLine,
   isMarkerCode,
+  MARKER_CODES,
   lintManual,
 } from './manual/lint.js';
 import { parseManual } from './manual/parse.js';
@@ -111,6 +115,9 @@ export interface CheckIssue {
   finding?: { id: string; title: string };
   /** manifest-placeholder: path of the field in handover.yaml ("delivery.client.organization"). */
   field?: string;
+  /** manifest-placeholder: the unfilled text, and the documents that print it. */
+  placeholder?: string;
+  citedIn?: string[];
 }
 
 function fixHintFor(issue: CheckIssue, locale: Locale): string | undefined {
@@ -550,7 +557,8 @@ function unusedSharedInputs(source: DocumentSource | null): Set<string> {
   const text = source.markdown;
   const blocks = [...text.matchAll(/\[\[\s*([A-Za-z_]+)/g)].map((m) => m[1].toUpperCase());
   if (!blocks.some((b) => FACTS_BLOCK_NAMES.has(b))) unused.add(FACTS_REL_PATH);
-  const printsFindings = blocks.some((b) => /^(HALLAZGOS|FINDINGS|TRAZABILIDAD|TRACEABILITY)$/.test(b)) || /\{\{[^}]*findings|\bH-\d/i.test(text);
+  if (!blocks.some((b) => b === 'ACUERDOS_HALLAZGOS' || b === 'FINDING_AGREEMENTS')) unused.add(REVIEW_FILENAME);
+  const printsFindings = blocks.some((b) => /^(HALLAZGOS|FINDINGS|TRAZABILIDAD|TRACEABILITY|ACUERDOS_HALLAZGOS|FINDING_AGREEMENTS)$/.test(b)) || /\{\{[^}]*findings|\bH-\d/i.test(text);
   if (!printsFindings) unused.add(FINDINGS_FILENAME);
   return unused;
 }
@@ -594,6 +602,7 @@ export function collectDocumentInputs(
   addFile(pkg.configPath);
   const unused = unusedSharedInputs(source);
   if (!unused.has(FINDINGS_FILENAME)) addFile(path.join(pkg.dir, FINDINGS_FILENAME));
+  if (!unused.has(REVIEW_FILENAME)) addFile(path.join(pkg.dir, REVIEW_FILENAME));
   addFile(path.join(pkg.dir, DATA_DIRNAME, DEPENDENCIES_FILENAME));
   addFile(path.join(pkg.dir, NOTES_DIRNAME, DEPENDENCIES_NOTES_FILENAME));
   addFile(path.join(pkg.dir, SCHEMA_REL_PATH));
@@ -857,6 +866,16 @@ function formatFieldPath(yamlPath: Array<string | number>): string {
   return out;
 }
 
+/** Whether the placeholder is typed in that line of the document, as opposed to coming from handover.yaml. */
+function writtenInDocument(pkgDir: string, at: { file?: string; line?: number }, placeholder: string): boolean {
+  if (!at.file || at.line === undefined) return false;
+  try {
+    return (fs.readFileSync(path.join(pkgDir, at.file), 'utf8').split(/\r?\n/)[at.line - 1] ?? '').includes(placeholder);
+  } catch {
+    return false;
+  }
+}
+
 function collectManifestPlaceholders(
   pkg: LoadedPackage,
   level: CheckIssueLevel,
@@ -889,6 +908,7 @@ function collectManifestPlaceholders(
             ...(line !== undefined ? { line } : {}),
             message: cStrings.manifestPlaceholder(fieldPath, placeholder),
             field: fieldPath,
+            placeholder,
           });
         }
       }
@@ -1632,6 +1652,18 @@ export async function checkPackage(options: CheckPackageOptions): Promise<CheckR
 
   const knownFindingIds = new Set(findingsState.findings.map((f) => f.id));
 
+  // Data nobody decided: what each included document cites, to report each one once for the whole package.
+  const manifestDelivery = pkg.manifest?.delivery;
+  const plannedBy = new Map<PlanPart, ResolvedDocument[]>();
+  const askedBy = new Map<string, ResolvedDocument[]>();
+  const note = <K>(map: Map<K, ResolvedDocument[]>, key: K, doc: ResolvedDocument) => {
+    const list = map.get(key) ?? [];
+    if (!list.includes(doc)) map.set(key, [...list, doc]);
+  };
+  const deliveryQuestions = strings.plan.deliveryQuestions;
+  const undecidedData = new Set(undecidedDeliveryData(manifestDelivery));
+  const generatedQuestions = new Set(Object.values(deliveryQuestions).map((q) => strings.lint.messages.openQuestion(q)));
+
   // Rules 5, 6, 7 (documents), 9, 10
   for (const doc of pkg.documents) {
     if (!fs.existsSync(doc.dir) || !fs.statSync(doc.dir).isDirectory()) {
@@ -1714,6 +1746,25 @@ export async function checkPackage(options: CheckPackageOptions): Promise<CheckR
     // Rule 6: unresolved variables and unknown blocks (reuse build resolver without rendering)
     const { resolvedMarkdown, parsed, varIssues, blockIssues } = prepared;
 
+    const authored = source.markdown.replace(/<!--[\s\S]*?-->/g, '');
+    if (manifestDelivery) {
+      for (const block of parseManual(source.markdown).blocks) {
+        const part = block.type === 'data_block' ? partOfBlock(block.name) : undefined;
+        if (part) note(plannedBy, part, doc);
+      }
+      for (const [, key] of authored.matchAll(/\{\{\s*([\w.]+)\s*\}\}/g)) {
+        if (undecidedData.has(key)) note(askedBy, key, doc);
+      }
+      const concerned = findingsState.findings.filter((f) => (f.status === 'open' || f.status === 'accepted') && f.affects?.includes(doc.type));
+      if (concerned.length && !looksLikeTemplate(doc.dir, doc.custom ? 'personalizado' : doc.type)) {
+        const text = `${authored}\n${JSON.stringify(parsed.blocks)}`;
+        for (const f of concerned) {
+          if (new RegExp(`\\b${f.id}\\b`).test(text)) continue;
+          issues.push({ code: 'finding-not-cited', level: 'warning', area: doc.type, file: source.files[0], message: cStrings.findingNotCited(f.id, doc.title) });
+        }
+      }
+    }
+
     // Rule 12: acceptance.yaml against the cases of the acceptance document
     if (pkg.mode === 'manifest' && doc.type === 'pruebas-aceptacion') {
       issues.push(...inspectAcceptance(pkg, doc, prepared.acceptanceCases, final, locale));
@@ -1791,6 +1842,19 @@ export async function checkPackage(options: CheckPackageOptions): Promise<CheckR
 
     const elevatePlaceholders = final || doc.status === 'final';
     for (const warn of lintResult.warnings) {
+      // The question a missing delivery datum renders as is reported once, below, with where to answer it.
+      if (warn.code === MARKER_CODES.question && generatedQuestions.has(warn.message)) continue;
+      // A hole that comes from handover.yaml is one datum to fill there, not a defect of each document that prints it.
+      if (warn.code === 'template-placeholder') {
+        const holes = issues.filter((i) => i.code === 'manifest-placeholder' && i.placeholder && warn.message.includes(`"${i.placeholder}"`));
+        if (holes.length > 0 && !holes.some((i) => writtenInDocument(pkg.dir, warn, i.placeholder!))) {
+          for (const hole of holes) {
+            if (elevatePlaceholders) hole.level = 'error';
+            if (!hole.citedIn?.includes(doc.type)) hole.citedIn = [...(hole.citedIn ?? []), doc.type];
+          }
+          continue;
+        }
+      }
       const isPlaceholder =
         isMarkerCode(warn.code) || warn.code === 'template-placeholder';
       issues.push({
@@ -1887,6 +1951,11 @@ export async function checkPackage(options: CheckPackageOptions): Promise<CheckR
     }
   }
 
+  // What a dependency is for is only missed when a document of the delivery prints it.
+  if (pkg.documents.length > 0 && !pkg.documents.some((d) => /\[\[(DEPENDENCIAS|DEPENDENCIES)\s[^\]]*(directas|direct)\b/.test(loadDocumentSource(d.dir, d.relDir)?.markdown ?? ''))) {
+    for (let i = issues.length - 1; i >= 0; i--) if (issues[i].code === 'deps-missing-purpose') issues.splice(i, 1);
+  }
+
   // Rule 11: open items in review.yaml
   if (pkg.mode === 'manifest') {
     try {
@@ -1916,6 +1985,55 @@ export async function checkPackage(options: CheckPackageOptions): Promise<CheckR
         area: 'review',
         file: REVIEW_FILENAME,
         message: cStrings.reviewInvalid(err instanceof Error ? err.message : String(err)),
+      });
+    }
+  }
+
+  // The certificate prints how each pending finding will be handled: what is not agreed yet is reported once.
+  const agreementDocs = pkg.documents.filter((d) => /^\s*\[\[(ACUERDOS_HALLAZGOS|FINDING_AGREEMENTS)\]\]/m.test((loadDocumentSource(d.dir, d.relDir)?.markdown ?? '').replace(/<!--[\s\S]*?-->/g, '')));
+  if (agreementDocs.length > 0 && !findingsState.loadFailed) {
+    let decisions: ReturnType<typeof readDecisions> = {};
+    try {
+      decisions = readDecisions(pkg.dir, locale);
+    } catch {
+      // A broken review.yaml is reported above.
+    }
+    const open = findingsState.findings.filter((f) => f.status === 'open');
+    const undecided = open.filter((f) => !decisions[f.id]).length;
+    const undated = open.filter((f) => decisions[f.id] && !decisions[f.id].due).length;
+    if (undecided + undated > 0) {
+      issues.push({
+        code: 'agreement-pending',
+        level: final || agreementDocs.some((d) => d.status === 'final') ? 'error' : 'warning',
+        area: 'findings',
+        file: FINDINGS_FILENAME,
+        message: cStrings.agreementPending(undecided, undated, agreementDocs.map((d) => d.title).join(', ')),
+      });
+    }
+  }
+
+  // Rule 13: decisions and optional data that a document prints and nobody took.
+  if (manifestDelivery) {
+    const levelFor = (docs: ResolvedDocument[]): CheckIssueLevel => (final || docs.some((d) => d.status === 'final') ? 'error' : 'warning');
+    for (const [part, docs] of plannedBy) {
+      if (partStatus(part, manifestDelivery as PlanSource).missing.length === 0) continue;
+      issues.push({
+        code: 'plan-undecided',
+        level: levelFor(docs),
+        area: 'delivery',
+        file: pkg.configFile,
+        message: cStrings.planUndecided(strings.plan.partNames[part], docs.map((d) => d.title)),
+        field: `delivery.plan.${part}`,
+      });
+    }
+    for (const [key, docs] of askedBy) {
+      issues.push({
+        code: 'delivery-undecided',
+        level: levelFor(docs),
+        area: 'delivery',
+        file: pkg.configFile,
+        message: cStrings.deliveryUndecided(strings.plan.deliveryNames[key], key),
+        field: `delivery.${key}`,
       });
     }
   }

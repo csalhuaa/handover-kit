@@ -52,6 +52,10 @@ export function createFindingSchema(locale: Locale) {
         })
         .optional(),
       note: z.string().optional(),
+      /** The one way around it while it is open; documents cite it instead of writing their own. */
+      workaround: z.string().min(1).optional(),
+      /** Document types (or custom ids) that have to mention it. */
+      affects: z.array(z.string().min(1)).optional(),
     })
     .superRefine((finding, ctx) => {
       if (finding.status === 'fixed') {

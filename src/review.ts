@@ -49,6 +49,9 @@ export const reviewTargetSchema = z
     }
   });
 
+/** Target date of a decision to fix a finding: a date, or 'open' when the person left it to be agreed on purpose. */
+const dueSchema = z.string().regex(/^(\d{4}-\d{2}-\d{2}|open)$/);
+
 export const reviewItemSchema = z.object({
   id: z.string().regex(/^R-\d{4,}$/),
   kind: reviewKindSchema,
@@ -60,6 +63,7 @@ export const reviewItemSchema = z.object({
   resolvedAt: z.string().nullable(),
   resolution: z.string().nullable(),
   decision: z.enum(['agent', 'person']).optional(),
+  due: dueSchema.optional(),
 });
 
 export const reviewFileSchema = z.object({
@@ -73,6 +77,7 @@ export const newReviewRequestSchema = z.object({
   reply: z.string().optional(),
   inboxId: z.string().optional(),
   decision: z.enum(['agent', 'person']).optional(),
+  due: dueSchema.optional(),
 });
 
 export const patchReviewRequestSchema = z.object({
@@ -435,6 +440,14 @@ export interface LoadedReview {
   exists: boolean;
 }
 
+/** Open decisions about findings, by finding id. Without the outdated check, which renders documents. */
+export function readDecisions(pkgDir: string, locale: Locale): Record<string, { by: 'agent' | 'person'; due?: string }> {
+  const { items } = parseReviewDoc(readRawReview(pkgDir).raw, locale);
+  return Object.fromEntries(
+    items.flatMap((i) => (i.status === 'open' && i.decision && i.target.finding ? [[i.target.finding, { by: i.decision, due: i.due }]] : [])),
+  );
+}
+
 export function loadReviewFile(
   pkgDir: string,
   locale: Locale,
@@ -493,6 +506,7 @@ export function addReviewItem(options: {
     resolvedAt: null,
     resolution: null,
     ...(request.decision ? { decision: request.decision } : {}),
+    ...(request.decision && request.due ? { due: request.due } : {}),
   };
 
   // A new decision replaces the earlier one.

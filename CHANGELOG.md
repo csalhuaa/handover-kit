@@ -2,6 +2,30 @@
 
 Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). El proyecto sigue [versionado semántico](https://semver.org/lang/es/).
 
+## [2.14.0] - 2026-12-22
+
+### Añadido
+
+- «Decisiones», antes de escribir: destino, entorno temporal, qué se entrega, cuentas y costos, garantía y soporte, y pruebas de aceptación. Se guardan en `delivery.plan` (opcional) y «Todavía no lo sé» es una respuesta. Es el primer paso del camino, «Decidir». Cambiar el destino anota qué documentos escritos revisar.
+- Bloques `[[DESTINO]]`, `[[ENTORNO_TEMPORAL]]`, `[[ALCANCE_ENTREGA]]`, `[[CUENTAS]]`, `[[SOPORTE]]`, `[[PLAN_ACEPTACION]]` y `[[ACUERDOS_HALLAZGOS]]` (el acta toma el manejo acordado de las decisiones sobre hallazgos).
+- «Revisar el sistema primero»: sin nada escrito, el encargo principal es probar el producto, registrar los hallazgos y detenerse; «Escribir directamente» queda como segunda opción. Todo encargo de escritura termina con una revisión cruzada.
+- En `findings.yaml`, `affects` (documentos que deben citar el hallazgo; `check` avisa si no lo hacen) y `workaround` (una sola solución temporal, que los documentos citan).
+- Un pendiente «N hallazgos graves sin decidir», que se deciden uno tras otro o se aceptan varios a la vez con un motivo común.
+- Guías `workflow` y `plan`.
+- «Fecha prevista» (opcional) al decidir que un hallazgo se corrige; `[[ACUERDOS_HALLAZGOS]]` la imprime, o «Por acordar» si se marcó así. `check` avisa una vez de lo que el acta todavía preguntaría (`agreement-pending`). Los hallazgos medios y bajos también se pueden decidir.
+- «Seguir sin decidir» en la portada (se puede deshacer). Las preguntas escritas en los documentos que una decisión ya responde pasan al encargo del agente.
+
+### Cambiado
+
+- Un dato opcional ausente ya no imprime «No aplica» por sí solo: hay que declararlo (queda en `delivery.notApplicable`); si no, sale como pregunta y `check` lo avisa (error al finalizar). Los manifiestos donde se marcó «No aplica» con 2.13.0 deben marcarlo de nuevo.
+- Los marcadores que vienen de `handover.yaml` ya no cuentan como pendientes de cada documento; `check` los resume en una línea y sigue fallando con `--final`.
+- El propósito de las dependencias solo se pide si un documento lo imprime, y en la interfaz es un solo pendiente.
+- Un paquete nuevo compila con cualquier combinación de documentos: las plantillas solo citan otro documento si está en el paquete.
+- En «Por resolver», lo tuyo empieza por los bloqueantes, los graves sin decidir y los datos de la entrega.
+- Un documento de texto fijo y bloques cuenta como escrito cuando se llenan sus huecos.
+- Las plantillas de acta, despliegue, pruebas, manual de usuario y guías rápidas usan los bloques nuevos. Un documento creado con la plantilla anterior y sin redactar puede pasar a contarse como escrito.
+- En el teléfono, el aviso al agente pliega la segunda opción en «Más opciones».
+
 ## [2.13.0] - 2026-12-22
 
 ### Añadido

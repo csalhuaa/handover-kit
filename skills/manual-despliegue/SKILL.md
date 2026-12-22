@@ -14,7 +14,7 @@ Part of the delivery package (skill `entrega`): shared data comes from `docs/han
 1. `handover new manual-despliegue` creates `documents/manual-despliegue/` with numbered files; each chapter has a `<!-- guía: … -->` comment saying what it needs.
 2. Run `handover context` (or reuse the one from `entrega`) as the starting index (an index, not a substitute for reading the code).
 3. Read the facts from the repository, not from memory or old docs: compose files, Dockerfiles, `.env.example` and the code's environment validation, migrations, CI/CD, backup and maintenance scripts, README. Old documentation is a hint to check, never a source.
-4. Ask the user only what the repository cannot tell: target platform, domain names, who operates the system after delivery, backup retention and location.
+4. The destination, temporary environment and accounts come from `delivery.plan` and its blocks: **one manual, for that destination only** (`handover guide deployment`). Ask only what neither tells: backup retention and location.
 
 **Mobile app without a server:** `new` creates the mobile variant (override: `--variant servidor|movil`). If an unwritten manual has the wrong one, recreate it with the override before writing. What to verify for an APK: `handover guide deployment`.
 

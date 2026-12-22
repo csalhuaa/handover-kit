@@ -1,3 +1,4 @@
+import type { DestinationType, HandoverScope, MissingDatum, PlanPart } from './plan.js';
 import type { Locale } from './config.js';
 import type { DocumentStatus } from './manifest.js';
 import type { PdfConversionMethod } from './pdf/convert.js';
@@ -190,6 +191,7 @@ export interface ApiStrings {
 }
 
 export interface BlocksStrings {
+  agreements: { caption: string; headers: string[]; accepted: string; fix: string; none: string; pending: string; toAgree: string; undecidedQuestion: string; deadlineQuestion: string; provider: string };
   captions: {
     deliverables: string;
     documents: string;
@@ -204,6 +206,36 @@ export interface BlocksStrings {
     depsSummaryExcluded: (excluded: string[]) => string;
     depsDirect: string;
     depsByLicense: (licenses: string) => string;
+  };
+  plan: {
+    destination: string;
+    temporary: string;
+    scope: string;
+    accounts: string;
+    support: string;
+    channels: string;
+    where: string;
+    testers: string;
+    /** Column titles of the two-column tables. */
+    pair: [string, string];
+    accountHeaders: [string, string, string];
+    testerHeaders: [string, string, string];
+    labels: Record<
+      | 'destination' | 'service' | 'system' | 'domain' | 'https' | 'operator' | 'distribution'
+      | 'platform' | 'url' | 'until' | 'moveData' | 'scope'
+      | 'duration' | 'start' | 'covered' | 'excluded' | 'contact' | 'hours' | 'response'
+      | 'where' | 'from' | 'to',
+      string
+    >;
+    noTemporary: string;
+    moveData: Record<'yes' | 'no', string>;
+    noAccounts: string;
+    coordination: string;
+    tester: string;
+    support_: string;
+    supportRole: string;
+    temporaryNote: string;
+    workaround: (text: string) => string;
   };
   headers: {
     deliverables: [string, string, string, string];
@@ -361,6 +393,11 @@ export interface CheckStrings {
   findingFixCommitUnknown: (id: string, commit: string, repoDir: string) => string;
   findingFixNotInDelivery: (id: string, fixCommit: string, deliveredShort: string) => string;
   blockerFindingOpen: (id: string, title: string) => string;
+  planUndecided: (part: string, documents: string[]) => string;
+  deliveryUndecided: (name: string, key: string) => string;
+  findingNotCited: (id: string, document: string) => string;
+  agreementPending: (undecided: number, undated: number, documents: string) => string;
+  deliveryMissing: (data: number, documents: number) => string;
   findingWithoutAgreement: (ids: string[]) => string;
   docDirMissing: (type: string, relDir: string) => string;
   docNotBuilt: (type: string, outFile: string) => string;
@@ -602,6 +639,18 @@ export interface DiagramsStrings {
   erEmpty: string;
 }
 
+export interface PlanStrings {
+  partNames: Record<PlanPart, string>;
+  destinations: Record<DestinationType, string>;
+  /** Asked in the document where a decision, or one of its data, is still missing. */
+  questions: Record<MissingDatum, string>;
+  /** Same for the optional data of the delivery that nobody answered nor declared as not applying. */
+  deliveryQuestions: Record<string, string>;
+  /** Names of those data, for check messages. */
+  deliveryNames: Record<string, string>;
+  scopes: Record<HandoverScope, string>;
+}
+
 export interface I18nStrings {
   tocTitle: string;
   figuresTitle: string;
@@ -643,11 +692,15 @@ export interface I18nStrings {
   recapture: RecaptureStrings;
   sync: SyncStrings;
   diagrams: DiagramsStrings;
+  plan: PlanStrings;
   ui: UiStrings;
   cli: CliStrings;
 }
 
 export interface UiStrings {
+  highFindings: { title: (n: number) => string; detail: string };
+  agreements: { title: (n: number) => string; detail: string };
+  depsWithoutPurpose: (n: number) => string;
   notBuiltTitle: string;
   notBuiltBody: string;
   started: (url: string) => string;
@@ -688,6 +741,18 @@ export interface UiStrings {
   actionInvalid: (detail: string) => string;
   setupRequired: string;
   decisionNeedsOpenFinding: string;
+  plan: {
+    title: string;
+    missing: (parts: string[]) => string;
+    conflict: string;
+    invalid: (details: string) => string;
+    secret: string;
+    badText: string;
+    badDate: (value: string) => string;
+    contactName: string;
+    temporaryName: string;
+    supportRole: string;
+  };
   deliveryData: {
     title: string;
     missing: (n: number) => string;
@@ -984,6 +1049,18 @@ const STRINGS: Record<Locale, I18nStrings> = {
         `Extraída la API -> ${outPath} (${operations} operaciones en ${tags} etiquetas · commit ${commit}${dirty ? ' · cambios sin confirmar' : ''})`,
     },
     blocks: {
+      agreements: {
+        caption: 'Manejo acordado de las observaciones',
+        headers: ['ID', 'Observación', 'Manejo acordado', 'Responsable', 'Plazo objetivo'],
+        accepted: 'Se entrega así, como limitación conocida',
+        fix: 'Se corregirá',
+        none: 'Sin observaciones abiertas.',
+        pending: 'Pendiente',
+        toAgree: 'Por acordar',
+        undecidedQuestion: '¿Qué hallazgos abiertos se corregirán, quién lo hará y en qué plazo?',
+        deadlineQuestion: '¿En qué plazo se corregirán los hallazgos pendientes?',
+        provider: 'Equipo proveedor',
+      },
       captions: {
         deliverables: 'Entregables',
         documents: 'Documentos relacionados',
@@ -1012,6 +1089,34 @@ const STRINGS: Record<Locale, I18nStrings> = {
         depsSummary: ['Licencia', 'Directas', 'Total'],
         depsDirect: ['Paquete', 'Versión', 'Licencia', 'Workspaces', 'Propósito'],
         depsByLicense: ['Paquete', 'Versión', 'Licencia', 'Tipo', 'Workspaces', 'Justificación'],
+      },
+      plan: {
+        destination: 'Destino de la entrega',
+        temporary: 'Entorno temporal',
+        scope: 'Alcance de la entrega',
+        accounts: 'Cuentas, servicios externos y costos',
+        support: 'Condiciones de garantía y soporte',
+        channels: 'Canales de atención',
+        where: 'Lugar y fechas de las pruebas de aceptación',
+        testers: 'Participantes de las pruebas de aceptación',
+        pair: ['Concepto', 'Detalle'],
+        accountHeaders: ['Servicio', 'A nombre de', 'Lo paga'],
+        testerHeaders: ['Participación', 'Nombre', 'Rol evaluado'],
+        labels: {
+          destination: 'Dónde se usará', service: 'Servicio en la nube', system: 'Sistema operativo', domain: 'Dominio o dirección', https: 'HTTPS', operator: 'Quién lo opera', distribution: 'Distribución de la aplicación móvil',
+          platform: 'Plataforma', url: 'Dirección', until: 'Disponible hasta', moveData: 'Sus datos', scope: 'Se entrega',
+          duration: 'Garantía', start: 'Se cuenta desde', covered: 'Cubre', excluded: 'No cubre', contact: 'Contacto de soporte', hours: 'Horario', response: 'Plazo de respuesta',
+          where: 'Lugar o entorno', from: 'Desde', to: 'Hasta',
+        },
+        noTemporary: 'No hay entorno temporal',
+        moveData: { yes: 'Se trasladan al entorno definitivo', no: 'No se trasladan' },
+        noAccounts: 'No se requieren cuentas de terceros',
+        coordination: 'Coordinación y conformidad',
+        tester: 'Prueba',
+        support_: 'Apoyo técnico',
+        supportRole: 'Resolución de dudas y registro de observaciones',
+        temporaryNote: 'Entorno temporal',
+        workaround: (text) => `Solución temporal: ${text}`,
       },
       depsTotalLabel: 'Total',
       depsSkippedOptionalFootnote: (count) =>
@@ -1057,7 +1162,7 @@ const STRINGS: Record<Locale, I18nStrings> = {
       defaultProviderRole: 'Proveedor',
       errors: {
         unknownBlock: (raw) =>
-          `Bloque desconocido: "${raw}". Bloques válidos: [[ENTREGABLES]], [[DOCUMENTOS]], [[HALLAZGOS]], [[PRUEBAS]], [[CONTACTOS]], [[ENTORNOS]], [[PARTES]], [[DEPENDENCIAS]].`,
+          `Bloque desconocido: "${raw}". Bloques válidos: [[ENTREGABLES]], [[DOCUMENTOS]], [[HALLAZGOS]], [[PRUEBAS]], [[CONTACTOS]], [[ENTORNOS]], [[PARTES]], [[DEPENDENCIAS]], [[DESTINO]], [[ENTORNO_TEMPORAL]], [[ALCANCE_ENTREGA]], [[CUENTAS]], [[SOPORTE]], [[PLAN_ACEPTACION]], [[ACUERDOS_HALLAZGOS]].`,
         unexpectedArgs: (name, args) =>
           `El bloque [[${name}]] no acepta argumentos (se recibió "${args}").`,
         invalidFilterArg: (raw) =>
@@ -1200,6 +1305,11 @@ const STRINGS: Record<Locale, I18nStrings> = {
         `El hallazgo ${id} tiene fix.commit "${fixCommit}" que no es ancestro del commit entregado (${deliveredShort}): la corrección no está en la versión entregada. Fusione el cambio o actualice delivery.source.commit.`,
       findingWithoutAgreement: (ids) =>
         `La tabla de manejo acordado del acta no dice qué se hará con ${ids.join(', ')}, que sigue(n) abierto(s) en findings.yaml. Añada su manejo, responsable y plazo.`,
+      planUndecided: (part, documents) => `Sin decidir: ${part}. Se imprime como pregunta en ${documents.join(', ')}. Decídelo en «Decisiones» de handover ui (delivery.plan en handover.yaml).`,
+      deliveryUndecided: (name, key) => `Falta decidir ${name} (delivery.${key}): un documento lo cita y no está escrito ni marcado como «No aplica».`,
+      findingNotCited: (id, document) => `El hallazgo ${id} dice que afecta a «${document}», y ese documento no lo cita.`,
+      agreementPending: (undecided, undated, documents) => `Hallazgos abiertos sin manejo acordado: ${undecided}; decididos sin fecha prevista: ${undated}. Se imprime como pregunta en ${documents}. Decídalo en «Hallazgos» de handover ui.`,
+      deliveryMissing: (data, documents) => `${data} datos de la entrega sin completar, citados en ${documents} ${documents === 1 ? 'documento' : 'documentos'}. Complételos en handover.yaml o en «Datos de la entrega» (use --verbose para verlos).`,
       blockerFindingOpen: (id, title) =>
         `Hallazgo bloqueante abierto: ${id} — "${title}". Corríjalo y actualice su estado y fix.commit en findings.yaml.`,
       docDirMissing: (type, relDir) =>
@@ -1437,7 +1547,61 @@ const STRINGS: Record<Locale, I18nStrings> = {
         `Tablas sin relaciones con otras (${tables.length}): ${tables.join(', ')}.`,
       erEmpty: 'No hay tablas extraídas para generar el diagrama entidad-relación.',
     },
+    plan: {
+      partNames: { destination: 'Destino', temporary: 'Entorno temporal', handover: 'Qué se entrega', accounts: 'Cuentas y costos', support: 'Garantía y soporte', acceptance: 'Pruebas de aceptación' },
+      destinations: {
+        server: 'Servidor propio del cliente con Docker',
+        cloud: 'Servicio en la nube en la cuenta del cliente',
+        provider: 'Operado por el proveedor para el cliente',
+        local: 'Solo un equipo local',
+        mobile: 'Aplicación móvil (tienda o APK)',
+      },
+      scopes: { source: 'El código fuente', running: 'El sistema instalado y funcionando', both: 'El código fuente y el sistema instalado y funcionando' },
+      questions: {
+        'destination.type': '¿Dónde usará el cliente el sistema: en su propio servidor, en un servicio en la nube, operado por el proveedor, en un solo equipo o como aplicación móvil?',
+        'destination.service': '¿En qué servicio en la nube de la cuenta del cliente se desplegará el sistema?',
+        'destination.domain': '¿Con qué dominio o dirección se usará el sistema?',
+        'destination.operator': '¿Quién operará el sistema después de la entrega?',
+        temporary: '¿Hay un entorno temporal de pruebas? Indique la plataforma, la dirección y hasta cuándo estará disponible.',
+        'temporary.url': '¿Cuál es la dirección del entorno temporal?',
+        'temporary.until': '¿Hasta qué fecha estará disponible el entorno temporal?',
+        'temporary.moveData': '¿Hay que trasladar al entorno definitivo los datos del entorno temporal?',
+        handover: '¿Qué se entrega: el código fuente, el sistema instalado y funcionando, o ambos?',
+        accounts: '¿Qué cuentas y servicios externos se necesitan, a nombre de quién estarán y quién los paga?',
+        'accounts.owner': '¿A nombre de quién estará cada cuenta de los servicios externos?',
+        'accounts.payer': '¿Quién paga cada servicio externo?',
+        'support.duration': '¿Cuánto dura la garantía?',
+        'support.start': '¿Desde cuándo se cuenta la garantía?',
+        'support.covered': '¿Qué cubre la garantía?',
+        'support.excluded': '¿Qué no cubre la garantía?',
+        'support.contact': '¿A quién se contacta para pedir soporte? Indique nombre y correo o teléfono.',
+        'support.hours': '¿Cuál es el horario de soporte?',
+        'support.response': '¿Cuál es el plazo de respuesta del soporte?',
+        'acceptance.testers': '¿Quién probará el sistema antes de aceptarlo? Indique el nombre y, si se sabe, el rol de cada persona.',
+        'acceptance.where': '¿En qué entorno se harán las pruebas de aceptación?',
+        'acceptance.from': '¿En qué fechas se harán las pruebas de aceptación?',
+      },
+      deliveryQuestions: {
+        'client.taxId': '¿Cuál es el identificador fiscal del cliente? Si no aplica, márquelo así en los datos de la entrega.',
+        'client.address': '¿Cuál es el domicilio legal del cliente? Si no aplica, márquelo así en los datos de la entrega.',
+        'client.representative.name': '¿Quién firma por el cliente? Si no aplica, márquelo así en los datos de la entrega.',
+        'client.representative.role': '¿Qué cargo tiene quien firma por el cliente? Si no aplica, márquelo así en los datos de la entrega.',
+        'approver.name': '¿Quién aprueba los documentos? Si no aplica, márquelo así en los datos de la entrega.',
+        'approver.role': '¿Qué cargo tiene quien aprueba los documentos? Si no aplica, márquelo así en los datos de la entrega.',
+      },
+      deliveryNames: {
+        'client.taxId': 'el identificador fiscal del cliente',
+        'client.address': 'el domicilio legal del cliente',
+        'client.representative.name': 'el representante del cliente',
+        'client.representative.role': 'el cargo del representante',
+        'approver.name': 'quien aprueba',
+        'approver.role': 'el cargo de quien aprueba',
+      },
+    },
     ui: {
+      highFindings: { title: (n) => `${n} ${n === 1 ? 'hallazgo grave sin decidir' : 'hallazgos graves sin decidir'}`, detail: 'Decide qué se hace con cada uno antes de escribir o entregar.' },
+      agreements: { title: (n) => `${n} ${n === 1 ? 'hallazgo sin manejo o sin fecha' : 'hallazgos sin manejo o sin fecha'} para el acta`, detail: 'El acta imprime qué se hará con cada uno y para cuándo. Decídelo en su ficha; la fecha puede quedar por acordar.' },
+      depsWithoutPurpose: (n) => `${n} dependencias directas sin propósito en notes/dependencies.yaml`,
       notBuiltTitle: 'Interfaz web no compilada',
       notBuiltBody:
         'La carpeta dist/ui no está disponible todavía. Ejecute "pnpm build" para compilar la interfaz web y vuelva a abrir esta URL.',
@@ -1480,6 +1644,18 @@ const STRINGS: Record<Locale, I18nStrings> = {
       actionInvalid: (detail) => `Acción no permitida: ${detail}`,
       setupRequired: 'Todavía no hay un paquete de entrega: créalo primero desde la pantalla de inicio.',
       decisionNeedsOpenFinding: 'Solo se puede decidir sobre un hallazgo que exista y siga abierto. Recarga la página.',
+      plan: {
+        title: 'Decisiones de la entrega',
+        missing: (parts) => `Sin decidir: ${parts.join(', ')}`,
+        conflict: 'handover.yaml cambió desde que lo leíste. No se guardó; revisa y guarda otra vez.',
+        invalid: (d) => `No se guardó la decisión (${d}).`,
+        secret: 'No se guardó: un valor parece una contraseña o una clave. Aquí solo se escribe quién la tiene o cómo se entrega, nunca el valor.',
+        badText: 'Escribe el dato tal cual, en una sola línea y sin marcadores como <…>, {{…}} o [por confirmar].',
+        badDate: (v) => `"${v}" no es una fecha válida. Usa año-mes-día, por ejemplo 2026-03-05.`,
+        contactName: 'Escribe el nombre del contacto de soporte para guardar su correo o teléfono.',
+        temporaryName: 'Entorno temporal',
+        supportRole: 'Soporte',
+      },
       deliveryData: {
         title: 'Datos de la entrega',
         missing: (n) => (n === 1 ? 'Falta 1 dato' : `Faltan ${n} datos`),
@@ -2015,6 +2191,18 @@ Comandos:
         `Extracted API -> ${outPath} (${operations} operations in ${tags} tags · commit ${commit}${dirty ? ' · uncommitted changes' : ''})`,
     },
     blocks: {
+      agreements: {
+        caption: 'Agreed handling of the observations',
+        headers: ['ID', 'Observation', 'Agreed handling', 'Responsible', 'Target date'],
+        accepted: 'Delivered as is, as a known limitation',
+        fix: 'Will be fixed',
+        none: 'No open observations.',
+        pending: 'Pending',
+        toAgree: 'To be agreed',
+        undecidedQuestion: 'Which open findings will be fixed, by whom and by when?',
+        deadlineQuestion: 'By when will the pending findings be fixed?',
+        provider: 'Provider team',
+      },
       captions: {
         deliverables: 'Deliverables',
         documents: 'Related documents',
@@ -2043,6 +2231,34 @@ Comandos:
         depsSummary: ['License', 'Direct', 'Total'],
         depsDirect: ['Package', 'Version', 'License', 'Workspaces', 'Purpose'],
         depsByLicense: ['Package', 'Version', 'License', 'Kind', 'Workspaces', 'Justification'],
+      },
+      plan: {
+        destination: 'Delivery destination',
+        temporary: 'Temporary environment',
+        scope: 'Scope of the handover',
+        accounts: 'Accounts, external services and costs',
+        support: 'Warranty and support terms',
+        channels: 'Support channels',
+        where: 'Place and dates of acceptance testing',
+        testers: 'Acceptance testing participants',
+        pair: ['Item', 'Detail'],
+        accountHeaders: ['Service', 'Account owner', 'Paid by'],
+        testerHeaders: ['Participation', 'Name', 'Role tested'],
+        labels: {
+          destination: 'Where it will be used', service: 'Cloud service', system: 'Operating system', domain: 'Domain or address', https: 'HTTPS', operator: 'Operated by', distribution: 'Mobile app distribution',
+          platform: 'Platform', url: 'Address', until: 'Available until', moveData: 'Its data', scope: 'Handed over',
+          duration: 'Warranty', start: 'Runs from', covered: 'Covers', excluded: 'Does not cover', contact: 'Support contact', hours: 'Hours', response: 'Response time',
+          where: 'Place or environment', from: 'From', to: 'To',
+        },
+        noTemporary: 'There is no temporary environment',
+        moveData: { yes: 'Moved to the final environment', no: 'Not moved' },
+        noAccounts: 'No third-party accounts are needed',
+        coordination: 'Coordination and sign-off',
+        tester: 'Tester',
+        support_: 'Technical support',
+        supportRole: 'Questions and recording of observations',
+        temporaryNote: 'Temporary environment',
+        workaround: (text) => `Workaround: ${text}`,
       },
       depsTotalLabel: 'Total',
       depsSkippedOptionalFootnote: (count) =>
@@ -2088,7 +2304,7 @@ Comandos:
       defaultProviderRole: 'Provider',
       errors: {
         unknownBlock: (raw) =>
-          `Unknown block: "${raw}". Valid blocks: [[DELIVERABLES]], [[DOCUMENTS]], [[FINDINGS]], [[TESTS]], [[CONTACTS]], [[ENVIRONMENTS]], [[PARTIES]], [[DEPENDENCIES]].`,
+          `Unknown block: "${raw}". Valid blocks: [[DELIVERABLES]], [[DOCUMENTS]], [[FINDINGS]], [[TESTS]], [[CONTACTS]], [[ENVIRONMENTS]], [[PARTIES]], [[DEPENDENCIES]], [[DESTINATION]], [[TEMPORARY_ENVIRONMENT]], [[HANDOVER_SCOPE]], [[ACCOUNTS]], [[SUPPORT]], [[ACCEPTANCE_PLAN]], [[FINDING_AGREEMENTS]].`,
         unexpectedArgs: (name, args) =>
           `Block [[${name}]] does not accept arguments (got "${args}").`,
         invalidFilterArg: (raw) =>
@@ -2231,6 +2447,11 @@ Comandos:
         `Finding ${id} has fix.commit "${fixCommit}" which is not an ancestor of delivered commit (${deliveredShort}): the fix is not in the delivered version. Merge the fix or update delivery.source.commit.`,
       findingWithoutAgreement: (ids) =>
         `The agreed handling table of the certificate does not say what happens with ${ids.join(', ')}, still open in findings.yaml. Add the handling, owner and date.`,
+      planUndecided: (part, documents) => `Undecided: ${part}. It is printed as a question in ${documents.join(', ')}. Decide it in "Decisiones" of handover ui (delivery.plan in handover.yaml).`,
+      deliveryUndecided: (name, key) => `${name} (delivery.${key}) is undecided: a document cites it and it is neither written nor declared as not applying.`,
+      findingNotCited: (id, document) => `Finding ${id} says it affects "${document}", and that document does not cite it.`,
+      agreementPending: (undecided, undated, documents) => `Open findings without agreed handling: ${undecided}; decided without a target date: ${undated}. Printed as a question in ${documents}. Decide it in "Findings" of handover ui.`,
+      deliveryMissing: (data, documents) => `${data} delivery data not filled in, cited in ${documents} ${documents === 1 ? 'document' : 'documents'}. Fill them in handover.yaml or in "Delivery data" (use --verbose to see them).`,
       blockerFindingOpen: (id, title) =>
         `Open blocker finding: ${id} — "${title}". Resolve it and update its status and fix.commit in findings.yaml.`,
       docDirMissing: (type, relDir) =>
@@ -2468,7 +2689,61 @@ Comandos:
         `Tables with no relations to others (${tables.length}): ${tables.join(', ')}.`,
       erEmpty: 'No extracted tables to build the entity-relationship diagram from.',
     },
+    plan: {
+      partNames: { destination: 'Destination', temporary: 'Temporary environment', handover: 'What is handed over', accounts: 'Accounts and costs', support: 'Warranty and support', acceptance: 'Acceptance testing' },
+      destinations: {
+        server: "The client's own server with Docker",
+        cloud: "Managed cloud in the client's account",
+        provider: 'Operated by the provider for the client',
+        local: 'Only a local computer',
+        mobile: 'Mobile app (store or APK)',
+      },
+      scopes: { source: 'The source code', running: 'The system installed and running', both: 'The source code and the system installed and running' },
+      questions: {
+        'destination.type': 'Where will the client use the system: own server, managed cloud, operated by the provider, one computer or a mobile app?',
+        'destination.service': "Which cloud service of the client's account will run the system?",
+        'destination.domain': 'Which domain or address will the system be used at?',
+        'destination.operator': 'Who operates the system after delivery?',
+        temporary: 'Is there a temporary trial environment? Give the platform, the address and until when.',
+        'temporary.url': 'What is the address of the temporary environment?',
+        'temporary.until': 'Until what date will the temporary environment be available?',
+        'temporary.moveData': 'Must the data of the temporary environment be moved to the final one?',
+        handover: 'What is handed over: the source code, the running system, or both?',
+        accounts: 'Which external accounts and services are needed, who owns them and who pays?',
+        'accounts.owner': 'Who owns each account of the external services?',
+        'accounts.payer': 'Who pays each external service?',
+        'support.duration': 'How long is the warranty?',
+        'support.start': 'From when does the warranty run?',
+        'support.covered': 'What does the warranty cover?',
+        'support.excluded': 'What does the warranty not cover?',
+        'support.contact': 'Who is contacted for support? Give a name and an email or phone.',
+        'support.hours': 'What are the support hours?',
+        'support.response': 'What is the support response time?',
+        'acceptance.testers': 'Who will test the system before accepting it? Give the name and, if known, the role of each one.',
+        'acceptance.where': 'In which environment will acceptance testing take place?',
+        'acceptance.from': 'On what dates will acceptance testing take place?',
+      },
+      deliveryQuestions: {
+        'client.taxId': "What is the client's tax id? If it does not apply, mark it so in the delivery data.",
+        'client.address': "What is the client's legal address? If it does not apply, mark it so in the delivery data.",
+        'client.representative.name': 'Who signs for the client? If it does not apply, mark it so in the delivery data.',
+        'client.representative.role': 'What is the role of the person signing for the client? If it does not apply, mark it so in the delivery data.',
+        'approver.name': 'Who approves the documents? If it does not apply, mark it so in the delivery data.',
+        'approver.role': 'What is the role of the approver? If it does not apply, mark it so in the delivery data.',
+      },
+      deliveryNames: {
+        'client.taxId': "the client's tax id",
+        'client.address': "the client's legal address",
+        'client.representative.name': "the client's representative",
+        'client.representative.role': "the representative's role",
+        'approver.name': 'the approver',
+        'approver.role': "the approver's role",
+      },
+    },
     ui: {
+      highFindings: { title: (n) => `${n} high ${n === 1 ? 'finding' : 'findings'} without a decision`, detail: 'Decide what happens with each one before writing or delivering.' },
+      agreements: { title: (n) => `${n} ${n === 1 ? 'finding' : 'findings'} without handling or date for the certificate`, detail: 'The certificate prints what will happen with each one and by when. Decide it in its card; the date may stay to be agreed.' },
+      depsWithoutPurpose: (n) => `${n} direct dependencies without a purpose in notes/dependencies.yaml`,
       notBuiltTitle: 'Web interface not built',
       notBuiltBody:
         'The dist/ui directory is not available yet. Run "pnpm build" to build the web interface and reload this URL.',
@@ -2511,6 +2786,18 @@ Comandos:
       actionInvalid: (detail) => `Action not allowed: ${detail}`,
       setupRequired: 'There is no delivery package yet: create it first from the start screen.',
       decisionNeedsOpenFinding: 'A decision needs a finding that exists and is still open. Reload the page.',
+      plan: {
+        title: 'Delivery decisions',
+        missing: (parts) => `Undecided: ${parts.join(', ')}`,
+        conflict: 'handover.yaml changed since you read it. Nothing was saved; review and save again.',
+        invalid: (d) => `The decision was not saved (${d}).`,
+        secret: 'Not saved: a value looks like a password or a key. Write who holds it or how it is handed over, never the value.',
+        badText: 'Write the value as it is, on one line, with no markers such as <…>, {{…}} or [to be confirmed].',
+        badDate: (v) => `"${v}" is not a valid date. Use year-month-day, for example 2026-03-05.`,
+        contactName: 'Write the name of the support contact to save their email or phone.',
+        temporaryName: 'Temporary environment',
+        supportRole: 'Support',
+      },
       deliveryData: {
         title: 'Delivery data',
         missing: (n) => (n === 1 ? '1 value missing' : `${n} values missing`),

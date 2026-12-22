@@ -2440,6 +2440,19 @@ export async function runCheck(args: string[], deps: CliDeps = {}): Promise<numb
     }
   }
 
+  // Many unfilled delivery data are one task, filled in one place.
+  const data = listed.filter((i) => i.code === 'manifest-placeholder' && i.area === 'delivery');
+  if (!verbose && data.length > 1) {
+    listed.splice(listed.indexOf(data[0]), 0, {
+      code: 'manifest-placeholder',
+      level: data.some((i) => i.level === 'error') ? 'error' : 'warning',
+      area: 'delivery',
+      file: data[0].file,
+      message: cStrings.deliveryMissing(data.length, new Set(data.flatMap((i) => i.citedIn ?? [])).size),
+    });
+    for (const issue of data) listed.splice(listed.indexOf(issue), 1);
+  }
+
   const areaOrder = [
     'source',
     'delivery',

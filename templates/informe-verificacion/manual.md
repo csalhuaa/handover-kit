@@ -9,7 +9,11 @@
 
 <!-- guía: Defina el propósito del informe, la versión exacta verificada (commit) y el alcance funcional evaluado. Evidencia necesaria: handover.yaml (producto, rama, commit, fecha) y lista de módulos/requisitos acordados para la entrega. Nota: las referencias cruzadas docs.acta-entrega.*, docs.manual-usuario.* y docs.manual-despliegue.* requieren que esos documentos existan en documents: en handover.yaml (si alguno no forma parte del paquete, elimine o reemplace la referencia). -->
 
-Este informe deja constancia de la verificación realizada sobre **{{product.name}}** (versión {{product.version}}) antes de su entrega a **{{client.organization}}**, del método empleado, de los resultados obtenidos y de los hallazgos identificados. Sirve de sustento técnico al Acta de entrega y conformidad ({{docs.acta-entrega.code}}, versión {{docs.acta-entrega.version}}).
+Este informe deja constancia de la verificación realizada sobre **{{product.name}}** (versión {{product.version}}) antes de su entrega a **{{client.organization}}**, del método empleado, de los resultados obtenidos y de los hallazgos identificados.
+
+<!-- si-existe: acta-entrega -->
+Sirve de sustento técnico al Acta de entrega y conformidad ({{docs.acta-entrega.code}}, versión {{docs.acta-entrega.version}}).
+<!-- fin-si -->
 
 ### 1.1 Versión y código verificados
 
@@ -39,7 +43,7 @@ Esta estructura está basada en ISO/IEC/IEEE 29119-3 (informe de finalización d
 Tabla: Base de pruebas utilizada
 | Fuente | Versión o referencia | Uso en la verificación |
 |---|---|---|
-| Manual de usuario ({{docs.manual-usuario.code}}) | v{{docs.manual-usuario.version}} | Flujos y resultados esperados por rol |
+| <Manual de usuario u otra guía usada como base> | <Versión o referencia> | Flujos y resultados esperados por rol |
 | <Requisitos, alcance contractual o historias acordadas> | <Versión, fecha o referencia> | <Qué requisitos se verificaron> |
 
 ### 1.4 Exclusiones
@@ -63,7 +67,7 @@ Tabla: Entorno donde se ejecutó la verificación
 ### 2.2 Estrategia aplicada
 
 1. **Suites automatizadas:** ejecución de las pruebas unitarias, de integración y extremo a extremo sobre el commit {{source.commitShort}}, cuyos resultados se presentan en la sección 4.
-2. **Recorrido manual por rol:** validación de los flujos críticos siguiendo el manual de usuario ({{docs.manual-usuario.code}}, v{{docs.manual-usuario.version}}) con cada rol configurado en la aplicación.
+2. **Recorrido manual por rol:** validación de los flujos críticos con cada rol configurado en la aplicación.
 3. **Verificación de correcciones y controles:** comprobación dirigida de los hallazgos corregidos (sección 5) y de los controles de autorización y seguridad.
 
 <!-- guía: No copie conteos de pruebas a mano. Importe los reportes generados sobre el commit {{source.commit}} con `handover results import <nombre> <archivo>`. -->
@@ -167,8 +171,8 @@ Tabla: Riesgos residuales y elementos no verificados en esta entrega
 | Elemento no verificado | Motivo | Riesgo asociado | Cuándo y cómo se verificará |
 |---|---|---|---|
 | <Ej.: prueba en dispositivo físico de la última compilación móvil> | <Motivo real> | <Bajo / Medio / Alto y consecuencia> | <Responsable, entorno y criterio de cierre> |
-| <Ej.: prueba de humo en servidor de producción definitivo> | <Producción aún no aprovisionada o acceso restringido> | <Bajo / Medio / Alto> | <Al desplegar según {{docs.manual-despliegue.code}}> |
-| <Ej.: aceptación del cliente en entorno de pruebas> | <Pendiente de retroalimentación del cliente> | <Bajo / Medio / Alto> | <Sesión de revisión previa a la firma de {{docs.acta-entrega.code}}> |
+| <Ej.: prueba de humo en servidor de producción definitivo> | <Producción aún no aprovisionada o acceso restringido> | <Bajo / Medio / Alto> | <Al desplegar según el manual de despliegue> |
+| <Ej.: aceptación del cliente en entorno de pruebas> | <Pendiente de retroalimentación del cliente> | <Bajo / Medio / Alto> | <Sesión de revisión previa a la firma del acta> |
 
 ## 8. Entregables de prueba y activos reutilizables
 
@@ -202,7 +206,7 @@ Sobre la base de las pruebas ejecutadas en el commit {{source.commitShort}} de *
 
 Condiciones previas antes de pasar a producción (si corresponde):
 
-1. <Desplegar en la infraestructura definitiva y completar la lista de verificación de puesta en marcha de {{docs.manual-despliegue.code}}.>
+1. <Desplegar en la infraestructura definitiva y completar la lista de verificación de puesta en marcha del manual de despliegue.>
 2. <Atender o aceptar formalmente los hallazgos abiertos y rotar credenciales temporales.>
 3. <Completar los elementos pendientes registrados en la sección 7.>
 

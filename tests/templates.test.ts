@@ -459,6 +459,11 @@ documents:
     expect(await runCli(['init', '--dir', dir], { io: createCaptureIo().io })).toBe(0);
     expect(await runCli(['new', 'informe-verificacion', '--dir', dir], { io: createCaptureIo().io })).toBe(0);
     expect(await runCli(['new', 'acta-entrega', '--dir', dir], { io: createCaptureIo().io })).toBe(0);
+    // Las plantillas ya no citan documentos que pueden faltar: la cita la escribe quien redacta.
+    fs.appendFileSync(
+      path.join(dir, 'documents', 'informe-verificacion', 'manual.md'),
+      '\nVer {{docs.manual-despliegue.code}}.\n\nVer también {{docs.manual-despliegue.code}}.\n',
+    );
 
     const expectedMsg =
       '"{{docs.manual-despliegue.code}}": el documento manual-despliegue no está en el paquete. Agréguelo con "handover new manual-despliegue" o quite la referencia.';

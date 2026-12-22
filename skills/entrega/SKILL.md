@@ -20,7 +20,7 @@ Rare-path detail: `handover guide`; read a topic only when it applies.
 ## 1. Set up the package
 
 1. If `docs/handover/` does not exist, run `handover init`; if it has `handover.config.yaml` (old layout), run `handover migrate`.
-2. **One interview for the whole package.** Ask only what the repository cannot tell you, in one round, and fill in `delivery:` in `handover.yaml` (product, client, provider, contacts after delivery, environments, delivery date, technical deliverables, which documents the contract requires). The list: `handover guide interview`.
+2. **One interview for the whole package.** Ask only what the repository cannot tell you, in one round, and fill in `delivery:` in `handover.yaml`. The list: `handover guide interview`.
 3. **The delivered commit** (`delivery.source.commit`, always in quotes) is the one that will be handed over. If fixes are still pending, write it at the end of step 3, not now.
 4. **Never put credentials in any file.** Say how they are delivered ("in person", "through the password manager"), never what they are.
 
@@ -49,16 +49,13 @@ Split:
 
 ## 3. Order of work
 
-Another order makes documents contradict each other.
+Read `handover guide workflow` before starting; another order makes documents contradict each other.
 
-1. **User manual first** (skill `manual-usuario`): the others cite it, and touring the application by role finds the product's defects. Record each one in `findings.yaml` (`handover guide findings`). If it cannot be written yet (app not running), say so and follow the fallback in skill `pruebas-aceptacion`.
-2. **Report the findings**, ordered by severity. **Change product code only for findings they approved** (`handover guide review`); then `status: fixed` with `fix.commit`. Not to be fixed: `accepted`, reason in `note`.
-3. **Freeze the delivered commit:** once the fixes are in, write that commit in `delivery.source.commit` (`handover set-commit [<ref>]`), check it out, and update the user manual if fixes changed any screen. Install the project's dependencies, then run `handover sync`. Non-Node stacks need an SBOM: `handover guide sbom`.
-4. **Test results from that exact commit:** `handover sync`, the project's pre-test build, then the suites **through `handover test <nombre> --report <archivo> -- <comando...>`** (refuses a dirty tree, ties the result to HEAD). Never write test counts by hand: use `{{results.<nombre>.*}}` and `[[PRUEBAS]]`. Imports, `--cwd`, provenance: `handover guide tests`.
-5. **Deployment manual:** Every command you document must have been run, or be marked `[por verificar: <what is missing>]`. Never present an untested step as tested.
-6. **Verification report:** what was verified, how, result; cites `[[PRUEBAS]]` and `[[HALLAZGOS]]`; honest about gaps.
-7. **The recommended documents** the user approved, then the **release notes** (from git, PRs and findings).
-8. **Delivery certificate, last:** `[[PARTES]]`, `[[ENTREGABLES]]` and `[[HALLAZGOS estado=abierto]]` as observations. Leave the signature date blank for the client unless agreed.
+1. **Decisions:** read `delivery.plan` (`handover guide plan`). Name what is undecided; never invent it.
+2. **Discovery first:** run the product in a disposable copy and record findings. One that prevents using it in the chosen destination is `blocker`, saying so in its `note`.
+3. **Stop** until the person decides which findings are fixed before writing, unless they chose to continue. **Change product code only for findings they approved**; then `status: fixed` with `fix.commit`. Not to be fixed: `accepted`, reason in `note`.
+4. **Write:** freeze the delivered commit (`handover set-commit`), `handover sync`, tests through `handover test`; then user manual, deployment manual, verification report, recommended documents, release notes and, last, the certificate.
+5. **Cross-review** every document against findings, decisions and each other; fix contradictions.
 
 No skill: follow the template and `handover guide facts`.
 

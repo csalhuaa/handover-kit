@@ -50,11 +50,7 @@ El manual parte de una visión general del sistema y las tareas comunes a todos 
 
 ### 1.6 Documentos relacionados
 
-Tabla: Documentos relacionados
-| Documento | Descripción |
-|---|---|
-| Guía de operación técnica | Procedimientos de despliegue, respaldos y monitoreo |
-| Política de seguridad y accesos | Lineamientos para gestión de cuentas y contraseñas |
+[[DOCUMENTOS]]
 
 ## 2. Visión general
 
@@ -179,7 +175,7 @@ Tabla: Problemas frecuentes y soluciones
 
 ### 9.1 Canales de atención
 
-Indique el correo electrónico, teléfono, mesa de ayuda y horario de atención disponibles para reportar incidencias.
+[[SOPORTE canales]]
 
 ### 9.2 Información útil al reportar un incidente
 

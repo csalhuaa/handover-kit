@@ -4,12 +4,16 @@ import path from 'node:path';
 import type { CheckIssue, CheckResult } from '../../check.js';
 import type { Locale } from '../../config.js';
 import { redactCommand } from '../../facts-util.js';
+import { FINDINGS_FILENAME, loadFindings } from '../../findings.js';
+import { planQuestion } from '../../plan-questions.js';
+import type { PlanSource } from '../../plan.js';
 import { getStrings } from '../../i18n.js';
 import { isMarkerCode, MARKER_CODES } from '../../manual/lint.js';
 import type { LoadedPackage } from '../../manifest.js';
 import { findMarkers, sameQuestion } from '../../markers.js';
 import type { InboxItem, InboxResponse, KitAction, Owner, ReviewItem } from '../contract.js';
 import { DELIVERY_KEYS } from './delivery.js';
+import type { PlanPart } from '../../plan.js';
 import { isDeniedSecretPath } from './file.js';
 
 const MAX_TITLE_LEN = 90;
@@ -18,6 +22,8 @@ const MAX_DETAIL_LEN = 200;
 /** What only a person can answer or decide. Everything the agent can look up or fix goes to the agent. */
 const HUMAN_CODES = new Set([
   'open-question',
+  'delivery-undecided',
+  'plan-undecided',
   'manifest-placeholder',
   'deps-attention-license',
   'head-differs-from-delivered',
@@ -359,7 +365,7 @@ export function buildInboxFromCheck(
   };
 
   // Every unfilled field the delivery form covers is one item: "Datos de la entrega".
-  const isDeliveryData = (i: CheckIssue): boolean => i.code === 'manifest-placeholder' && isDeliveryKey(i.field);
+  const isDeliveryData = (i: CheckIssue): boolean => (i.code === 'manifest-placeholder' || i.code === 'delivery-undecided') && isDeliveryKey(i.field);
   const deliveryData = checkResult.issues.filter(isDeliveryData);
   if (deliveryData.length > 0) {
     items.push({
@@ -375,11 +381,96 @@ export function buildInboxFromCheck(
       occurrences: deliveryData.length,
     });
   }
+  // Every undecided part is one item too: they are all taken on the same screen.
+  const planParts = checkResult.issues.filter((i) => i.code === 'plan-undecided').map((i) => i.field!.slice('delivery.plan.'.length) as PlanPart);
+  if (planParts.length > 0) {
+    const names = getStrings(locale).plan.partNames;
+    items.push({
+      id: reserveUniqueId(stableId('human', 'delivery-plan', pkg.configFile, ''), ''),
+      owner: 'human',
+      rule: 'delivery-plan',
+      document: null,
+      title: uiStrings.plan.title,
+      detail: uiStrings.plan.missing(planParts.map((p) => names[p])),
+      file: pkg.configFile,
+      line: null,
+      excerpt: null,
+      occurrences: planParts.length,
+    });
+  }
+  // Open high findings nobody decided about are one task for the person: blockers already have their own items.
+  let graves = 0;
+  try {
+    const decided = new Set(openReviews.filter((r) => r.decision).map((r) => r.target.finding));
+    graves = loadFindings(path.join(pkg.dir, FINDINGS_FILENAME), locale).filter((f) => f.status === 'open' && f.severity === 'high' && !decided.has(f.id)).length;
+  } catch {
+    // A broken findings.yaml is reported by check.
+  }
+  if (graves > 0) {
+    items.push({
+      id: reserveUniqueId(stableId('human', 'high-findings', FINDINGS_FILENAME, ''), ''),
+      owner: 'human',
+      rule: 'high-findings',
+      document: null,
+      title: uiStrings.highFindings.title(graves),
+      detail: uiStrings.highFindings.detail,
+      file: FINDINGS_FILENAME,
+      line: null,
+      excerpt: null,
+      occurrences: graves,
+    });
+  }
+  // What the certificate still has to ask about findings, beyond those already listed as serious or blocking.
+  if (checkResult.issues.some((i) => i.code === 'agreement-pending')) {
+    let pending = 0;
+    try {
+      const decisions = new Map(openReviews.filter((r) => r.decision && r.target.finding).map((r) => [r.target.finding, r]));
+      pending = loadFindings(path.join(pkg.dir, FINDINGS_FILENAME), locale).filter((f) => {
+        const d = decisions.get(f.id);
+        return f.status === 'open' && (d ? !d.due : f.severity !== 'blocker' && f.severity !== 'high');
+      }).length;
+    } catch {
+      pending = 0;
+    }
+    if (pending > 0) {
+      items.push({
+        id: reserveUniqueId(stableId('human', 'agreement-pending', FINDINGS_FILENAME, ''), ''),
+        owner: 'human',
+        rule: 'agreement-pending',
+        document: null,
+        title: uiStrings.agreements.title(pending),
+        detail: uiStrings.agreements.detail,
+        file: FINDINGS_FILENAME,
+        line: null,
+        excerpt: null,
+        occurrences: pending,
+      });
+    }
+  }
+  const delivery = pkg.manifest?.delivery;
+  const planSource: PlanSource = { plan: delivery?.plan as PlanSource['plan'], contacts: delivery?.contacts, environments: delivery?.environments };
+  // What the dependencies are for is one task, however many there are.
+  const purposes = checkResult.issues.filter((i) => i.code === 'deps-missing-purpose');
+  if (purposes.length > 1) {
+    const file = purposes[0].file ?? null;
+    items.push({
+      id: reserveUniqueId(stableId('agent', 'deps-missing-purpose', file, ''), ''),
+      owner: 'agent',
+      rule: 'deps-missing-purpose',
+      document: null,
+      title: uiStrings.depsWithoutPurpose(purposes.length),
+      detail: null,
+      file,
+      line: null,
+      excerpt: null,
+      occurrences: purposes.length,
+    });
+  }
   // The delivered commit is fixed at the end with `handover set-commit`, and check already says so.
   const commitReported = checkResult.issues.some((i) => i.code === 'source-commit-not-found' || i.code === 'source-commit-missing');
 
   for (const issue of checkResult.issues) {
-    if (isDeliveryData(issue) || (commitReported && issue.field === 'delivery.source.commit')) continue;
+    if (isDeliveryData(issue) || issue.code === 'plan-undecided' || issue.code === 'agreement-pending' || (issue.code === 'deps-missing-purpose' && purposes.length > 1) || (commitReported && issue.field === 'delivery.source.commit')) continue;
     if (issue.code === 'manifest-placeholder') {
       const commit = issue.field === 'delivery.source.commit';
       const placeholder = extractMarkerToken(issue.message)?.replace(/^<|>$/g, '') ?? '';
@@ -468,6 +559,12 @@ export function buildInboxFromCheck(
       };
       const reviewId = findOpenReviewId(item, openReviews);
       if (reviewId) item.reviewId = reviewId;
+      // A question a decision answers: offered there, and once decided only the text is left, which is the agent's.
+      const match = isQuestion && !reviewId ? planQuestion(title, planSource) : null;
+      if (match) {
+        item.plan = { part: match.part, done: match.answered };
+        if (match.answered) item.owner = 'agent';
+      }
       groupedMarkers.set(groupKey, item);
       items.push(item);
       continue;

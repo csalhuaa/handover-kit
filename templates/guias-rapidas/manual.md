@@ -9,7 +9,11 @@
 
 Este documento agrupa guías de referencia rápida para **{{product.name}}**, versión {{product.version}}, preparadas para **{{client.organization}}**. Cada guía ocupa una o dos páginas y comienza en una página independiente para que usted pueda imprimirla o compartirla por rol.
 
+<!-- si-existe: manual-usuario -->
 Estas guías no reemplazan al Manual de usuario ({{docs.manual-usuario.code}}, versión {{docs.manual-usuario.version}}): resumen las tareas más frecuentes y remiten a su apartado y ancla correspondiente para la explicación completa.
+<!-- si-no -->
+Estas guías resumen las tareas más frecuentes de cada rol.
+<!-- fin-si -->
 
 Tabla: Guías rápidas incluidas
 | Guía | Destinatario | Interfaz principal |
@@ -44,7 +48,9 @@ Convenciones utilizadas:
 
 <!-- Figura: ![Pantalla de inicio de sesión y vista principal del rol 1](assets/rol1-tarea-01.png) -->
 
+<!-- si-existe: manual-usuario -->
 Dónde encontrar más: {{docs.manual-usuario.code}}, <apartado, con la variable ref:manual-usuario#ancla entre llaves dobles>.
+<!-- fin-si -->
 
 #### 2.2.2 <Tarea frecuente 2>
 
@@ -54,7 +60,9 @@ Dónde encontrar más: {{docs.manual-usuario.code}}, <apartado, con la variable 
 
 <!-- Figura: ![Descripción de la captura de la tarea 2](assets/rol1-tarea-02.png) -->
 
+<!-- si-existe: manual-usuario -->
 Dónde encontrar más: {{docs.manual-usuario.code}}, <apartado, con la variable ref:manual-usuario#ancla entre llaves dobles>.
+<!-- fin-si -->
 
 #### 2.2.3 <Tarea frecuente 3>
 
@@ -64,7 +72,9 @@ Dónde encontrar más: {{docs.manual-usuario.code}}, <apartado, con la variable 
 
 <!-- Figura: ![Descripción de la captura de la tarea 3](assets/rol1-tarea-03.png) -->
 
+<!-- si-existe: manual-usuario -->
 Dónde encontrar más: {{docs.manual-usuario.code}}, <apartado, con la variable ref:manual-usuario#ancla entre llaves dobles>.
+<!-- fin-si -->
 
 #### 2.2.4 <Tarea frecuente 4>
 
@@ -74,7 +84,9 @@ Dónde encontrar más: {{docs.manual-usuario.code}}, <apartado, con la variable 
 
 <!-- Figura: ![Descripción de la captura de la tarea 4](assets/rol1-tarea-04.png) -->
 
+<!-- si-existe: manual-usuario -->
 Dónde encontrar más: {{docs.manual-usuario.code}}, <apartado, con la variable ref:manual-usuario#ancla entre llaves dobles>.
+<!-- fin-si -->
 
 #### 2.2.5 <Tarea frecuente 5>
 
@@ -84,13 +96,15 @@ Dónde encontrar más: {{docs.manual-usuario.code}}, <apartado, con la variable 
 
 <!-- Figura: ![Descripción de la captura de la tarea 5](assets/rol1-tarea-05.png) -->
 
+<!-- si-existe: manual-usuario -->
 Dónde encontrar más: {{docs.manual-usuario.code}}, <apartado, con la variable ref:manual-usuario#ancla entre llaves dobles>.
+<!-- fin-si -->
 
 ### 2.3 A quién acudir
 
-Si necesita restablecer su acceso, resolver una duda operativa o reportar un error repetitivo, comuníquese con los contactos de la tabla siguiente indicando su usuario, la pantalla afectada y el mensaje exacto (nunca envíe su contraseña):
+Si necesita restablecer su acceso, resolver una duda operativa o reportar un error repetitivo, comuníquese con el contacto de la tabla siguiente indicando su usuario, la pantalla afectada y el mensaje exacto (nunca envíe su contraseña):
 
-[[CONTACTOS]]
+[[SOPORTE canales]]
 
 ## 3. <Rol 2: nombre del rol> {#rol-2}
 
@@ -112,7 +126,9 @@ Si necesita restablecer su acceso, resolver una duda operativa o reportar un err
 
 <!-- Figura: ![Descripción de la captura de la tarea 1 del rol 2](assets/rol2-tarea-01.png) -->
 
+<!-- si-existe: manual-usuario -->
 Dónde encontrar más: {{docs.manual-usuario.code}}, <apartado, con la variable ref:manual-usuario#ancla entre llaves dobles>.
+<!-- fin-si -->
 
 #### 3.2.2 <Tarea frecuente 2>
 
@@ -122,7 +138,9 @@ Dónde encontrar más: {{docs.manual-usuario.code}}, <apartado, con la variable 
 
 <!-- Figura: ![Descripción de la captura de la tarea 2 del rol 2](assets/rol2-tarea-02.png) -->
 
+<!-- si-existe: manual-usuario -->
 Dónde encontrar más: {{docs.manual-usuario.code}}, <apartado, con la variable ref:manual-usuario#ancla entre llaves dobles>.
+<!-- fin-si -->
 
 #### 3.2.3 <Tarea frecuente 3>
 
@@ -132,7 +150,9 @@ Dónde encontrar más: {{docs.manual-usuario.code}}, <apartado, con la variable 
 
 <!-- Figura: ![Descripción de la captura de la tarea 3 del rol 2](assets/rol2-tarea-03.png) -->
 
+<!-- si-existe: manual-usuario -->
 Dónde encontrar más: {{docs.manual-usuario.code}}, <apartado, con la variable ref:manual-usuario#ancla entre llaves dobles>.
+<!-- fin-si -->
 
 #### 3.2.4 <Tarea frecuente 4>
 
@@ -142,7 +162,9 @@ Dónde encontrar más: {{docs.manual-usuario.code}}, <apartado, con la variable 
 
 <!-- Figura: ![Descripción de la captura de la tarea 4 del rol 2](assets/rol2-tarea-04.png) -->
 
+<!-- si-existe: manual-usuario -->
 Dónde encontrar más: {{docs.manual-usuario.code}}, <apartado, con la variable ref:manual-usuario#ancla entre llaves dobles>.
+<!-- fin-si -->
 
 #### 3.2.5 <Tarea frecuente 5>
 
@@ -152,13 +174,15 @@ Dónde encontrar más: {{docs.manual-usuario.code}}, <apartado, con la variable 
 
 <!-- Figura: ![Descripción de la captura de la tarea 5 del rol 2](assets/rol2-tarea-05.png) -->
 
+<!-- si-existe: manual-usuario -->
 Dónde encontrar más: {{docs.manual-usuario.code}}, <apartado, con la variable ref:manual-usuario#ancla entre llaves dobles>.
+<!-- fin-si -->
 
 ### 3.3 A quién acudir
 
-Para decisiones funcionales, gestión de accesos o incidencias técnicas, comuníquese con los contactos registrados en el manifiesto de entrega (indique el usuario, el módulo y el mensaje mostrado, nunca envíe su contraseña):
+Para decisiones funcionales, gestión de accesos o incidencias técnicas, comuníquese con el contacto de soporte (indique el usuario, el módulo y el mensaje mostrado, nunca envíe su contraseña):
 
-[[CONTACTOS]]
+[[SOPORTE canales]]
 
 ## Historial de versiones
 

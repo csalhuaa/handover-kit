@@ -12,6 +12,7 @@ import {
   type Locale,
 } from './config.js';
 import { getStrings } from './i18n.js';
+import { DESTINATIONS } from './plan.js';
 import { setConfiguredTools } from './tools.js';
 
 export const MANIFEST_FILENAME = 'handover.yaml';
@@ -322,17 +323,61 @@ const contactSchema = z.object({
   name: z.string().min(1),
   phone: z.string().optional(),
   email: z.string().optional(),
+  /** The support channel the documents print. */
+  support: z.boolean().optional(),
 });
 
 const environmentSchema = z.object({
   name: z.string().min(1),
   url: z.string().min(1),
   note: z.string().optional(),
+  /** Trial platform that is not the client's destination; its details are in delivery.plan.temporary. */
+  temporary: z.boolean().optional(),
 });
 
 const technicalDeliverableSchema = z.object({
   name: z.string().min(1),
   detail: z.string().optional(),
+});
+
+const unknown = z.literal('unknown');
+const optionalText = z.string().min(1).optional();
+
+/** Decisions taken before writing (see plan.ts). Every part and every field is optional. */
+export const planSchema = z.object({
+  destination: z
+    .union([
+      unknown,
+      z.object({
+        type: z.enum(DESTINATIONS),
+        service: optionalText,
+        system: optionalText,
+        domain: optionalText,
+        https: optionalText,
+        operator: optionalText,
+        distribution: optionalText,
+      }),
+    ])
+    .optional(),
+  temporary: z
+    .union([unknown, z.literal('none'), z.object({ platform: optionalText, until: stringOrDateSchema.optional(), moveData: z.enum(['yes', 'no']).optional() })])
+    .optional(),
+  handover: z.union([unknown, z.enum(['source', 'running', 'both'])]).optional(),
+  accounts: z.union([unknown, z.literal('none'), z.array(z.object({ service: z.string().min(1), owner: optionalText, payer: optionalText }))]).optional(),
+  support: z
+    .union([unknown, z.object({ duration: optionalText, start: optionalText, covered: optionalText, excluded: optionalText, hours: optionalText, response: optionalText })])
+    .optional(),
+  acceptance: z
+    .union([
+      unknown,
+      z.object({
+        testers: z.array(z.object({ name: z.string().min(1), role: optionalText })).optional(),
+        where: optionalText,
+        from: stringOrDateSchema.optional(),
+        to: stringOrDateSchema.optional(),
+      }),
+    ])
+    .optional(),
 });
 
 function createDeliverySchema(locale: Locale) {
@@ -376,6 +421,9 @@ function createDeliverySchema(locale: Locale) {
       signature: stringOrDateSchema.optional(),
     }),
     technicalDeliverables: z.array(technicalDeliverableSchema).default([]),
+    plan: planSchema.optional(),
+    /** Optional data the person declared as not applying ("client.taxId"). Absent and not listed here: still undecided. */
+    notApplicable: z.array(z.string().min(1)).optional(),
   });
 }
 

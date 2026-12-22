@@ -4,6 +4,7 @@
  */
 
 import type { LicenseGroup } from '../vendors.js';
+import type { MissingDatum, PartState, Plan, PlanPart } from '../plan.js';
 
 export type { LicenseGroup };
 export type SealState = 'ready' | 'observations' | 'blocked';
@@ -89,6 +90,8 @@ export interface InboxItem {
   reviewId?: string;
   /** Id of the finding this item is about (rule 'blocker-finding-open'). */
   finding?: string;
+  /** Open question a delivery decision answers; `done` once it is decided and only the text is left. */
+  plan?: { part: PlanPart; done: boolean };
   /** Set by the interface from review.yaml: what the person decided about the finding. */
   decision?: FindingDecision;
 }
@@ -148,6 +151,8 @@ export interface ReviewItem {
   resolution: string | null;
   /** Only on decisions about a finding (target.finding). */
   decision?: FindingDecision;
+  /** Target date of the fix (YYYY-MM-DD), or 'open' when it was left to be agreed on purpose. */
+  due?: string;
   /** Computed by the server: the targeted text changed since the note was written. */
   outdated?: boolean;
 }
@@ -161,6 +166,7 @@ export interface NewReviewRequest {
   inboxId?: string;
   /** Requires target.finding, an open finding; it replaces any earlier open decision about it. */
   decision?: FindingDecision;
+  due?: string;
 }
 
 export interface ActionStart {
@@ -289,14 +295,51 @@ export interface DeliveryField {
   key: DeliveryKey;
   /** null when absent or still the template placeholder. */
   value: string | null;
-  /** handover.yaml still has the template placeholder: check reports it. */
+  /** Still the template placeholder, or optional, absent and not declared as not applying. */
   missing: boolean;
+  /** The person declared that it does not apply (delivery.notApplicable). */
+  notApplicable?: boolean;
 }
 
 /** GET /api/delivery; etag is the sha256 of handover.yaml. */
 export interface DeliveryResponse {
   fields: DeliveryField[];
   etag: string;
+}
+
+// ---------------------------------------------------------------------------
+// Decisiones de la entrega
+
+export interface PlanPartInfo {
+  state: PartState;
+  missing: MissingDatum[];
+  /** Documents of the delivery that carry the gap while it is undecided. */
+  documents: Array<{ type: string; title: string; written: boolean }>;
+}
+
+/** GET /api/plan; etag is the sha256 of handover.yaml. */
+export interface PlanResponse {
+  etag: string;
+  plan: Plan;
+  parts: Record<PlanPart, PlanPartInfo>;
+  /** Stored in delivery.contacts. */
+  supportContact: { name: string; phone: string; email: string } | null;
+  /** Stored in delivery.environments, in the entry flagged temporary. */
+  temporaryUrl: string | null;
+  /** What the repository has, to offer the fitting destinations first. */
+  hints: { docker: boolean; mobile: boolean };
+  /** External services that the extracted environment variables suggest. */
+  suggestedAccounts: string[];
+  /** Role names of the application, to list who tests each one. */
+  roles: string[];
+  /** Only after changing the destination: titles of the written documents that got a note to be revised. */
+  revise?: string[];
+}
+
+/** PATCH /api/plan with If-Match: one part; 'unknown' means «todavía no lo sé». */
+export interface PlanUpdate {
+  part: PlanPart;
+  value: unknown;
 }
 
 /** PATCH /api/delivery with If-Match: only the DeliveryKey fields; null or '' puts the placeholder back. */

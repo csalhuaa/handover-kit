@@ -13,6 +13,7 @@ import { Acta } from './vistas/Acta';
 import { Bandeja } from './vistas/Bandeja';
 import { ErrorLectura } from './vistas/comunes';
 import { Datos } from './vistas/Datos';
+import { Decisiones } from './vistas/Decisiones';
 import { Evidencia } from './vistas/Evidencia';
 import { Expediente } from './vistas/Expediente';
 import { Ficha } from './vistas/Ficha';
@@ -21,7 +22,7 @@ import { Herramientas, HerramientasCtx } from './vistas/Herramientas';
 import { Inicio } from './vistas/Inicio';
 import { Mesa } from './vistas/Mesa';
 
-const VISTAS = { mesa: Mesa, bandeja: Bandeja, hallazgos: Hallazgos, datos: Datos, evidencia: Evidencia, acta: Acta, expediente: Expediente, herramientas: Herramientas, ficha: Ficha };
+const VISTAS = { mesa: Mesa, bandeja: Bandeja, hallazgos: Hallazgos, datos: Datos, evidencia: Evidencia, acta: Acta, expediente: Expediente, herramientas: Herramientas, ficha: Ficha, decisiones: Decisiones };
 
 function Taller({ setup }: { setup: SetupResponse }) {
   const datos = useCargaDatos(setup);
@@ -29,7 +30,7 @@ function Taller({ setup }: { setup: SetupResponse }) {
   const [buscando, setBuscando] = useState(false);
   const herramientas = useRecurso(() => getTools(), ['state', 'data']);
   const folio = datos.state?.folios.find((f) => f.type === (params.get('doc') ?? datos.state?.folios[0]?.type));
-  const nombre = vista === 'expediente' ? (folio?.title ?? 'Documento') : vista === 'ficha' ? 'Datos de la entrega' : (SECCIONES.find((s) => s.vista === vista)?.nombre ?? 'Entrega');
+  const nombre = vista === 'expediente' ? (folio?.title ?? 'Documento') : vista === 'ficha' ? 'Datos de la entrega' : vista === 'decisiones' ? 'Decisiones' : (SECCIONES.find((s) => s.vista === vista)?.nombre ?? 'Entrega');
   const producto = datos.state ? `, ${datos.state.product.name} v${datos.state.product.version}` : '';
   const Vista = VISTAS[vista];
   const tuyos = cuentaTuya(datos.items).total;

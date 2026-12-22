@@ -25,7 +25,11 @@ Está dirigido a la persona técnica de **{{client.organization}}** que compilar
 
 > **Atención:** Advertencia sobre una acción irreversible o de impacto relevante.
 
-### 1.4 Documentos relacionados
+### 1.4 Destino de la entrega
+
+[[DESTINO]]
+
+### 1.5 Documentos relacionados
 
 [[DOCUMENTOS]]
 

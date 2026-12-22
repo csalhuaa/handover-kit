@@ -82,7 +82,20 @@ const pulsado = (l: Locator): Promise<string | null> => l.getAttribute('aria-pre
 describe('interfaz web: entrega', () => {
   const camino = (page: Page) => page.getByRole('region', { name: 'Camino de la entrega' });
 
-  it('da el veredicto, el commit entregado y el camino de seis pasos con sus datos', async () => {
+  it('«Seguir sin decidir» anota lo que falta como no sabido y se puede deshacer', async () => {
+    await fetch(`${base}api/plan`, { method: 'PATCH', body: JSON.stringify({ part: 'temporary', value: null }) });
+    const page = await abrir('#/mesa');
+    await camino(page).getByRole('button', { name: /^Decidir/ }).click();
+    const plan = async () => ((await (await fetch(`${base}api/plan`)).json()) as { plan: { temporary?: unknown } }).plan.temporary;
+    await page.getByRole('button', { name: 'Seguir sin decidir' }).click();
+    await page.getByText('Quedaron como «Todavía no lo sé»').waitFor();
+    expect(await plan()).toBe('unknown');
+    await page.getByRole('button', { name: 'Deshacer' }).click();
+    await page.getByRole('button', { name: 'Seguir sin decidir' }).waitFor();
+    expect(await plan()).toBeUndefined();
+  });
+
+  it('da el veredicto, el commit entregado y el camino de siete pasos con sus datos', async () => {
     const page = await abrir('#/mesa');
     await h1(page, /^Te toca a ti/).waitFor();
     expect(await texto(h1(page, /./))).toBe('Te toca a ti: 1 pregunta y 9 pendientes más');
@@ -91,6 +104,7 @@ describe('interfaz web: entrega', () => {
 
     const pasos = camino(page).getByRole('listitem').getByRole('button');
     await expect.poll(async () => (await pasos.allTextContents()).map((t) => t.replace(/\s+/g, ' '))).toEqual([
+      'Decidir, hechoTodo decidido',
       'Escribir, hecho6 de 6 documentos',
       'Responder, es lo que sigue1 pregunta, 9 pendientes más',
       'Corregir, pendiente12 para el agente',
@@ -1006,7 +1020,10 @@ describe('interfaz web: qué pasa con lo respondido', () => {
     const copiado = await page.evaluate(() => navigator.clipboard.readText());
     expect(copiado).toContain('handover review list --open');
     expect(copiado).toContain('handover build --all');
-    await aviso.getByRole('button', { name: 'Copiar el encargo completo' }).waitFor();
+    // En el teléfono el encargo completo queda plegado y el aviso ocupa poco.
+    expect((await aviso.boundingBox())!.height).toBeLessThanOrEqual(115);
+    await aviso.getByText('Más opciones').click();
+    await aviso.getByRole('button', { name: /Copiar el encargo completo: escribir/ }).waitFor();
   });
 
   it('con documentos sin escribir y sin decisiones el titular habla de escribir y ofrece completar los datos', async () => {
@@ -1209,5 +1226,47 @@ describe('interfaz web: responsive y tema oscuro', () => {
     await page.getByRole('listbox').getByRole('option').nth(1).click();
     await page.locator('.detalle-en-fila').getByRole('textbox', { name: 'Escribe el dato que falta' }).waitFor();
     expect(await desbordes(page)).toEqual([]);
+  });
+});
+
+describe('interfaz web: decisiones y hallazgos graves', () => {
+  it('guarda una decisión, avisa qué documentos revisar al cambiar el destino y conserva lo escrito al cambiar de parte, a 375 px', async () => {
+    const page = await abrir('#/decisiones', { ancho: 375, alto: 800 });
+    await page.getByRole('heading', { name: 'Destino', level: 2 }).waitFor();
+    await page.getByRole('radio', { name: /Solo un equipo local/ }).check();
+    await page.getByText('Al guardar se anotará que hay que revisarlos', { exact: false }).waitFor();
+    await page.getByRole('button', { name: /Entorno temporal/ }).click();
+    await page.getByRole('heading', { name: 'Entorno temporal', level: 2 }).waitFor();
+    await page.getByRole('button', { name: /^Destino/ }).click();
+    expect(await page.getByRole('radio', { name: /Solo un equipo local/ }).isChecked()).toBe(true);
+    await page.getByRole('button', { name: 'Guardar decisión' }).click();
+    await page.getByRole('status').filter({ hasText: 'conviene revisar Manual de despliegue y operación' }).waitFor();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    expect(await page.locator('input[type="password"]').count()).toBe(0);
+  });
+
+  it('filtra los graves sin decidir y acepta varios con un mismo motivo', async () => {
+    const page = await abrir('#/hallazgos?filtro=graves', {
+      antes: async (p) => {
+        await p.route('**/api/findings', async (route) => {
+          const res = await route.fetch();
+          const cuerpo = (await res.json()) as { findings: Array<{ severity: string }> };
+          for (const f of cuerpo.findings) if (f.severity !== 'blocker') f.severity = 'high';
+          await route.fulfill({ response: res, json: cuerpo });
+        });
+      },
+    });
+    await page.getByRole('heading', { name: /Graves sin decidir/ }).waitFor();
+    await page.getByRole('link', { name: 'Ver todos los hallazgos' }).waitFor();
+    await page.getByText('Aceptar varios a la vez como limitaciones conocidas').click();
+    const grupo = page.locator('.aceptar-varios');
+    const casillas = grupo.getByRole('checkbox');
+    const total = await casillas.count();
+    expect(total).toBeGreaterThan(1);
+    for (let i = 0; i < total; i++) await casillas.nth(i).check();
+    expect(await grupo.getByRole('button', { name: /^Aceptar/ }).isDisabled()).toBe(true);
+    await grupo.getByRole('textbox').fill('Se corrige en la siguiente versión');
+    await grupo.getByRole('button', { name: /^Aceptar/ }).click();
+    await page.getByText('No queda ningún hallazgo grave sin decidir.').waitFor();
   });
 });

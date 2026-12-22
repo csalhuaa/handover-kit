@@ -245,6 +245,8 @@ El extractor **lista lo que está escrito literalmente y nunca infiere significa
 
 El agente consulta las respuestas con `handover review list --open` y las cierra con `handover review resolve <id> --note "…"`. La interfaz nunca muestra valores de secretos, no lee fuera del repositorio ni sirve archivos `.env`, y solo edita `handover.yaml`, `findings.yaml`, `notes/*.yaml` y `review.yaml`.
 
+Antes de escribir, la pantalla «Decisiones» recoge dónde usará el cliente el sistema, qué recibe, las cuentas y costos, la garantía, el soporte y las pruebas de aceptación (`delivery.plan` en `handover.yaml`, siempre opcional). Los documentos imprimen esas respuestas y, lo que falte, como pregunta.
+
 ```bash
 handover ui            # abre el navegador
 handover ui --no-open  # solo imprime la dirección

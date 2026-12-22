@@ -125,6 +125,7 @@ function Decision({ f, etag, alGuardar, alRecargar, alDecidir }: { f: FindingVie
   const actual = decisionDe(notas, f.id);
   const [elegida, setElegida] = useState<Opcion | null>(null);
   const [texto, setTexto] = useState<string | null>(null);
+  const [fecha, setFecha] = useState<string | null>(null);
   const [guardando, setGuardando] = useState(false);
   const [error, setError] = useState<string | null>(null);
   /** Tras un conflicto, la versión que devolvió el servidor, hasta que llegue la lectura nueva. */
@@ -133,7 +134,9 @@ function Decision({ f, etag, alGuardar, alRecargar, alDecidir }: { f: FindingVie
   const opcion = elegida ?? actual?.decision ?? null;
   const info = OPCIONES.find((o) => o.id === opcion);
   const escrito = texto ?? (opcion === 'agent' && actual?.decision === 'agent' ? (actual.reply ?? '') : '');
-  const sinCambios = !!actual && opcion === actual.decision && escrito.trim() === (opcion === 'agent' ? (actual.reply ?? '') : '');
+  const corrige = opcion === 'agent' || opcion === 'person';
+  const plazo = fecha ?? actual?.due ?? '';
+  const sinCambios = !!actual && opcion === actual.decision && escrito.trim() === (opcion === 'agent' ? (actual.reply ?? '') : '') && plazo === (actual.due ?? '');
   const falta = !info || (info.obligatorio && !escrito.trim()) || sinCambios;
 
   const guardar = async (ev: Event): Promise<void> => {
@@ -150,6 +153,7 @@ function Decision({ f, etag, alGuardar, alRecargar, alDecidir }: { f: FindingVie
           target: { document: null, file: 'findings.yaml', line: null, sha256: null, finding: f.id },
           prompt: f.title,
           ...(comentario ? { reply: comentario } : {}),
+          ...(plazo ? { due: plazo } : {}),
         });
         decidido(nota);
       } else {
@@ -158,6 +162,7 @@ function Decision({ f, etag, alGuardar, alRecargar, alDecidir }: { f: FindingVie
       }
       setElegida(null);
       setTexto(null);
+      setFecha(null);
       alDecidir?.(`${f.id}: ${info.nombre.toLowerCase()}`);
       alGuardar();
     } catch (e) {
@@ -194,6 +199,19 @@ function Decision({ f, etag, alGuardar, alRecargar, alDecidir }: { f: FindingVie
             <textarea rows={3} value={escrito} required={info.obligatorio} onInput={(e) => setTexto(e.currentTarget.value)} />
           </label>
         )}
+        {corrige && (
+          <fieldset class="plazo">
+            <legend class="sr">Plazo de la corrección</legend>
+            <label class="decision-texto">
+              <span>Fecha prevista (opcional, sale en el acta)</span>
+              <input type="date" value={plazo === 'open' ? '' : plazo} disabled={plazo === 'open'} onInput={(e) => setFecha(e.currentTarget.value)} />
+            </label>
+            <label class="casilla">
+              <input type="checkbox" checked={plazo === 'open'} onChange={(e) => setFecha(e.currentTarget.checked ? 'open' : '')} />
+              <span>La fecha queda por acordar con el cliente</span>
+            </label>
+          </fieldset>
+        )}
         {error && <p class="mal" role="alert">{error}</p>}
         <button class="boton" type="submit" disabled={falta || guardando}>{guardando ? 'Guardando…' : 'Guardar decisión'}</button>
       </form>
@@ -209,10 +227,24 @@ function Decision({ f, etag, alGuardar, alRecargar, alDecidir }: { f: FindingVie
   );
 }
 
+/** La decisión de un hallazgo medio o bajo, plegada: está si hace falta. */
+function DecisionMenor(props: { f: FindingView; etag: string | null; alDecidir?: (resumen: string) => void } & Acciones) {
+  const { notas } = useDatos();
+  const [abierta, setAbierta] = useState(!!decisionDe(notas, props.f.id));
+  return (
+    <details class="mas-edicion" open={abierta} onToggle={(e) => setAbierta(e.currentTarget.open)}>
+      <summary>Decidir qué se hace y para cuándo</summary>
+      {abierta && <Decision {...props} />}
+    </details>
+  );
+}
+
 /** Un hallazgo entero y, si sigue abierto y es grave, la decisión. */
 export function FichaHallazgo({ f, etag, alGuardar, alRecargar, alDecidir, editor = true }: { f: FindingView; etag: string | null; alDecidir?: (resumen: string) => void; editor?: boolean } & Acciones) {
   const { notas } = useDatos();
   const decidible = f.status === 'open' && (f.severity === 'blocker' || f.severity === 'high');
+  /** Los demás abiertos se pueden decidir (el acta lo imprime), pero no se les exige. */
+  const menor = f.status === 'open' && !decidible;
   const corrigeYo = decisionDe(notas, f.id)?.decision === 'person';
   return (
     <>
@@ -226,6 +258,7 @@ export function FichaHallazgo({ f, etag, alGuardar, alRecargar, alDecidir, edito
         <dd>{f.verified ? `${f.verified.method} (${fechaDia(f.verified.date)})` : 'No hay una comprobación registrada.'}</dd>
       </dl>
       {decidible && <Decision key={f.id} f={f} etag={etag} alGuardar={alGuardar} alRecargar={alRecargar} alDecidir={alDecidir} />}
+      {menor && <DecisionMenor key={`menor-${f.id}`} f={f} etag={etag} alGuardar={alGuardar} alRecargar={alRecargar} alDecidir={alDecidir} />}
       {editor && !(decidible && corrigeYo) && (
         decidible
           ? <details class="mas-edicion"><summary>Editar estado, commit y nota</summary><Editor key={f.id} f={f} etag={etag} alGuardar={alGuardar} alRecargar={alRecargar} /></details>

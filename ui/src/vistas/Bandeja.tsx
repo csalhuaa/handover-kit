@@ -13,6 +13,14 @@ import { cuentaTuya } from '../tuyo';
 import { conMarcas, Encabezado, ErrorLectura } from './comunes';
 
 const SIN_DOC = '_sin';
+const PRIMERO = '_primero';
+
+/** Bloqueantes, graves sin decidir y datos de la entrega, en ese orden; null para lo demás. */
+const urgencia = (i: InboxItem): number | null => {
+  if (i.finding) return i.decision === 'person' ? null : 0;
+  const n = ['high-findings', 'delivery-data', 'delivery-plan', 'agreement-pending'].indexOf(i.rule);
+  return n < 0 ? null : n + 1;
+};
 const DUENOS: Array<{ id: Owner; nombre: string; explica: string; vacio: string }> = [
   { id: 'human', nombre: 'Tuyos', explica: 'Decisiones y datos que solo tú puedes dar. Se guardan en el paquete y el agente los lleva a los documentos.', vacio: 'No tienes nada por responder.' },
   { id: 'agent', nombre: 'Del agente', explica: 'Texto por completar o corregir. Copia el encargo y pégalo en tu agente.', vacio: 'El agente no tiene correcciones pendientes.' },
@@ -32,9 +40,13 @@ export function Bandeja() {
   const propios = items.filter((i) => i.owner === dueno && enDoc(i));
   // Agrupados por documento, en el orden del acta; dentro, lo que falta responder va primero.
   const orden = [...(state?.folios.map((f) => f.type as string | null) ?? []), null];
-  const grupos = orden
-    .map((t) => ({ tipo: t, titulo: state?.folios.find((f) => f.type === t)?.title ?? 'Todo el paquete', lista: propios.filter((i) => (state?.folios.some((f) => f.type === i.document) ? i.document : null) === t).sort((a, b) => Number(!!a.reviewId) - Number(!!b.reviewId)) }))
-    .filter((g) => g.lista.length > 0);
+  const contestadaAlFinal = (a: InboxItem, b: InboxItem): number => Number(!!a.reviewId) - Number(!!b.reviewId);
+  // En lo tuyo, lo grave del paquete va antes que las preguntas de cada documento.
+  const primero = dueno === 'human' ? propios.filter((i) => urgencia(i) !== null).sort((a, b) => contestadaAlFinal(a, b) || urgencia(a)! - urgencia(b)!) : [];
+  const grupos = [
+    { tipo: PRIMERO as string | null, titulo: 'Primero', lista: primero },
+    ...orden.map((t) => ({ tipo: t, titulo: state?.folios.find((f) => f.type === t)?.title ?? 'Todo el paquete', lista: propios.filter((i) => !primero.includes(i) && (state?.folios.some((f) => f.type === i.document) ? i.document : null) === t).sort(contestadaAlFinal) })),
+  ].filter((g) => g.lista.length > 0);
   const filas = grupos.flatMap((g) => g.lista);
   const sel = useLista(filas.map((i) => i.id));
   const actual = filas.find((i) => i.id === sel.elegido) ?? null;

@@ -7,6 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Locale } from './config.js';
 import { listDocumentMarkdownFiles } from './document.js';
+import { findTemplatePlaceholdersOnLine } from './manual/lint.js';
 import { getStrings } from './i18n.js';
 import { DOCUMENT_CATALOG, MANIFEST_FILENAME, type DocumentType } from './manifest.js';
 
@@ -139,10 +140,21 @@ export function looksLikeTemplate(docDir: string, type: string): boolean {
     [...files.values()].flatMap((text) => text.split('\n')).map((line) => line.trim()).filter((line) => line !== '');
   const lines = linesOf(own);
   return templateDirsFor(type).some(({ dir }) => {
-    const known = new Set(linesOf(readMarkdownSet(dir)));
+    const template = readMarkdownSet(dir);
+    const known = new Set(linesOf(template));
     const shared = lines.filter((line) => known.has(line)).length;
-    return shared >= known.size * TEMPLATE_SHARE && shared >= lines.length * TEMPLATE_SHARE;
+    if (shared < known.size * TEMPLATE_SHARE || shared < lines.length * TEMPLATE_SHARE) return false;
+    // A certificate is mostly fixed text and blocks: with its holes filled it reads like the template and is written.
+    const holes = placeholdersOf(template);
+    return holes === 0 || placeholdersOf(own) * 2 > holes;
   });
+}
+
+/** `<...>` holes still in the text, comments apart. */
+function placeholdersOf(files: Map<string, string>): number {
+  return [...files.values()]
+    .flatMap((text) => text.replace(/<!--[\s\S]*?-->/g, '').split('\n'))
+    .reduce((n, line) => n + findTemplatePlaceholdersOnLine(line).length, 0);
 }
 
 /** Variant the files of an existing deployment manual come from, by their names; undefined when they say nothing. */

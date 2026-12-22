@@ -15,8 +15,7 @@ It is part of the delivery package (skill `entrega`).
 - The delivered commit is frozen, and the verification report has a recommendation.
 - Ask the user for what only the contract or the client can say:
   - the client's tax data (or registration number) and legal address: they go in `delivery.client.taxId` and `delivery.client.address` of `handover.yaml`. Ask the user for them; never invent them;
-  - the warranty period and what it covers;
-  - support hours and response times;
+  - warranty, support and what is handed over: already in `delivery.plan` (`[[SOPORTE]]`, `[[CUENTAS]]`, `[[ALCANCE_ENTREGA]]`, `[[DESTINO]]`; `handover guide plan`);
   - how credentials are handed over;
   - the place and date of signing, if they were agreed.
 
@@ -27,7 +26,7 @@ It is part of the delivery package (skill `entrega`).
 1. `handover new acta-entrega`. The template is short and has no index, and its chapters do not start on a new page.
 2. The parties, deliverables, environments, contacts and signatures come from blocks (`[[PARTES]]`, `[[ENTREGABLES]]`, `[[ENTORNOS]]`, `[[CONTACTOS]]`). If something is wrong in them, fix `handover.yaml`, not the acta.
 3. **Verification summary:** cite the report by code and version (`{{docs.informe-verificacion.code}}`), repeat its recommendation word for word, and give the key figures with `{{results.*}}`.
-4. **Open observations:** `[[HALLAZGOS estado=abierto]]`, and for each one the agreed handling, who is responsible and the deadline. If there are none, say so.
+4. **Open observations:** `[[HALLAZGOS estado=abierto]]` and `[[ACUERDOS_HALLAZGOS]]`, which takes the handling from the decisions on findings; do not write that table or ask again.
 5. **Acceptance statement:** the three options (conforme, conforme con observaciones, no conforme), left unmarked for the client to choose when signing. The signing date is left blank unless it was agreed.
 6. Credentials are never written in the acta: it says only how they were handed over.
 

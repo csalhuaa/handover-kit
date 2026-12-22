@@ -40,7 +40,7 @@ Como las etiquetas adhesivas de «firme aquí», cada cosa por resolver asoma po
 | Pantalla | Pregunta que contesta |
 |---|---|
 | Inicio (sin paquete) | ¿Qué se va a crear y dónde? |
-| Entrega | ¿Qué sigue? Camino de seis pasos y los documentos con su portada real |
+| Entrega | ¿Qué sigue? Camino de siete pasos (empieza en «Decidir») y los documentos con su portada real |
 | Por resolver | ¿Qué depende de mí, del agente o del kit? |
 | Documento | Texto para comentar y responder; PDF para ver lo que recibirá el cliente |
 | Hallazgos y pruebas | ¿Qué falla y qué lo demuestra? |

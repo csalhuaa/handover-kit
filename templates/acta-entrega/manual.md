@@ -21,6 +21,10 @@ Mediante la presente acta se deja constancia de que **{{provider.name}}** entreg
 
 <Describa en una o dos oraciones el alcance funcional principal del sistema entregado (procesos clave y usuarios destinatarios).>
 
+[[ALCANCE_ENTREGA]]
+
+[[DESTINO]]
+
 [[ENTORNOS]]
 
 > **Importante:** Las contraseñas, llaves y accesos administrativos se entregan mediante un canal seguro independiente y **no** se consignan en esta acta.
@@ -35,7 +39,11 @@ Mediante la presente acta se deja constancia de que **{{provider.name}}** entreg
 
 <!-- guía: Cite el informe de verificación por código y versión y refleje los resultados oficiales importados en results/. No copie conteos manualmente; una vez importadas las suites, puede añadir cifras puntuales mediante variables de resultado (total, passed, failed, skipped, commit, date). Nota: las variables docs.informe-verificacion.* requieren que informe-verificacion exista en documents: en handover.yaml. -->
 
+<!-- si-existe: informe-verificacion -->
 La verificación previa a esta entrega se documenta en el **Informe de verificación funcional** ({{docs.informe-verificacion.code}}, versión {{docs.informe-verificacion.version}}), ejecutado sobre el commit {{source.commitShort}}.
+<!-- si-no -->
+El paquete de esta entrega no incluye un informe de verificación. La evidencia disponible son los resultados de pruebas registrados sobre el commit {{source.commitShort}}, que se muestran a continuación.
+<!-- fin-si -->
 
 [[PRUEBAS]]
 
@@ -45,30 +53,21 @@ Estado consolidado de los hallazgos de la verificación: **{{findings.total}}** 
 
 ## 5. Observaciones abiertas y manejo acordado
 
-<!-- guía: [[HALLAZGOS estado=abierto]] refleja automáticamente los hallazgos pendientes. Registre en la segunda tabla el acuerdo de manejo, responsable y plazo para cada uno, sin repetir títulos ni inventar identificadores inexistentes en findings.yaml. -->
+<!-- guía: Los dos bloques salen de findings.yaml y de las decisiones tomadas sobre cada hallazgo en la interfaz: no escriba la tabla a mano ni pregunte de nuevo lo ya decidido. -->
 
 [[HALLAZGOS estado=abierto]]
 
-Tabla: Manejo acordado de observaciones abiertas
-| ID | Manejo acordado | Responsable | Plazo objetivo |
-|---|---|---|---|
-| <ID existente en findings.yaml con estado abierto; si no hay observaciones abiertas, escriba «Sin observaciones abiertas»> | <Corrección planificada, aceptación de riesgo o solución temporal> | <Equipo o rol responsable> | <Fecha o hito> |
+[[ACUERDOS_HALLAZGOS]]
 
 <Opcional: si existen condiciones previas para pasar a producción (p. ej., aprovisionar servidor propio, rotar claves iniciales, cargar datos institucionales o completar pruebas pendientes), enumérelas aquí en una lista numerada.>
 
 ## 6. Garantía, soporte y mantenimiento
 
-<!-- guía: Establezca los términos acordados de garantía, atención de incidentes y transferencia operativa una vez firmada el acta. Evidencia necesaria: contrato, propuesta aprobada o acuerdo escrito con el cliente. -->
+<!-- guía: Las condiciones salen de «Decisiones» (delivery.plan y delivery.contacts): no las escriba a mano ni las complete por su cuenta. Agregue debajo solo lo que diga el contrato y no quepa en los bloques, y quién asume la operación según el manual de despliegue. -->
 
-Tabla: Condiciones de garantía y soporte
-| Concepto | Condición acordada |
-|---|---|
-| Periodo de garantía | <Duración exacta desde la firma y fecha de vencimiento; si no aplica, indicarlo explícitamente> |
-| Alcance cubierto | <Defectos atribuibles al software entregado respecto del alcance acordado> |
-| Exclusiones | <Modificaciones de terceros, infraestructura no administrada, nuevos requisitos o uso indebido> |
-| Horario y tiempos de respuesta (SLA) | <Días/horario de atención y tiempos objetivo según severidad> |
-| Canal de reporte | <Correo, mesa de ayuda o sistema de tickets; alinear con la tabla de contactos> |
-| Transferencia y mantenimiento posterior | <Quién asume la administración y operación una vez concluido el acompañamiento, según el manual de despliegue y operación entregado> |
+[[SOPORTE]]
+
+[[CUENTAS]]
 
 [[CONTACTOS]]
 

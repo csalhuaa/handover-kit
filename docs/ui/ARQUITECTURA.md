@@ -40,6 +40,7 @@ Todas las respuestas son JSON. Los tipos están en `src/ui/contract.ts`, compart
 | `POST /api/review` | Agrega un elemento a `review.yaml`: respuesta, comentario o pedido de cambio |
 | `PATCH /api/review/:id` | Cambia el estado de un elemento (`open`, `resolved`, `dismissed`) |
 | `GET /api/findings` · `PATCH /api/findings/:id` | Hallazgos y su edición (valida `fix.commit` como hoy lo hace el kit). Al dejar de estar `open`, se descartan las decisiones abiertas sobre él |
+| `GET /api/plan` · `PATCH /api/plan` (`If-Match`) | Decisiones de la entrega (`delivery.plan`), una parte por petición; rechaza valores que parezcan credenciales. Un cambio de destino deja notas de revisión en `review.yaml`. |
 | `GET /api/delivery` · `PATCH /api/delivery` | Datos de la entrega: lista cerrada de campos bajo `delivery` (cliente, aprobador, proveedor, fechas, producto y siglas). `If-Match` con el etag de `handover.yaml`; reescribe solo cada valor y conserva comentarios. Vacío devuelve el marcador de la plantilla |
 | `PATCH /api/delivery` con `notApplicable` | Quita la clave de un dato opcional cortando sus líneas; las variables ausentes se redactan sin rótulos sueltos y la fecha de firma queda como línea en blanco |
 | `GET /api/documents` · `PATCH /api/documents/:tipo` | Documentos dentro y fuera de la entrega (`included`), con quién los cita; el cambio exige `If-Match` con el sha256 de handover.yaml y edita solo esa entrada |

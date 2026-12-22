@@ -31,15 +31,23 @@ Está dirigido al personal técnico responsable de administrar los servidores, l
 
 > **Consejo:** Recomendación práctica para diagnosticar u operar con mayor seguridad.
 
-### 1.4 Estado actual del despliegue
+### 1.4 Destino y entornos
 
-<!-- guía: Indique si el sistema opera en un entorno provisional, de pruebas o de producción definitiva. Evidencia necesaria: lista delivery.environments de handover.yaml y verificación directa de accesibilidad de cada URL. -->
+<!-- guía: Este manual describe el despliegue en el destino decidido, y solo en él: no mezcle pasos de otra plataforma. [[DESTINO]] sale de delivery.plan en handover.yaml (pantalla «Decisiones»). Indique además si el sistema ya opera allí o falta desplegarlo, según delivery.environments y la verificación directa de cada URL. Lo que no se ejecutó en el servidor real se marca como tal. -->
+
+[[DESTINO]]
 
 [[ENTORNOS]]
 
 > **Importante:** No almacene datos reales de operación en un entorno provisional o de pruebas. Verifique con el responsable de {{client.organization}} antes de habilitar el uso productivo.
 
-### 1.5 Documentos relacionados
+### 1.5 Entorno temporal
+
+<!-- guía: Sección corta: qué es el entorno temporal, hasta cuándo existe y qué pasa con sus datos. Sus pasos no van en los capítulos de despliegue. Si no hay ninguno, deje solo el bloque. -->
+
+[[ENTORNO_TEMPORAL]]
+
+### 1.6 Documentos relacionados
 
 [[DOCUMENTOS]]
 
@@ -100,10 +108,11 @@ Tabla: Software requerido en servidor y equipo de administración
 
 ### 3.3 Dominios, DNS y cuentas externas
 
-Tabla: Dominios, registros DNS y cuentas necesarias
-| Elemento | Propósito | Titular de la cuenta | Notas |
-|---|---|---|---|
-| <Dominio y registros DNS requeridos, p. ej., API, web, archivos; verificar variables de dominio> | <Enrutamiento público y emisión de certificados TLS> | <Debe quedar a nombre de {{client.organization}}> | <Tipo de registro (A, CNAME) y destino> |
-| <Proveedor de servidor, repositorio Git, hosting web, correo SMTP, firma móvil u otros> | <Para qué se utiliza cada cuenta en el ciclo de despliegue y operación> | <{{client.organization}} o proveedor designado> | <Indicar si requiere verificación en dos pasos o custodia de claves de firma> |
+[[CUENTAS]]
+
+Tabla: Dominios y registros DNS necesarios
+| Elemento | Propósito | Notas |
+|---|---|---|
+| <Dominio y registros DNS requeridos, p. ej., API, web, archivos; verificar variables de dominio> | <Enrutamiento público y emisión de certificados TLS> | <Tipo de registro (A, CNAME) y destino> |
 
 > **Atención:** Las cuentas de infraestructura, dominios, repositorios y certificados de firma deben quedar bajo titularidad de **{{client.organization}}**, no de cuentas personales del equipo de desarrollo.

@@ -78,6 +78,36 @@ export function DetallePendiente({ item, alResolver }: { item: InboxItem; alReso
       </div>
     );
   }
+  if (item.rule === 'high-findings') {
+    return (
+      <div class="detalle">
+        <p class={`dueno ${item.owner}`}>{DUENO[item.owner]}</p>
+        <h2>{item.title}</h2>
+        <p>{item.detail}</p>
+        <p><button class="boton" type="button" onClick={() => irA('hallazgos', { filtro: 'graves' })}>Decidirlos uno tras otro</button></p>
+      </div>
+    );
+  }
+  if (item.rule === 'agreement-pending') {
+    return (
+      <div class="detalle">
+        <p class={`dueno ${item.owner}`}>{DUENO[item.owner]}</p>
+        <h2>{item.title}</h2>
+        <p>{item.detail}</p>
+        <p><button class="boton" type="button" onClick={() => irA('hallazgos')}>Ir a Hallazgos</button></p>
+      </div>
+    );
+  }
+  if (item.rule === 'delivery-plan') {
+    return (
+      <div class="detalle">
+        <p class={`dueno ${item.owner}`}>{DUENO[item.owner]}</p>
+        <h2>{item.title}</h2>
+        <p>{item.detail}. Los documentos las imprimen como preguntas.</p>
+        <p><button class="boton" type="button" onClick={() => irA('decisiones')}>Ir a Decisiones</button></p>
+      </div>
+    );
+  }
   if (item.rule === 'delivery-data') {
     return (
       <div class="detalle">
@@ -96,6 +126,12 @@ export function DetallePendiente({ item, alResolver }: { item: InboxItem; alReso
 
       {nota && <p class="anotada"><strong>Tu respuesta:</strong> {nota.reply ?? nota.prompt} <span class="ayuda">Falta que el agente la lleve al documento.</span></p>}
 
+      {item.plan && !nota && (
+        <p>
+          {item.plan.done ? 'Ya lo respondiste en Decisiones. Falta que el agente reemplace la marca; va en su encargo.' : 'Esto se responde una sola vez en Decisiones.'}{' '}
+          <button class={item.plan.done ? 'enlace' : 'boton'} type="button" onClick={() => irA('decisiones', { parte: item.plan!.part })}>{item.plan.done ? 'Ver la decisión' : 'Responder en Decisiones'}</button>
+        </p>
+      )}
       {item.owner === 'human' && (
         <CampoNota
           key={item.id}
@@ -107,7 +143,7 @@ export function DetallePendiente({ item, alResolver }: { item: InboxItem; alReso
           enfocar={false}
         />
       )}
-      {item.owner === 'agent' && !nota && <p class="ayuda">Lo corrige el agente. Va incluido en su encargo.</p>}
+      {item.owner === 'agent' && !item.plan && !nota && <p class="ayuda">Lo corrige el agente. Va incluido en su encargo.</p>}
       {item.owner === 'kit' && item.action && (
         <div class="fila-botones">
           <BotonAccion accion={item.action} clase="boton" />

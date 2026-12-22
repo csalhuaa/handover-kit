@@ -4,6 +4,8 @@
 
 <!-- guía: Liste cada cuenta necesaria para publicar y operar la aplicación y quién es su titular hoy. Evidencia necesaria: proveedores de las dependencias y archivos de configuración; el titular lo confirma la persona. -->
 
+[[CUENTAS]]
+
 Tabla: Cuentas necesarias y titularidad
 | Cuenta o servicio | Para qué se usa | Titular actual | Obligaciones (pago, verificación, cuotas) |
 |---|---|---|---|

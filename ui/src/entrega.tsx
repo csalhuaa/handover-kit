@@ -106,7 +106,7 @@ export function FormEntrega() {
             const id = `dat-${c.key.replace(/\./g, '-')}`;
             const movido = escrito && (f.value ?? '') !== escrito.antes;
             const marcado = sinAplicar.includes(c.key);
-            const noAplica = c.opcional && !f.missing && f.value === null && !escrito;
+            const noAplica = !!f.notApplicable && !escrito;
             const comoNo = c.key === 'dates.signature' ? 'La escribe el cliente al firmar' : 'No aplica';
             return (
               <div class="dato" key={c.key}>

@@ -10,6 +10,8 @@ import type {
   DataPage,
   DependencyRow,
   DocumentView,
+  PlanResponse,
+  PlanUpdate,
   EndpointRow,
   EvidenceResponse,
   FileSnippet,
@@ -161,6 +163,9 @@ export const patchLicense = (etag: string | null, cambio: LicenseUpdate) =>
 export const getActivity = (): Promise<ActivityResponse> => request('/api/activity');
 export const getDelivery = (): Promise<DeliveryResponse> => request('/api/delivery');
 export const patchDelivery = (etag: string, cambios: DeliveryUpdate) => patchConEtag<DeliveryResponse>('/api/delivery', etag, cambios);
+
+export const getPlan = (): Promise<PlanResponse> => request('/api/plan');
+export const patchPlan = (etag: string, cambio: PlanUpdate) => patchConEtag<PlanResponse>('/api/plan', etag, cambio);
 
 export const getDocuments = (): Promise<DocumentListResponse> => request('/api/documents');
 export const patchDocument = (type: string, etag: string, included: boolean) =>

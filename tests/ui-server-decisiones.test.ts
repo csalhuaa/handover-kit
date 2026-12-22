@@ -365,7 +365,9 @@ documents:
     expect(done.status).toBe(200);
     expect(done.body.fields.filter((f) => f.missing)).toEqual([]);
     const text = fs.readFileSync(manifest, 'utf8');
-    expect(text).not.toMatch(/taxId|representative|approver|signature|<Cargo>/);
+    // Las claves se quitan y queda anotado que se decidió que no aplican.
+    expect(text).not.toMatch(/taxId:|representative:|approver:|signature:|<Cargo>/);
+    expect(text).toContain('notApplicable:');
     expect(text).toContain('name: "Equipo Demo"   # se queda\r\n');
     expect(text.replace(/\r\n/g, '')).not.toContain('\n');
 

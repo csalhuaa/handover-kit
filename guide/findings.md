@@ -19,12 +19,18 @@ The person decides about open findings in `handover ui`, which may be all they l
 | `fix` | Required when `fixed`: `commit` in quotes, optionally `ref`. |
 | `verified` | Optional, when a defect was confirmed by running it: `date` and `method` (command or procedure). |
 | `note`, `legacyId` | Optional free text and former identifier. |
+| `workaround` | Optional. The **one** way around it while it is open. Documents cite it (`{{findings.H-001.workaround}}`; `[[HALLAZGOS]]` prints it) instead of writing their own. |
+| `affects` | Optional. Document types (or custom ids) that must mention it. Set it when you record the finding and update it whenever the finding changes; `check` warns when a listed, written document does not cite it. |
+
+A finding that prevents using the product in the chosen destination (`delivery.plan.destination`) is `blocker`, and its `note` says so.
 
 ```yaml
 - id: H-001
   title: The export button does nothing without a connection
   severity: medium
   where: Reports screen
+  workaround: Reload the page once the connection is back
+  affects: [manual-usuario, notas-version]
   found: { date: "2026-03-02", by: Agent }
   status: open
 - id: H-002

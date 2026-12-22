@@ -4,6 +4,7 @@ import type { Plugin } from 'vite';
 import type { AcceptanceCase, AcceptanceObservation, AcceptanceResponse, ActionEvent, ActionStart, ApiError, DocumentListResponse, FindingUpdate, FindingView, FindingsResponse, LicenseUpdate, NewReviewRequest, NotesKind, NotesUpdate, ReviewItem } from '../src/ui/contract';
 import { casosIniciales, finalCheckInicial, observacionesIniciales, trazabilidadInicial } from './fixtures/aceptacion';
 import { notasIniciales, pagina } from './fixtures/datos';
+import { planInicial, respuestaPlan } from './fixtures/decisiones';
 import { herramientas } from './fixtures/herramientas';
 import { recontar } from './src/aceptacion';
 import { comentariosIniciales } from './fixtures/comentarios';
@@ -61,6 +62,8 @@ function actaRespuesta(): AcceptanceResponse {
   };
 }
 let notas = notasIniciales();
+let plan = planInicial();
+let etagPlan = 'p0';
 const fueraDeEntrega = new Set<string>();
 const tipos: NotesKind[] = ['dependencies', 'schema', 'api'];
 
@@ -71,6 +74,8 @@ const respondidos = new Map<string, string>();
 
 /** Vuelve los datos de ejemplo a su estado inicial, para que cada prueba de la interfaz parta de cero. */
 function reiniciar(): void {
+  plan = planInicial();
+  etagPlan = 'p0';
   reviews = 0;
   revisiones.splice(0, revisiones.length, ...comentariosIniciales());
   hallazgos = structuredClone(findings.findings);
@@ -107,6 +112,15 @@ async function handle(req: IncomingMessage, res: ServerResponse, next: Next): Pr
     return json(res, 200, arranque(!vacio));
   }
   if (method === 'GET' && p === '/api/state') return json(res, 200, freshState());
+  if (p === '/api/plan') {
+    if (method === 'GET') return json(res, 200, respuestaPlan(plan, etagPlan), { ETag: `"${etagPlan}"` });
+    const { part, value } = JSON.parse((await readBody(req)) || '{}') as { part: keyof typeof plan; value: unknown };
+    const antes = plan.destination;
+    plan = { ...plan, [part]: value ?? undefined };
+    etagPlan = `p${Number(etagPlan.slice(1)) + 1}`;
+    const cambio = part === 'destination' && value !== 'unknown' && JSON.stringify(antes) !== JSON.stringify(value);
+    return json(res, 200, { ...respuestaPlan(plan, etagPlan), revise: cambio ? ['Manual de despliegue y operación'] : [] }, { ETag: `"${etagPlan}"` });
+  }
   if (method === 'GET' && p === '/api/inbox') return json(res, 200, { items: inbox.items.map((i) => (respondidos.has(i.id) ? { ...i, reviewId: respondidos.get(i.id) } : i)) });
   if (method === 'GET' && p === '/api/file') {
     const path = url.searchParams.get('path') ?? '';
@@ -252,6 +266,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, next: Next): Pr
       resolvedAt: null,
       resolution: null,
       ...(body.decision ? { decision: body.decision } : {}),
+      ...(body.due ? { due: body.due } : {}),
     };
     if (body.target.finding) for (const r of revisiones) if (r.target.finding === body.target.finding) r.status = 'dismissed';
     revisiones.push(item);

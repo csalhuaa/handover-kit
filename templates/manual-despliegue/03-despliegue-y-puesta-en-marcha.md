@@ -112,7 +112,11 @@
 
 **Quién:** Primer administrador de {{client.organization}}.
 
-**Antes de empezar:** Cuente con los datos institucionales, parámetros operativos, plantillas o archivos legales requeridos por el sistema y consulte {{docs.manual-usuario.code}} (v{{docs.manual-usuario.version}}) para el detalle de cada pantalla.
+**Antes de empezar:** Cuente con los datos institucionales, parámetros operativos, plantillas o archivos legales requeridos por el sistema.
+
+<!-- si-existe: manual-usuario -->
+El detalle de cada pantalla está en el Manual de usuario ({{docs.manual-usuario.code}}, versión {{docs.manual-usuario.version}}).
+<!-- fin-si -->
 
 **Pasos:**
 

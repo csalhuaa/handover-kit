@@ -3,10 +3,12 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import type { FolioInfo, InboxItem, StateResponse } from '../../../src/ui/contract';
 import { compilar, lanzar, useEjecucion } from '../acciones';
 import { TarjetaActividad } from '../actividad';
-import { descarga, getAcceptance, getSetup } from '../api';
+import { ApiFailure, descarga, getAcceptance, getSetup, patchPlan } from '../api';
 import { banderasDeTapa, NOMBRE_BANDERA, type BanderaTapa } from '../banderas';
 import { BotonAccion } from '../consola';
 import { useDatos } from '../datos';
+import { NOMBRE_PARTE, porDecidir } from '../decisiones';
+import { PLAN_PARTS, type PlanPart } from '../../../src/plan';
 import { Encargo, trabajoAgente } from '../encargo';
 import { ESTADO_DOC, situacion } from '../folios';
 import { corto, fechaBuild, hace, plural } from '../format';
@@ -64,7 +66,7 @@ function Camino({ pasos, primero }: { pasos: Paso[]; primero?: string }) {
 }
 
 /** Lo primero es decidir lo que frena al agente; luego los datos, las preguntas y lo que corrige la persona. */
-const turno = (i: InboxItem): number => (i.decision === 'person' ? 4 : i.finding ? 0 : i.rule === 'delivery-data' ? 1 : i.line ? 2 : 3);
+const turno = (i: InboxItem): number => (i.decision === 'person' ? 4 : i.finding ? 0 : i.rule === 'high-findings' ? 0.2 : i.rule === 'delivery-plan' ? 0.5 : i.rule === 'delivery-data' ? 1 : i.line ? 2 : 3);
 
 /** Lo siguiente que depende de la persona, que se contesta sin salir de la portada. */
 function Pregunta({ items: todos, folios }: { items: InboxItem[]; folios: FolioInfo[] }) {
@@ -98,6 +100,33 @@ function Pregunta({ items: todos, folios }: { items: InboxItem[]; folios: FolioI
       </div>
     );
   }
+  if (item.rule === 'high-findings') {
+    return (
+      <div class="pregunta">
+        <h2>{item.title}</h2>
+        <p>{item.detail}</p>
+        <div class="fila-botones"><button class="boton" type="button" onClick={() => irA('hallazgos', { filtro: 'graves' })}>Decidirlos uno tras otro</button>{otras}</div>
+      </div>
+    );
+  }
+  if (item.rule === 'agreement-pending') {
+    return (
+      <div class="pregunta">
+        <h2>{item.title}</h2>
+        <p>{item.detail}</p>
+        <div class="fila-botones"><button class="boton" type="button" onClick={() => irA('hallazgos')}>Ir a Hallazgos</button>{otras}</div>
+      </div>
+    );
+  }
+  if (item.rule === 'delivery-plan') {
+    return (
+      <div class="pregunta">
+        <h2>{item.title}</h2>
+        <p>{item.detail}. Los documentos las imprimen como preguntas hasta que las decidas.</p>
+        <div class="fila-botones"><button class="boton" type="button" onClick={() => irA('decisiones')}>Ir a Decisiones</button>{otras}</div>
+      </div>
+    );
+  }
   if (item.rule === 'delivery-data') {
     return (
       <div class="pregunta">
@@ -111,6 +140,7 @@ function Pregunta({ items: todos, folios }: { items: InboxItem[]; folios: FolioI
     <div class="pregunta">
       <h2>{conMarcas(item.title)}</h2>
       {folio && item.file && item.line && <p><a href={`#/expediente?doc=${folio.type}&en=${encodeURIComponent(`${item.file}:${item.line}`)}`}>Verlo en {folio.title}</a></p>}
+      {item.plan && <p><button class="boton" type="button" onClick={() => irA('decisiones', { parte: item.plan!.part })}>Responder en Decisiones</button></p>}
       <CampoNota key={item.id} etiqueta="Escribe el dato que falta" boton="Guardar y seguir" enviar={enviar} enfocar={seguidas > 0} rapidas={item.rule === 'open-question' ? RAPIDAS : []} ayuda={otras} />
     </div>
   );
@@ -202,6 +232,28 @@ export function Mesa() {
   const { state, items, notas, error, cargando, recargar, trabajando } = datos;
   const ahora = useAhora();
   const actas = useRecurso(getAcceptance, ['acceptance']);
+  /** Las decisiones que «Seguir sin decidir» dejó en «Todavía no lo sé», para poder deshacerlo. */
+  const [saltadas, setSaltadas] = useState<PlanPart[]>([]);
+  const [saltando, setSaltando] = useState<{ ocupado: boolean; error: string | null }>({ ocupado: false, error: null });
+  /** Escribe la misma respuesta en varias partes, una tras otra: cada guardado devuelve la versión siguiente. */
+  const marcar = async (partes: PlanPart[], value: 'unknown' | null): Promise<void> => {
+    if (!datos.plan || saltando.ocupado) return;
+    setSaltando({ ocupado: true, error: null });
+    let etag = datos.plan.etag;
+    const hechas: PlanPart[] = [];
+    let error: string | null = null;
+    try {
+      for (const part of partes) {
+        etag = (await patchPlan(etag, { part, value })).cuerpo.etag;
+        hechas.push(part);
+      }
+    } catch (e) {
+      error = `${e instanceof ApiFailure ? e.message : 'No se pudo hablar con handover.'} Se guardaron ${hechas.length} de ${partes.length}.`;
+    }
+    setSaltadas(value === null ? partes.filter((p) => !hechas.includes(p)) : hechas);
+    setSaltando({ ocupado: false, error });
+    recargar();
+  };
 
   const tapas = new Map((state?.folios ?? []).map((f) => [f.type, banderasDeTapa(f, items, notas)]));
   const leyenda = (['falta', 'aviso', 'nota'] as const).filter((t) => [...tapas.values()].some((l) => l.some((b) => b.tipo === t)));
@@ -211,6 +263,8 @@ export function Mesa() {
   // El titular y el paso abierto dicen lo mismo: sin decisiones pendientes, primero va escribir.
   const sinEscribir = state?.folios.filter((f) => f.content === 'template').length ?? 0;
   const teToca = !trabajando && tuyo.total > 0 && (sinEscribir === 0 || tuyo.decisiones > 0);
+  // El titular y el paso abierto dicen lo mismo: sin nada escrito, lo primero es decidir.
+  const porRevisar = !!datos.plan && !!state && state.folios.length > 0 && sinEscribir === state.folios.length && Object.values(datos.plan.parts).some((p) => p.state === 'pending');
   const faltanDatos = items.some((i) => i.rule === 'delivery-data' && !i.reviewId);
 
   const pasos = (s: StateResponse): Paso[] => {
@@ -222,7 +276,25 @@ export function Mesa() {
     const t = actas.datos?.available ? actas.datos.totals : null;
     const mudas = pendientes.filter((i) => i.rule === 'unresolved-marker' && !i.reviewId).length;
     const paraAgente = pendientes.length + abiertas.length + aprobados.length;
+    const plan = datos.plan;
+    const sinResponder = plan ? Object.values(plan.parts).filter((p) => p.state === 'pending').length : 0;
+    const abiertasPlan = porDecidir(plan);
     return [
+      {
+        id: 'decidir', nombre: 'Decidir', hecho: !!plan && sinResponder === 0, dato: !plan ? 'Leyendo…' : sinResponder ? `${sinResponder} sin responder` : abiertasPlan.length ? `${abiertasPlan.length} sin cerrar` : 'Todo decidido',
+        cuerpo: (
+          <>
+            <p>{sinResponder && sinEscribir.length < total ? 'Ya hay documentos escritos: estas respuestas los completan. Di dónde usará el cliente el sistema, qué recibe y qué soporte tendrá; lo que no sepas puede quedar como «Todavía no lo sé».' : sinResponder ? 'Antes de escribir, di dónde usará el cliente el sistema, qué recibe y qué soporte tendrá. Lo que no sepas puede quedar como «Todavía no lo sé».' : abiertasPlan.length ? `Quedan sin cerrar: ${abiertasPlan.map((p) => NOMBRE_PARTE[p].toLowerCase()).join(', ')}. Los documentos que las usan llevarán la pregunta.` : 'Las decisiones de la entrega están tomadas. Puedes cambiarlas cuando haga falta.'}</p>
+            <div class="fila-botones">
+              <button class={sinResponder ? 'boton' : 'boton sec'} type="button" onClick={() => irA('decisiones')}>{sinResponder ? 'Tomar las decisiones' : 'Ver o cambiar las decisiones'}</button>
+              {plan && sinResponder > 0 && (
+                <button class="boton sec" type="button" disabled={saltando.ocupado} onClick={() => void marcar(PLAN_PARTS.filter((p) => plan.parts[p].state === 'pending'), 'unknown')}>Seguir sin decidir</button>
+              )}
+            </div>
+            {sinResponder > 0 && <p class="ayuda">«Seguir sin decidir» anota «Todavía no lo sé» en lo que falta: los documentos lo imprimirán como preguntas y no se podrán dar por finales hasta responderlas. Se puede deshacer.</p>}
+          </>
+        ),
+      },
       {
         id: 'escribir', nombre: 'Escribir', hecho: total > 0 && sinEscribir.length === 0, dato: `${total - sinEscribir.length} de ${total} documentos`,
         cuerpo: total === 0 ? <p>El paquete no tiene documentos. Agrega el primero más abajo.</p>
@@ -267,7 +339,7 @@ export function Mesa() {
         {state && (
           <>
             <header class="mesa-cabeza">
-              <h1>{teToca ? `Te toca a ti: ${tuyo.frase}` : veredicto(state.seal, state.folios)}</h1>
+              <h1>{teToca ? `Te toca a ti: ${tuyo.frase}` : porRevisar ? 'El paquete está creado. Primero decide qué vas a entregar' : veredicto(state.seal, state.folios)}</h1>
               <p class="mesa-meta">
                 {teToca && state.seal.state === 'blocked' && <span class="aviso-txt">{plural(state.seal.blocking, 'error impide', 'errores impiden')} entregar</span>}
                 <span>{state.product.name} {state.product.version}{state.product.client && !hueco(state.product.client) ? ` para ${state.product.client}` : ''}</span>
@@ -275,11 +347,18 @@ export function Mesa() {
                 {fijado && state.seal.sameCodeTree === false && <span class="aviso-txt">El código cambió después de ese commit</span>}
                 {state.seal.dirty && <span class="aviso-txt">Hay cambios sin confirmar en el repositorio</span>}
                 <span>Revisado {hace(state.seal.checkedAt, ahora)}</span>
+                <a href="#/decisiones">Decisiones</a>
                 <a href="#/ficha">Datos de la entrega</a>
               </p>
             </header>
             {sinEscribir > 0 && !teToca && faltanDatos && <p class="mientras">Mientras tanto puedes <a href="#/ficha">completar los datos de la entrega</a>.</p>}
             <TarjetaActividad />
+            {(saltadas.length > 0 || saltando.error) && (
+              <p class={saltando.error ? 'mal' : 'mientras'} role="status">
+                {saltando.error ?? `Quedaron como «Todavía no lo sé»: ${saltadas.map((p) => NOMBRE_PARTE[p].toLowerCase()).join(', ')}.`}{' '}
+                {saltadas.length > 0 && <button class="enlace" type="button" disabled={saltando.ocupado} onClick={() => void marcar(saltadas, null)}>Deshacer</button>}
+              </p>
+            )}
             {/* Sin nadie trabajando, una decisión pendiente es lo primero: el agente la espera. */}
             <Camino pasos={pasos(state)} primero={!trabajando && tuyo.decisiones ? 'responder' : undefined} />
             <section class="mesa-docs" aria-labelledby="g-docs">

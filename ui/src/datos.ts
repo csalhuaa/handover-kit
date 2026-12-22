@@ -1,7 +1,7 @@
 import { createContext } from 'preact';
 import { useCallback, useContext, useEffect, useRef, useState } from 'preact/hooks';
-import type { ActivityResponse, DocumentListResponse, FindingsResponse, InboxItem, ReviewItem, SetupResponse, StateResponse } from '../../src/ui/contract';
-import { ApiFailure, getActivity, getDocuments, getFindings, patchDocument, getInbox, getReviews, getState } from './api';
+import type { ActivityResponse, DocumentListResponse, FindingsResponse, InboxItem, PlanResponse, ReviewItem, SetupResponse, StateResponse } from '../../src/ui/contract';
+import { ApiFailure, getActivity, getDocuments, getFindings, patchDocument, getInbox, getPlan, getReviews, getState } from './api';
 import { suscribir } from './eventos';
 import { decisionDe } from './tuyo';
 
@@ -25,6 +25,8 @@ export interface Datos {
   /** Deja un documento fuera de la entrega o lo vuelve a incluir; devuelve el mensaje de error o null. */
   incluir: (type: string, dentro: boolean) => Promise<string | null>;
   setup: SetupResponse | null;
+  /** Las decisiones de la entrega. */
+  plan: PlanResponse | null;
   error: string | null;
   cargando: boolean;
   recargar: () => void;
@@ -34,7 +36,7 @@ export interface Datos {
   decidido: (nota: ReviewItem) => void;
 }
 
-export const DatosCtx = createContext<Datos>({ state: null, items: [], notas: [], notasEtag: null, hallazgos: null, actividad: null, trabajando: false, documentos: null, ultimoFuera: null, incluir: async () => null, setup: null, error: null, cargando: true, recargar: () => {}, respondido: () => {}, decidido: () => {} });
+export const DatosCtx = createContext<Datos>({ state: null, items: [], notas: [], notasEtag: null, hallazgos: null, actividad: null, trabajando: false, documentos: null, ultimoFuera: null, incluir: async () => null, setup: null, plan: null, error: null, cargando: true, recargar: () => {}, respondido: () => {}, decidido: () => {} });
 export const useDatos = (): Datos => useContext(DatosCtx);
 
 /** Estado y bandeja, con recarga cuando el servidor avisa de cambios en el paquete (GET /api/events). */
@@ -49,6 +51,7 @@ export function useCargaDatos(setup: SetupResponse | null): Datos {
   const [documentos, setDocumentos] = useState<DocumentListResponse | null>(null);
   const [ultimoFuera, setUltimoFuera] = useState<{ type: string; title: string } | null>(null);
   const [cargando, setCargando] = useState(true);
+  const [plan, setPlan] = useState<PlanResponse | null>(null);
   const pedido = useRef({ state: 0, inbox: 0 });
 
   // Una sola lectura para todas las pantallas. El estado (el sello) y la bandeja llegan por separado: el sello no espera a la bandeja.
@@ -80,6 +83,11 @@ export function useCargaDatos(setup: SetupResponse | null): Datos {
         if (m === pedido.current.inbox) setRevision(r);
       })
       .catch(() => {}); // el aviso de error ya sale de la bandeja
+    getPlan()
+      .then((p) => {
+        if (m === pedido.current.inbox) setPlan(p);
+      })
+      .catch(() => {});
     getDocuments()
       .then((d) => {
         if (m === pedido.current.inbox) setDocumentos(d);
@@ -165,5 +173,5 @@ export function useCargaDatos(setup: SetupResponse | null): Datos {
 
   const notas = fuera.size ? revision.items.filter((n) => !n.target.document || !fuera.has(n.target.document)) : revision.items;
 
-  return { state: entregado, documentos, ultimoFuera, incluir, items: repartidos, hallazgos, actividad, trabajando, decidido, respondido, notas, notasEtag: revision.etag, setup, error, cargando, recargar };
+  return { state: entregado, plan, documentos, ultimoFuera, incluir, items: repartidos, hallazgos, actividad, trabajando, decidido, respondido, notas, notasEtag: revision.etag, setup, error, cargando, recargar };
 }

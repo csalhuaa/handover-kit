@@ -47,6 +47,8 @@ import { renderFactsBlock } from './facts-blocks.js';
 import { loadFactsData, type FactsData } from './facts.js';
 import { summarizeFindings, type Finding } from './findings.js';
 import { getStrings } from './i18n.js';
+import { readDecisions } from './review.js';
+import { planTables, questionMarker } from './plan-blocks.js';
 import { isDocumentType, type DeliveryConfig, type LoadedPackage, type ResolvedDocument } from './manifest.js';
 import type { Issue } from './manual/lint.js';
 import { planErDiagrams } from './diagrams/er.js';
@@ -176,6 +178,8 @@ export interface VariableContext {
     total: number;
     open: number;
     fixed: number;
+    /** By finding id, for {{findings.H-001.workaround}}. */
+    [id: string]: number | { title: string; workaround?: string };
   };
   results?: Record<
     string,
@@ -189,6 +193,8 @@ export interface VariableContext {
     }
   >;
   rawFindings?: Finding[];
+  /** What the person decided about each open finding (review.yaml). */
+  decisions?: Record<string, { by: 'agent' | 'person'; due?: string }>;
   /** Documents left out of the delivery: citing one has its own message. */
   excludedDocs?: string[];
   rawResults?: StoredTestResult[];
@@ -293,6 +299,7 @@ export function buildVariableContext(
     documents: pkg.mode === 'manifest' ? pkg.documents : [],
     excludedDocs: pkg.excluded.map((d) => d.type),
     findings: {
+      ...Object.fromEntries(findings.map((f) => [f.id, { title: f.title, ...(f.workaround ? { workaround: f.workaround } : {}) }])),
       total: summary.total,
       open: summary.open,
       fixed: summary.fixed,
@@ -595,6 +602,12 @@ function tidyAbsent(line: string, absent: string[], notApplicable: string): stri
   return out === line || !/^\s*\|/.test(out) ? out : out.replace(/\|[ \t]*(?=\|)/g, `| ${notApplicable} `);
 }
 
+/** Optional data absent from the manifest that nobody declared as not applying. */
+export function undecidedDeliveryData(delivery: VariableContext['delivery']): string[] {
+  const declared = new Set([...(delivery?.notApplicable ?? []), 'dates.signature']);
+  return absentOptionalVariables(delivery).filter((key) => !declared.has(key));
+}
+
 export function resolveVariables(
   source: DocumentSource,
   context: VariableContext,
@@ -608,13 +621,42 @@ export function resolveVariables(
   let codeFenceLen = 0;
   let fenceVars = false;
   const commentState = { inComment: false };
-  const absent = absentOptionalVariables(context.delivery);
-  const notApplicable = getStrings(locale).lint.messages.notApplicable;
+  const strings = getStrings(locale);
+  // Only what was declared as not applying says so; the rest of the absent data is still a question. The signature
+  // date is the exception: its blank line is for the client to write on.
+  const declared = new Set([...(context.delivery?.notApplicable ?? []), 'dates.signature']);
+  const missing = absentOptionalVariables(context.delivery);
+  const absent = missing.filter((key) => declared.has(key));
+  const undecided = undecidedDeliveryData(context.delivery);
+  const notApplicable = strings.lint.messages.notApplicable;
+  const asked = (line: string): string =>
+    undecided.reduce(
+      (out, key) => out.replace(new RegExp(String.raw`\{\{\s*${key.replace(/\./g, String.raw`\.`)}\s*\}\}`, 'g'), questionMarker(strings.plan.deliveryQuestions[key], locale)),
+      line,
+    );
+
+  // `<!-- si-existe: tipo -->` … `<!-- si-no -->` … `<!-- fin-si -->`: text that cites another document only when the
+  // package has it. The lines left out stay empty, so line numbers keep pointing at the source.
+  const present = new Set((context.documents ?? []).map((d) => d.type as string));
+  let keep: boolean | null = null;
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     if (!commentState.inComment) {
       const trimmed = line.trim();
+      if (!codeFenceChar) {
+        const opens = /^<!--\s*si-existe:\s*([\w-]+)\s*-->$/.exec(trimmed);
+        const marker = opens ? 'si' : /^<!--\s*(si-no|fin-si)\s*-->$/.exec(trimmed)?.[1];
+        if (marker) {
+          keep = opens ? present.has(opens[1]) : marker === 'si-no' && keep !== null ? !keep : null;
+          outLines.push('');
+          continue;
+        }
+      }
+      if (keep === false) {
+        outLines.push('');
+        continue;
+      }
       const fenceMatch = /^(`{3,}|~{3,})/.exec(trimmed);
 
       if (fenceMatch) {
@@ -645,7 +687,7 @@ export function resolveVariables(
     const lineNum = i + 1;
     outLines.push(
       replaceVariablesOnLine(
-        codeFenceChar ? line : tidyAbsent(line, absent, notApplicable),
+        codeFenceChar ? line : tidyAbsent(asked(line), absent, notApplicable),
         () => {
           const loc = source.mapLine(lineNum);
           return { file: loc.file, line: loc.line ?? lineNum };
@@ -973,7 +1015,9 @@ export function resolveDataBlocks(
         finding.legacyId
           ? `${finding.id}\n${rFinding(finding.legacyId, `findings[${origIdx}].legacyId`)}`
           : finding.id,
-        rFinding(finding.title, `findings[${origIdx}].title`),
+        finding.workaround && (finding.status === 'open' || finding.status === 'accepted')
+          ? `${rFinding(finding.title, `findings[${origIdx}].title`)}\n${bStrings.plan.workaround(rFinding(finding.workaround, `findings[${origIdx}].workaround`))}`
+          : rFinding(finding.title, `findings[${origIdx}].title`),
         fStrings.severities[finding.severity],
         finding.verified
           ? `${fStrings.statuses[finding.status]}\n${fStrings.verifiedLabel}: ${finding.verified.date}`
@@ -981,6 +1025,33 @@ export function resolveDataBlocks(
         formatFindingFix(finding, rFinding, origIdx),
       ]);
       expanded.push(table(block.line, caption, bStrings.headers.findings, rows, undefined, true));
+      continue;
+    }
+
+    // How each pending finding will be handled, from the decisions already taken: nobody is asked twice.
+    if (name === 'ACUERDOS_HALLAZGOS' || name === 'FINDING_AGREEMENTS') {
+      if (args) {
+        pushError(block, bStrings.errors.unexpectedArgs(name, args));
+        continue;
+      }
+      const a = bStrings.agreements;
+      // Each question is asked in one row; the others say it is pending.
+      const asked = new Set<string>();
+      const once = (question: string): string => (asked.has(question) ? a.pending : (asked.add(question), questionMarker(question, locale)));
+      const rows = (context.rawFindings ?? []).flatMap((finding, origIdx) => {
+        if (finding.status !== 'open' && finding.status !== 'accepted') return [];
+        const toFix = finding.status === 'open' ? context.decisions?.[finding.id] : undefined;
+        const handling = finding.status === 'accepted' ? a.accepted : toFix ? a.fix : once(a.undecidedQuestion);
+        return [[
+          finding.id,
+          rFinding(finding.title, `findings[${origIdx}].title`),
+          handling,
+          toFix ? (context.delivery?.provider?.name ?? a.provider) : '—',
+          !toFix ? '—' : toFix.due === 'open' ? a.toAgree : (toFix.due ?? once(a.deadlineQuestion)),
+        ]];
+      });
+      if (rows.length === 0) expanded.push({ type: 'paragraph', inlines: [{ type: 'text', text: a.none }], line: block.line });
+      else expanded.push(table(block.line, a.caption, a.headers, rows, undefined, true));
       continue;
     }
 
@@ -1065,7 +1136,7 @@ export function resolveDataBlocks(
       const rows = environments.map((env, i) => [
         rManifest(env.name, `delivery.environments[${i}].name`),
         rManifest(env.url, `delivery.environments[${i}].url`),
-        env.note ? rManifest(env.note, `delivery.environments[${i}].note`) : '',
+        [env.temporary ? bStrings.plan.temporaryNote : '', env.note ? rManifest(env.note, `delivery.environments[${i}].note`) : ''].filter(Boolean).join('. '),
       ]);
       const shown = withoutEmptyColumns(bStrings.headers.environments, rows);
       expanded.push(table(block.line, bStrings.captions.environments, shown.headers, shown.rows));
@@ -1130,6 +1201,16 @@ export function resolveDataBlocks(
           1.5,
         ),
       );
+      continue;
+    }
+
+    const planned = context.delivery ? planTables(name, args, context.delivery, locale, (value) => rManifest(value, 'delivery.plan')) : null;
+    if (planned === 'bad-args') {
+      pushError(block, bStrings.errors.unexpectedArgs(name, args ?? ''));
+      continue;
+    }
+    if (planned) {
+      for (const t of planned) expanded.push(table(block.line, t.caption, t.headers, t.rows));
       continue;
     }
 
@@ -1703,6 +1784,11 @@ export function prepareDocument(
     factsData = null;
   }
   if (factsData) context.facts = factsData;
+  try {
+    context.decisions = readDecisions(pkg.dir, locale);
+  } catch {
+    // A broken review.yaml is reported by check.
+  }
   const { markdown: resolvedMarkdown, errors: varErrors } = resolveVariables(source, context, locale);
   const parsed = parseManual(resolvedMarkdown);
   // Cases are read before the blocks expand: the execution log block repeats them in section 6.
