@@ -39,6 +39,11 @@ export interface FolioInfo {
   pending: number;
   lintWarnings: number;
   lintErrors: number;
+  /** 'template' while every markdown file is still identical to the kit template (nobody wrote it yet). */
+  content: 'template' | 'written';
+  /** GET /api/asset?path= of the built files; null when they do not exist. */
+  pdfUrl: string | null;
+  docxUrl: string | null;
 }
 
 export interface StateResponse {
@@ -49,7 +54,8 @@ export interface StateResponse {
 }
 
 export interface KitAction {
-  name: 'sync' | 'build' | 'check' | 'lint' | 'diagrams' | 'extract-facts';
+  /** 'new' takes one built-in document type and adds it to the package. */
+  name: 'sync' | 'build' | 'check' | 'lint' | 'diagrams' | 'extract-facts' | 'new';
   args: string[];
   /** Button text, in the interface language ("Recompilar el documento"). */
   label: string;
@@ -238,6 +244,11 @@ export interface EvidenceItem {
   missingRecipe: boolean;
   width: number | null;
   height: number | null;
+  /** Where the documents use the image, with the figure caption. */
+  usedIn: Array<{ document: string; file: string; line: number; caption: string | null }>;
+  /** Diagrams: path of the source file relative to the package dir, and its text (first 20 000 chars). */
+  sourceFile: string | null;
+  sourceText: string | null;
 }
 
 export interface EvidenceResponse {
@@ -323,8 +334,9 @@ export interface DocumentView {
   html: string;
   lint: DocumentLintIssue[];
   build: Freshness;
-  /** GET /api/asset?path= of the PDF, when built. */
+  /** GET /api/asset?path= of the PDF and the Word file, when built. */
   pdfUrl: string | null;
+  docxUrl: string | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -445,4 +457,39 @@ export interface TraceabilityResponse {
   available: boolean;
   features: TraceabilityFeatureView[];
   inconsistencies: TraceabilityInconsistencyView[];
+}
+
+// ---------------------------------------------------------------------------
+// Inicio: crear el paquete desde la interfaz
+
+export interface SetupDocumentOption {
+  type: string;
+  title: string;
+  /** Document code suffix (MU, MT, …). */
+  code: string;
+  /** Checked by default in the form. */
+  recommended: boolean;
+  /** Already in the package (always false when there is no package). */
+  exists: boolean;
+}
+
+/** GET /api/setup: works with and without a package. Without one, every other /api route answers 409. */
+export interface SetupResponse {
+  hasPackage: boolean;
+  /** Package dir relative to the repository, with forward slashes ("docs/handover"). */
+  packageDir: string;
+  repo: { name: string; isGit: boolean; branch: string | null; commit: string | null; dirty: boolean };
+  /** Values detected in the repository to prefill the form. */
+  suggested: { name: string; version: string; prefix: string };
+  documents: SetupDocumentOption[];
+}
+
+/** POST /api/setup: creates the package (like `handover init` + `handover new` per document). 201 with SetupResponse, 409 when it already exists. */
+export interface SetupRequest {
+  name: string;
+  version: string;
+  client: string | null;
+  /** 2 to 6 uppercase letters or digits. */
+  prefix: string;
+  documents: string[];
 }
