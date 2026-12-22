@@ -410,3 +410,27 @@ export interface ObservationUpdate {
   action?: string | null;
   promote?: boolean;
 }
+
+export type TraceabilityCoverage = 'covered' | 'failed' | 'partial' | 'untested';
+
+export interface TraceabilityFeatureView {
+  id: string;
+  feature: string;
+  role: string | null;
+  coverage: TraceabilityCoverage;
+  cases: Array<{ id: string; critical: boolean; result: CaseResult }>;
+  manual: Array<{ anchor: string | null; heading: string | null; missing: boolean }>;
+  findings: string[];
+}
+
+export interface TraceabilityInconsistencyView {
+  kind: 'case-missing' | 'case-orphan' | 'inconsistent';
+  message: string;
+  fix: string | null;
+}
+
+export interface TraceabilityResponse {
+  available: boolean;
+  features: TraceabilityFeatureView[];
+  inconsistencies: TraceabilityInconsistencyView[];
+}

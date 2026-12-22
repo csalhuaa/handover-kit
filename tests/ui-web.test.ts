@@ -303,6 +303,19 @@ describe('interfaz web: bandeja y otras secciones', () => {
     await page.getByText('Falta el domicilio del cliente').waitFor();
     await ctx.close();
   });
+
+  it('trazabilidad: muestra características, ancla faltante e inconsistencia, y selecciona el caso en el registro', async () => {
+    const { page, ctx } = await abrir(1440, '#/acta');
+    const sec = page.locator('#trazabilidad');
+    await sec.getByRole('heading', { name: /Trazabilidad/ }).waitFor();
+    await sec.getByText('Acceso y sesión').waitFor();
+    await sec.getByText('[por confirmar]').waitFor();
+    await sec.getByText(/La característica CP-02 lista el caso "PA-009"/).waitFor();
+    await sec.getByText(/Agrega PA-009 a la sección 5/).waitFor();
+    await sec.getByRole('button', { name: 'PA-001' }).click();
+    expect(await page.locator('[role="option"][data-id="PA-001"]').getAttribute('aria-selected')).toBe('true');
+    await ctx.close();
+  });
 });
 
 describe('interfaz web: hallazgos y pruebas', () => {

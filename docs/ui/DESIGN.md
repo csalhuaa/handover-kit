@@ -128,6 +128,8 @@ Es la pantalla del cliente. La usa quien ejecuta las pruebas de aceptación, a v
 - **Margen del caso:** pasos y resultado esperado del documento, y debajo lo que llena el cliente: resultado real, probador, fecha (hoy por defecto) y evidencia.
   - «No conforme» abre el formulario de observación con descripción y criticidad; la observación queda ligada al caso (OBS-001).
   - Una observación se puede «Registrar como hallazgo», que la copia a `findings.yaml` para que el proveedor la corrija.
+- **Sección «Trazabilidad»,** entre el registro y el acta: una fila por característica `CP-xx` con margen de estado (verde visto bueno = cubierta, lacre = fallida, ocre = parcial, grafito = sin casos), sus casos como botones que abren el caso en el registro, el apartado del manual enlazado al expediente (`[por confirmar]` en ocre si falta el ancla) y los hallazgos vinculados.
+  - Debajo, las inconsistencias detectadas entre las secciones 4 y 5, una por línea con su arreglo.
 - **Sección «Acta»,** debajo del registro en la misma hoja: la lista de lo que falta para firmar, tomada de `check --final`, una condición por línea con su arreglo («Completar el domicilio del cliente en handover.yaml»).
   - El criterio de aceptación se enuncia en una frase: se cumple o no, y por qué.
   - Cuando la lista queda vacía, el sello de la mesa pasa a su versión «Lista para firmar». Es el único momento celebratorio de la interfaz: una sola impresión del sello, sin confeti.

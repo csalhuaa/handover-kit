@@ -1,4 +1,4 @@
-import type { AcceptanceCase, AcceptanceObservation, FinalCheckIssue } from '../../src/ui/contract';
+import type { AcceptanceCase, AcceptanceObservation, FinalCheckIssue, TraceabilityCoverage, TraceabilityFeatureView, TraceabilityResponse } from '../../src/ui/contract';
 
 const caso = (id: string, group: string, objective: string, critical: boolean, steps: string, expected: string, parte: Partial<AcceptanceCase> = {}): AcceptanceCase => ({
   id,
@@ -41,3 +41,45 @@ export const finalCheckInicial: FinalCheckIssue[] = [
   { rule: 'doc-stale', document: 'pruebas-aceptacion', message: 'El documento "pruebas-aceptacion" está desactualizado (pruebas-aceptacion.docx es anterior a acceptance.yaml).', hint: 'handover build --all' },
   { rule: 'acceptance-critical-failed', document: 'pruebas-aceptacion', message: 'Casos críticos de aceptación no conformes: PA-003. Corrija el sistema y repita la prueba antes de la entrega final.', hint: null },
 ];
+
+const cobertura = (cases: TraceabilityFeatureView['cases'], abiertaCritica: boolean): TraceabilityCoverage => {
+  if (cases.length === 0) return 'untested';
+  if (cases.some((c) => c.result === 'fail') || abiertaCritica) return 'failed';
+  if (cases.some((c) => c.result === 'pending')) return 'partial';
+  return cases.filter((c) => c.critical).every((c) => c.result === 'pass' || c.result === 'na') ? 'covered' : 'failed';
+};
+
+/** Matriz de trazabilidad de ejemplo, calculada desde los casos y observaciones del fixture. */
+export function trazabilidadInicial(casos: AcceptanceCase[], observaciones: AcceptanceObservation[]): TraceabilityResponse {
+  const porId = new Map(casos.map((c) => [c.id, c]));
+  const armar = (
+    id: string,
+    feature: string,
+    role: string | null,
+    caseIds: string[],
+    manual: TraceabilityFeatureView['manual'],
+  ): TraceabilityFeatureView => {
+    const linked = caseIds.map((cid) => porId.get(cid)).filter((c): c is AcceptanceCase => Boolean(c));
+    const caseRefs = linked.map((c) => ({ id: c.id, critical: c.critical, result: c.result }));
+    const obs = observaciones.filter((o) => caseIds.includes(o.caseId));
+    const abiertaCritica = obs.some((o) => o.severity === 'critical' && o.status === 'open');
+    const findings = [...new Set(obs.map((o) => o.finding).filter((f): f is string => Boolean(f)))];
+    return { id, feature, role, coverage: cobertura(caseRefs, abiertaCritica), cases: caseRefs, manual, findings };
+  };
+  return {
+    available: true,
+    features: [
+      armar('CP-01', 'Acceso y sesión', 'Usuario', ['PA-001', 'PA-002'], [{ anchor: 'acceso', heading: '3.1 Acceso y cierre de sesión', missing: false }]),
+      armar('CP-02', 'Solicitudes de crédito', 'Operador', ['PA-003', 'PA-004', 'PA-005'], [{ anchor: 'solicitudes', heading: '4.1 Solicitudes de crédito', missing: false }]),
+      armar('CP-03', 'Permisos por rol', 'Supervisor', ['PA-006', 'PA-007', 'PA-008'], [{ anchor: 'permisos-faltante', heading: null, missing: true }]),
+      armar('CP-04', 'Reportes exportables', 'Supervisor', [], []),
+    ],
+    inconsistencies: [
+      {
+        kind: 'case-missing',
+        message: 'La característica CP-02 lista el caso "PA-009", que no existe en la sección 5 del documento de pruebas de aceptación.',
+        fix: 'Agrega PA-009 a la sección 5 de pruebas-aceptacion o quítalo de CP-02.',
+      },
+    ],
+  };
+}

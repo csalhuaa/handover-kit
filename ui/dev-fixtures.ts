@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Plugin } from 'vite';
 import type { AcceptanceCase, AcceptanceObservation, AcceptanceResponse, ActionEvent, ActionStart, ApiError, FindingUpdate, FindingView, FindingsResponse, NewReviewRequest, NotesKind, NotesUpdate, ReviewItem } from '../src/ui/contract';
-import { casosIniciales, finalCheckInicial, observacionesIniciales } from './fixtures/aceptacion';
+import { casosIniciales, finalCheckInicial, observacionesIniciales, trazabilidadInicial } from './fixtures/aceptacion';
 import { notasIniciales, pagina } from './fixtures/datos';
 import { recontar } from './src/aceptacion';
 import { documento, imagenDeEjemplo } from './fixtures/documentos';
@@ -77,6 +77,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, next: Next): Pr
     return s ? json(res, 200, s) : json(res, 404, { error: `No se encontró ${path}` } satisfies ApiError);
   }
   if (method === 'GET' && p === '/api/acceptance') return json(res, 200, actaRespuesta(), etagActa ? { ETag: `"${etagActa}"` } : {});
+  if (method === 'GET' && p === '/api/acceptance/traceability') return json(res, 200, trazabilidadInicial(casos, observaciones));
   const acta = /^\/api\/acceptance\/(cases|observations)(?:\/([^/]+))?$/.exec(p);
   if (acta && (method === 'PATCH' || method === 'POST')) {
     const cuerpo = JSON.parse((await readBody(req)) || '{}') as Record<string, unknown>;

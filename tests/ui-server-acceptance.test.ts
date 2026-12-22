@@ -6,7 +6,7 @@ import path from 'node:path';
 import YAML from 'yaml';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createEventHub, mapPathToAreas } from '../src/ui/api/events.js';
-import type { AcceptanceResponse, ApiError } from '../src/ui/contract.js';
+import type { AcceptanceResponse, ApiError, TraceabilityResponse } from '../src/ui/contract.js';
 import { startUiServer, type UiServerHandle } from '../src/ui/server.js';
 
 const tempDirs: string[] = [];
@@ -278,6 +278,52 @@ describe('observations', () => {
     const promoted = await request(srv, 'PATCH', '/api/acceptance/observations/OBS-001', { body: { promote: true }, ifMatch: etagOf(obs) });
     expect(view(promoted).observations[0].finding).toBe('H-001');
     expect(YAML.parse(fs.readFileSync(path.join(packageDir, 'findings.yaml'), 'utf8'))).toMatchObject([{ id: 'H-001', severity: 'medium' }]);
+  });
+});
+
+describe('GET /api/acceptance/traceability', () => {
+  it('requires auth, returns features shape, and reports inconsistencies', async () => {
+    const { packageDir, repoDir } = createFixture();
+    fs.writeFileSync(
+      path.join(packageDir, 'documents', 'pruebas-aceptacion', 'manual.md'),
+      `# Plan de aceptación
+
+## 4. Diseño de pruebas
+
+Tabla: Características
+| ID | Característica a probar | Rol | Trazabilidad (requisito o manual) | Casos |
+|---|---|---|---|---|
+| CP-01 | Acceso y sesión | Usuario | {{ref:manual-usuario#faltante}} | PA-001, PA-099 |
+
+## 5. Casos de prueba de aceptación
+
+Tabla: Casos
+| ID | Objetivo y prioridad | Trazabilidad | Pasos | Resultado esperado |
+|---|---|---|---|---|
+| PA-001 | Crítico. Ingresar. | CP-01 | 1. Abrir. | Abre |
+| PA-002 | Normal. Salir. | — | 1. Salir. | Sale |
+`,
+    );
+    const srv = await boot(packageDir, repoDir);
+    expect((await request(srv, 'GET', '/api/acceptance/traceability', { cookie: false })).status).toBe(401);
+    const res = await request(srv, 'GET', '/api/acceptance/traceability');
+    expect(res.status).toBe(200);
+    const body = res.json as TraceabilityResponse;
+    expect(body.available).toBe(true);
+    expect(body.features).toEqual([
+      {
+        id: 'CP-01',
+        feature: 'Acceso y sesión',
+        role: 'Usuario',
+        coverage: 'partial',
+        cases: [{ id: 'PA-001', critical: true, result: 'pending' }],
+        manual: [{ anchor: 'faltante', heading: null, missing: true }],
+        findings: [],
+      },
+    ]);
+    expect(body.inconsistencies.map((i) => i.kind)).toEqual(['case-missing', 'case-orphan']);
+    expect(body.inconsistencies[0].message).toContain('PA-099');
+    expect(body.inconsistencies[0].fix).toBeTruthy();
   });
 });
 

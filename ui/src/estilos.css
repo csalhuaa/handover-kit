@@ -407,6 +407,26 @@ h1 { font-size: 29.3px; line-height: 1.2; font-weight: 700; letter-spacing: -0.0
 .grupo > p.criterio { font-weight: 600; max-width: 64ch; color: var(--tinta); border-left: 4px solid var(--lacre); padding-left: 12px; }
 .grupo > p.criterio.ok { border-left-color: var(--visto); }
 .faltas .fila { cursor: default; grid-template-columns: 4px 1fr; }
+.fila.traza { cursor: default; grid-template-columns: 4px minmax(0, 1fr); }
+.fila.traza::before { background: var(--grafito); align-self: stretch; }
+.fila.traza.cov-covered::before { background: var(--visto); }
+.fila.traza.cov-failed::before { background: var(--lacre); }
+.fila.traza.cov-partial::before { background: var(--ocre); }
+.fila.traza.cov-untested::before { background: var(--grafito); }
+.traza-rol { color: var(--grafito); font-weight: 400; }
+.traza-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin-top: 4px; font-size: 13.5px; color: var(--grafito); }
+.traza-casos { display: inline-flex; flex-wrap: wrap; gap: 4px 6px; }
+.traza-caso { font: 500 12.5px/1.2 var(--mono); padding: 2px 6px; border-radius: 4px; border: 1px solid var(--linea); background: transparent; color: var(--tinta); cursor: pointer; }
+.traza-caso:hover { border-color: var(--violeta); color: var(--violeta); }
+.traza-caso.est-pass { border-color: var(--visto); color: var(--visto); }
+.traza-caso.est-fail { border-color: var(--lacre); color: var(--lacre); }
+.traza-caso.est-na { color: var(--grafito); }
+.traza-manual { color: var(--violeta); text-decoration: underline; text-underline-offset: 2px; }
+.traza-faltante { color: var(--ocre); font-weight: 500; }
+.traza-inconsistencias { margin-top: 16px; }
+.fila.traza-inc { cursor: default; grid-template-columns: 4px minmax(0, 1fr); }
+.fila.traza-inc::before { background: var(--ocre); align-self: stretch; }
+.fila.traza-inc.inc-case-missing::before { background: var(--lacre); }
 @media (max-width: 720px) {
   .fila.caso { grid-template-columns: 4px minmax(0, 1fr); gap: 10px 12px; }
   .fila.caso .segmentado { grid-column: 2; justify-self: start; }

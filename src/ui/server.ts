@@ -8,7 +8,7 @@ import { loadPackage, type LoadedPackage } from '../manifest.js';
 import { kitRoot } from '../sbom-hints.js';
 import type { ApiError } from './contract.js';
 import { ActionApiError, createActionRunner } from './api/actions.js';
-import { getAcceptanceResponse, patchCaseResponse, patchObservationResponse, postObservationResponse, type AcceptanceHttpResult } from './api/acceptance.js';
+import { getAcceptanceResponse, getTraceabilityResponse, patchCaseResponse, patchObservationResponse, postObservationResponse, type AcceptanceHttpResult } from './api/acceptance.js';
 import { resolvePackageAsset, SVG_CSP_VALUE } from './api/asset.js';
 import { getDataResponse, patchNotesResponse } from './api/data.js';
 import { getDocumentResponse } from './api/document.js';
@@ -429,6 +429,12 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServerH
         if (pathname === '/api/acceptance' && method === 'GET') {
           const pkg = loadFreshPackage(packageDir);
           sendAcceptance(getAcceptanceResponse(pkg, (await bundleCache.get()).finalIssues));
+          return;
+        }
+
+        if (pathname === '/api/acceptance/traceability' && method === 'GET') {
+          const pkg = loadFreshPackage(packageDir);
+          sendAcceptance(getTraceabilityResponse(pkg));
           return;
         }
 

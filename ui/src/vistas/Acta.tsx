@@ -1,8 +1,8 @@
 import { Fragment } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
-import type { AcceptanceCase, AcceptanceObservation, AcceptanceResponse, AcceptanceTotals, CaseResult, CaseUpdate, FinalCheckIssue } from '../../../src/ui/contract';
+import type { AcceptanceCase, AcceptanceObservation, AcceptanceResponse, AcceptanceTotals, CaseResult, CaseUpdate, FinalCheckIssue, TraceabilityFeatureView, TraceabilityResponse } from '../../../src/ui/contract';
 import { conCambio, criterio } from '../aceptacion';
-import { ApiFailure, getAcceptance, patchCase, patchObservation, postObservation } from '../api';
+import { ApiFailure, getAcceptance, getTraceability, patchCase, patchObservation, postObservation } from '../api';
 import { fechaDia, hoy, plural } from '../format';
 import { useMargen } from '../margen';
 import { useRecurso } from '../recurso';
@@ -236,12 +236,65 @@ function Faltas({ lista }: { lista: FinalCheckIssue[] }) {
   );
 }
 
+function Trazabilidad({ data, alElegirCaso }: { data: TraceabilityResponse; alElegirCaso: (id: string) => void }) {
+  const renderManual = (m: TraceabilityFeatureView['manual'][number], i: number) =>
+    m.missing || !m.heading
+      ? <span key={`m-${i}`} class="traza-faltante">[por confirmar]</span>
+      : <a key={`m-${i}`} class="traza-manual" href="#/expediente?doc=manual-usuario">{m.heading}</a>;
+  return (
+    <section class="grupo" id="trazabilidad" aria-labelledby="g-trazabilidad">
+      <h2 id="g-trazabilidad">Trazabilidad<span class="n-grupo">{data.features.length}</span></h2>
+      <ul class="filas">
+        {data.features.map((f) => (
+          <li key={f.id} class={`fila traza cov-${f.coverage}`}>
+            <div>
+              <span class="titulo">
+                <span class="id">{f.id}</span> {f.feature}
+                {f.role && <span class="traza-rol"> ({f.role})</span>}
+              </span>
+              <div class="traza-meta">
+                {f.cases.length > 0 ? (
+                  <span class="traza-casos">
+                    {f.cases.map((c) => (
+                      <button key={c.id} type="button" class={`traza-caso est-${c.result}`} onClick={() => alElegirCaso(c.id)}>
+                        {c.id}
+                      </button>
+                    ))}
+                  </span>
+                ) : (
+                  <span>Sin casos</span>
+                )}
+                {f.manual.length > 0 && f.manual.map(renderManual)}
+                {f.findings.length > 0 && <span>Hallazgos: {f.findings.join(', ')}</span>}
+              </div>
+            </div>
+          </li>
+        ))}
+      </ul>
+      {data.inconsistencies.length > 0 && (
+        <ul class="filas traza-inconsistencias" aria-label="Inconsistencias de trazabilidad">
+          {data.inconsistencies.map((inc, i) => (
+            <li key={`${inc.kind}-${i}`} class={`fila traza-inc inc-${inc.kind}`}>
+              <div>
+                <span class="titulo">{inc.message}</span>
+                {inc.fix && <span class="donde">{inc.fix}</span>}
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
 export function Acta() {
   const { params } = useRuta();
   const rec = useRecurso(getAcceptance, ['acceptance']);
+  const trazaRec = useRecurso(getTraceability, ['acceptance']);
   const [resp, setResp] = useState<AcceptanceResponse | null>(null);
   const [aviso, setAviso] = useState<string | null>(null);
   const [formObs, setFormObs] = useState<string | null>(null);
+  const [casoScroll, setCasoScroll] = useState<string | null>(null);
   // Un caso recién marcado sigue en la lista de pendientes hasta cambiar de filtro: ahí se anota la observación.
   const [tocados, setTocados] = useState<string[]>([]);
   const respRef = useRef<AcceptanceResponse | null>(null);
@@ -278,7 +331,10 @@ export function Acta() {
         const r = await enviar(etag.current);
         etag.current = r.etag ?? r.cuerpo.etag;
         // Con otro guardado en cola, la respuesta no trae todavía su marca: se espera a la última.
-        if (pendientes.current === 1) setResp(r.cuerpo);
+        if (pendientes.current === 1) {
+          setResp(r.cuerpo);
+          trazaRec.recargar();
+        }
         return true;
       } catch (e) {
         if (optimista) setResp(antes); // deshace la marca que no se guardó
@@ -317,6 +373,22 @@ export function Acta() {
   const visibles = todos ? casos : casos.filter((c) => c.result === 'pending' || tocados.includes(c.id));
   const sel = useMargen(visibles.map((c) => c.id));
   const actual = visibles.find((c) => c.id === sel.elegido) ?? null;
+  const irACaso = (caseId: string): void => {
+    if (!visibles.some((c) => c.id === caseId)) {
+      setTocados((t) => (t.includes(caseId) ? t : [...t, caseId]));
+    }
+    sel.elegir(caseId);
+    setCasoScroll(caseId);
+  };
+  useEffect(() => {
+    if (!casoScroll) return;
+    const el = sel.hojaRef.current?.querySelector<HTMLElement>(`[role="option"][data-id="${CSS.escape(casoScroll)}"]`);
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      el.focus({ preventScroll: true });
+      setCasoScroll(null);
+    }
+  }, [casoScroll, visibles.length]);
   const cargando = rec.cargando && !resp;
   const filtrar = (ver: string): void => {
     setTocados([]);
@@ -387,6 +459,8 @@ export function Acta() {
               ))}
             </section>
           )}
+
+          {trazaRec.datos?.available && <Trazabilidad data={trazaRec.datos} alElegirCaso={irACaso} />}
 
           {resp?.available && veredicto && (
             <section class="grupo" id="acta" aria-labelledby="g-acta">

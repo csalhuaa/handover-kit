@@ -22,7 +22,8 @@ import { getStrings } from '../../i18n.js';
 import type { LoadedPackage } from '../../manifest.js';
 import { normalizeEtag } from '../../review.js';
 import { loadAllResults } from '../../results.js';
-import type { AcceptanceResponse, ApiError, FinalCheckIssue } from '../contract.js';
+import { buildTraceability } from '../../traceability.js';
+import type { AcceptanceResponse, ApiError, FinalCheckIssue, TraceabilityInconsistencyView, TraceabilityResponse } from '../contract.js';
 import { appendFinding, FindingAppendError } from './findings.js';
 
 export interface AcceptanceHttpResult {
@@ -95,6 +96,59 @@ export function getAcceptanceResponse(pkg: LoadedPackage, finalCheck: FinalCheck
   }
   const body = toResponse(loadAcceptanceCases(pkg), loaded, finalCheck);
   return { status: 200, ...(loaded.etag ? { etag: loaded.etag } : {}), body };
+}
+
+export function getTraceabilityResponse(pkg: LoadedPackage): AcceptanceHttpResult {
+  const matrix = buildTraceability(pkg);
+  const available = matrix.hasFeatures && !matrix.isTemplate;
+  const c = getStrings(pkg.config.locale).check;
+  const isEs = pkg.config.locale === 'es';
+  const body: TraceabilityResponse = {
+    available,
+    features: available
+      ? matrix.features.map((f) => ({
+          id: f.id,
+          feature: f.name,
+          role: f.role,
+          coverage: f.coverage,
+          cases: f.cases.map((x) => ({ id: x.id, critical: x.critical, result: x.result })),
+          manual: (f.manualRefs ?? []).map((r) => ({ anchor: r.anchor, heading: r.heading, missing: r.missing })),
+          findings: f.findingIds,
+        }))
+      : [],
+    inconsistencies: available
+      ? matrix.inconsistencies.map((inc): TraceabilityInconsistencyView => {
+          const fid = inc.featureId ?? '';
+          const cid = inc.caseId ?? '';
+          if (inc.kind === 'case-missing') {
+            return {
+              kind: inc.kind,
+              message: c.traceCaseMissing(fid, cid),
+              fix: isEs
+                ? `Agrega ${cid} a la sección 5 de pruebas-aceptacion o quítalo de ${fid}.`
+                : `Add ${cid} to section 5 of pruebas-aceptacion or remove it from ${fid}.`,
+            };
+          }
+          if (inc.kind === 'case-orphan') {
+            return {
+              kind: inc.kind,
+              message: c.traceCaseOrphan(cid),
+              fix: isEs
+                ? `Lista ${cid} en una característica CP-xx de la sección 4.`
+                : `List ${cid} under a CP-xx feature in section 4.`,
+            };
+          }
+          return {
+            kind: inc.kind,
+            message: c.traceInconsistent(cid, fid),
+            fix: isEs
+              ? `Alinea la columna Casos de ${fid} y la Trazabilidad de ${cid}.`
+              : `Align the Cases column of ${fid} and the Traceability cell of ${cid}.`,
+          };
+        })
+      : [],
+  };
+  return { status: 200, body };
 }
 
 // ---------------------------------------------------------------------------

@@ -22,6 +22,7 @@ import type {
   ReviewItem,
   StateResponse,
   TableRow,
+  TraceabilityResponse,
 } from '../../src/ui/contract';
 
 /** Error de la API con un mensaje que ya dice qué pasó y qué hacer. */
@@ -132,6 +133,7 @@ export const patchNotes = (kind: NotesKind, etag: string | null, cambio: NotesUp
   patchConEtag<unknown>(`/api/notes/${kind}`, etag, cambio);
 
 export const getAcceptance = (): Promise<AcceptanceResponse> => request('/api/acceptance');
+export const getTraceability = (): Promise<TraceabilityResponse> => request('/api/acceptance/traceability');
 
 export const patchCase = (id: string, etag: string | null, cambios: CaseUpdate) =>
   patchConEtag<AcceptanceResponse>(`/api/acceptance/cases/${encodeURIComponent(id)}`, etag, cambios);
