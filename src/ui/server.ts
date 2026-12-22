@@ -4,25 +4,27 @@ import http from 'node:http';
 import path from 'node:path';
 import type { Locale } from '../config.js';
 import { getStrings } from '../i18n.js';
-import { loadPackage, type LoadedPackage } from '../manifest.js';
+import { hasPackageManifest, loadPackage, type LoadedPackage } from '../manifest.js';
 import { kitRoot } from '../sbom-hints.js';
 import type { ApiError } from './contract.js';
 import { ActionApiError, createActionRunner } from './api/actions.js';
 import { getAcceptanceResponse, getTraceabilityResponse, patchCaseResponse, patchObservationResponse, postObservationResponse, type AcceptanceHttpResult } from './api/acceptance.js';
-import { resolvePackageAsset, SVG_CSP_VALUE } from './api/asset.js';
+import { attachmentDisposition, resolvePackageAsset, SVG_CSP_VALUE } from './api/asset.js';
 import { getDataResponse, patchNotesResponse } from './api/data.js';
 import { getDocumentResponse } from './api/document.js';
-import { createEventHub } from './api/events.js';
+import { createEventHub, type ChangeArea } from './api/events.js';
 import { buildEvidenceResponse } from './api/evidence.js';
 import { FileApiError, parseFileQuery, readRepoFileSnippet } from './api/file.js';
 import { getFindingsResponse, patchFindingResponse } from './api/findings.js';
 import { getResultsResponse } from './api/results.js';
 import { getReviewResponse, patchReviewResponse, postReviewResponse } from './api/review.js';
+import { getSetupResponse, postSetupResponse } from './api/setup.js';
 import { computeCheckBundle, createBundleCache } from './api/state-cache.js';
 
 const COOKIE_NAME = 'handover_ui';
 const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 const MAX_JSON_BODY_BYTES = 1024 * 1024;
+const ALL_AREAS: ChangeArea[] = ['state', 'inbox', 'review', 'findings', 'results', 'evidence', 'data', 'acceptance'];
 
 const CSP_VALUE =
   "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'";
@@ -354,7 +356,7 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServerH
       if (areas.some((a) => a === 'state' || a === 'inbox')) bundleCache.invalidate();
     },
   });
-  if (options.warmChecks) bundleCache.warm();
+  if (options.warmChecks && hasPackageManifest(packageDir)) bundleCache.warm();
   const actionRunner = createActionRunner({
     packageDir,
     repoDir,
@@ -408,6 +410,44 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServerH
         const cookieToken = parseCookie(req.headers.cookie, COOKIE_NAME);
         if (!cookieToken || !tokensEqual(cookieToken, token)) {
           sendError(res, 401, uiStrings.unauthorized);
+          return;
+        }
+
+        if (pathname === '/api/setup' && method === 'GET') {
+          sendJson(res, 200, getSetupResponse(packageDir, repoDir));
+          return;
+        }
+
+        if (pathname === '/api/setup' && method === 'POST') {
+          let payload: unknown;
+          try {
+            payload = await readJsonBody(req, defaultLocale);
+          } catch (err) {
+            if (err instanceof BodyError) {
+              sendError(res, err.status, err.message);
+              return;
+            }
+            throw err;
+          }
+          const result = postSetupResponse({ packageDir, repoDir, locale: defaultLocale, payload });
+          if (result.status === 201) {
+            bundleCache.invalidate();
+            eventsHub.rewatchPackage();
+            eventsHub.emitChanged(ALL_AREAS);
+          }
+          sendJson(res, result.status, result.body);
+          return;
+        }
+
+        if (pathname === '/api/events' && method === 'GET') {
+          beginSse(res);
+          eventsHub.subscribe(req, res);
+          return;
+        }
+
+        // Without a package there is nothing else to serve.
+        if (!hasPackageManifest(packageDir)) {
+          sendError(res, 409, uiStrings.setupRequired);
           return;
         }
 
@@ -670,13 +710,14 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServerH
             sendError(res, 404, uiStrings.notFound);
             return;
           }
+          const download = asset.downloadOnly || searchParams.get('download') === '1';
           setSecurityHeaders(res, true);
           if (asset.isSvg) {
             res.setHeader('Content-Security-Policy', SVG_CSP_VALUE);
           }
           res.writeHead(200, {
             'Content-Type': asset.contentType,
-            'Content-Disposition': 'inline',
+            'Content-Disposition': download ? attachmentDisposition(asset.realPath) : 'inline',
             'Content-Length': asset.size,
           });
           fs.createReadStream(asset.realPath).pipe(res);
@@ -804,12 +845,6 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServerH
           }
           beginSse(res);
           actionRunner.stream(runId, req, res, defaultLocale);
-          return;
-        }
-
-        if (pathname === '/api/events' && method === 'GET') {
-          beginSse(res);
-          eventsHub.subscribe(req, res);
           return;
         }
 

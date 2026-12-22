@@ -5,7 +5,7 @@ import path from 'node:path';
 import type { Locale } from '../../config.js';
 import { redactCommand } from '../../facts-util.js';
 import { getStrings } from '../../i18n.js';
-import type { LoadedPackage } from '../../manifest.js';
+import { isDocumentType, type LoadedPackage } from '../../manifest.js';
 import { spawnTrackedStream, type TrackedStreamHandle } from '../../proc.js';
 import { kitRoot } from '../../sbom-hints.js';
 import type { ActionEvent, KitAction } from '../contract.js';
@@ -17,6 +17,7 @@ const ALLOWED_ACTION_NAMES = new Set<KitAction['name']>([
   'lint',
   'diagrams',
   'extract-facts',
+  'new',
 ]);
 
 const MAX_RETAINED_RUNS = 20;
@@ -118,6 +119,12 @@ function validateAndBuildArgv(
         throw new ActionApiError(400, ui.actionInvalid(`extract-facts ${args.join(' ')}`));
       }
       return { name: actionName, cliArgs: ['extract', 'facts', ...dirArgs] };
+    }
+    case 'new': {
+      if (args.length !== 1 || pkg.mode !== 'manifest' || !isDocumentType(args[0]) || docTypes.has(args[0])) {
+        throw new ActionApiError(400, ui.actionInvalid(`new ${args.join(' ')}`));
+      }
+      return { name: actionName, cliArgs: ['new', args[0], ...dirArgs] };
     }
   }
 }

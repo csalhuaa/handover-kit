@@ -660,6 +660,10 @@ export interface UiStrings {
   documentNotFound: (type: string) => string;
   actionBusy: string;
   actionInvalid: (detail: string) => string;
+  setupRequired: string;
+  setupExists: string;
+  setupInvalid: (field: string) => string;
+  setupBlocked: (path: string) => string;
   actionMissingCli: string;
   actionNotFound: string;
   reviewCli: {
@@ -1399,6 +1403,10 @@ const STRINGS: Record<Locale, I18nStrings> = {
       documentNotFound: (type) => `Documento "${type}" no encontrado en el paquete.`,
       actionBusy: 'Ya hay una acción ejecutándose. Espera a que termine.',
       actionInvalid: (detail) => `Acción no permitida: ${detail}`,
+      setupRequired: 'Todavía no hay un paquete de entrega: créalo primero desde la pantalla de inicio.',
+      setupExists: 'El paquete de entrega ya existe.',
+      setupInvalid: (field) => `Dato no válido para crear el paquete: ${field}`,
+      setupBlocked: (path) => `No se puede crear el paquete: "${path}" existe y no es una carpeta.`,
       actionMissingCli: 'No se encontró dist/cli.js. Ejecute "pnpm build" para compilar el CLI.',
       actionNotFound: 'Ejecución no encontrada.',
       reviewCli: {
@@ -2369,6 +2377,10 @@ Comandos:
       documentNotFound: (type) => `Document "${type}" was not found in the package.`,
       actionBusy: 'Another action is already running. Wait for it to finish.',
       actionInvalid: (detail) => `Action not allowed: ${detail}`,
+      setupRequired: 'There is no delivery package yet: create it first from the start screen.',
+      setupExists: 'The delivery package already exists.',
+      setupInvalid: (field) => `Invalid value to create the package: ${field}`,
+      setupBlocked: (path) => `Cannot create the package: "${path}" exists and is not a folder.`,
       actionMissingCli: 'Could not find dist/cli.js. Run "pnpm build" to build the CLI.',
       actionNotFound: 'Action run not found.',
       reviewCli: {
