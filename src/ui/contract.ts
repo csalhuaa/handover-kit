@@ -312,3 +312,97 @@ export interface DocumentView {
   /** GET /api/asset?path= of the PDF, when built. */
   pdfUrl: string | null;
 }
+
+// ---------------------------------------------------------------------------
+// Aceptación y acta
+
+export type CaseResult = 'pending' | 'pass' | 'fail' | 'na';
+
+export interface AcceptanceCase {
+  /** PA-001 */
+  id: string;
+  /** Section heading of the case table in pruebas-aceptacion (e.g. "5.1 Acceso y sesión"). */
+  group: string;
+  /** Objective text without the priority prefix. */
+  objective: string;
+  critical: boolean;
+  steps: string | null;
+  expected: string | null;
+  /** From acceptance.yaml; 'pending' when not recorded. */
+  result: CaseResult;
+  actual: string | null;
+  tester: string | null;
+  /** ISO date. */
+  date: string | null;
+  evidence: string | null;
+  /** OBS ids linked to this case. */
+  observations: string[];
+}
+
+export interface AcceptanceObservation {
+  /** OBS-001 */
+  id: string;
+  caseId: string;
+  description: string;
+  severity: 'critical' | 'medium' | 'low';
+  action: string | null;
+  status: 'open' | 'resolved';
+  /** Finding id when it was promoted to findings.yaml. */
+  finding: string | null;
+}
+
+export interface AcceptanceTotals {
+  total: number;
+  critical: number;
+  pass: number;
+  fail: number;
+  na: number;
+  pending: number;
+  criticalPass: number;
+  criticalFail: number;
+}
+
+export interface FinalCheckIssue {
+  rule: string;
+  document: string | null;
+  message: string;
+  hint: string | null;
+}
+
+export interface AcceptanceResponse {
+  /** false when the package has no pruebas-aceptacion document or it has no PA-### cases yet. */
+  available: boolean;
+  cases: AcceptanceCase[];
+  observations: AcceptanceObservation[];
+  totals: AcceptanceTotals;
+  /** All critical cases pass, no critical observation open. */
+  criterionMet: boolean;
+  /** sha256 of acceptance.yaml; null when it does not exist yet. */
+  etag: string | null;
+  /** What `handover check --final` would report (errors only), so the acta screen can show readiness. */
+  finalCheck: FinalCheckIssue[];
+}
+
+/** PATCH /api/acceptance/cases/:id with If-Match. */
+export interface CaseUpdate {
+  result?: CaseResult;
+  actual?: string | null;
+  tester?: string | null;
+  date?: string | null;
+  evidence?: string | null;
+}
+
+/** POST /api/acceptance/observations with If-Match; the server assigns the OBS id. */
+export interface NewObservation {
+  caseId: string;
+  description: string;
+  severity: 'critical' | 'medium' | 'low';
+  action?: string | null;
+}
+
+/** PATCH /api/acceptance/observations/:id with If-Match. promote=true copies it to findings.yaml as a new finding (source: acceptance OBS id). */
+export interface ObservationUpdate {
+  status?: 'open' | 'resolved';
+  action?: string | null;
+  promote?: boolean;
+}

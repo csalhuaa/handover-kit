@@ -115,3 +115,19 @@ Las cuatro reutilizan el lomo, la hoja y el margen. Ninguna introduce un compone
 - **Hoja:** el documento resuelto, con variables, bloques y referencias ya expandidos, en una columna de unos 70 caracteres. Texto del documento en Schibsted Grotesk a 16px con interlineado de 1.6; las tablas se ven como en Word, con su pie.
 - **Margen:** el índice del documento (enlaces a los anclajes) y debajo los avisos del lint con su línea. Al elegir un aviso, la hoja se desplaza al pasaje.
 - **Encabezado de la hoja:** código, versión, estado, vigencia del build y «Abrir el PDF» si existe.
+
+### Aceptación y acta
+
+Es la pantalla del cliente. La usa quien ejecuta las pruebas de aceptación, a veces junto al proveedor, a veces solo. El vocabulario es el del documento impreso: Conforme, No conforme, No aplica.
+
+- **Hoja, «Registro de ejecución»:** los casos agrupados por la sección del documento (5.1, 5.2…), en el orden del documento, porque el orden importa: un caso depende de los anteriores.
+  - **Fila:** identificador, objetivo y la marca «Crítico» en texto, nunca solo color. A la derecha, tres botones segmentados (Conforme, No conforme, No aplica) que guardan con un clic.
+  - **Margen de estado:** verde visto bueno = conforme, lacre = no conforme, grafito = no aplica, sin margen = pendiente.
+  - **Encima de la hoja:** el recuento en una línea, «22 de 35 ejecutados, 20 de 22 críticos conformes», con la barra fina que ya usan las pruebas.
+  - **Filtro inicial «Pendientes».** Al terminar, un estado vacío que lo dice y lleva al acta.
+- **Margen del caso:** pasos y resultado esperado del documento, y debajo lo que llena el cliente: resultado real, probador, fecha (hoy por defecto) y evidencia.
+  - «No conforme» abre el formulario de observación con descripción y criticidad; la observación queda ligada al caso (OBS-001).
+  - Una observación se puede «Registrar como hallazgo», que la copia a `findings.yaml` para que el proveedor la corrija.
+- **Sección «Acta»,** debajo del registro en la misma hoja: la lista de lo que falta para firmar, tomada de `check --final`, una condición por línea con su arreglo («Completar el domicilio del cliente en handover.yaml»).
+  - El criterio de aceptación se enuncia en una frase: se cumple o no, y por qué.
+  - Cuando la lista queda vacía, el sello de la mesa pasa a su versión «Lista para firmar». Es el único momento celebratorio de la interfaz: una sola impresión del sello, sin confeti.
