@@ -59,7 +59,23 @@ Para desarrollar el kit: clona el repositorio, `pnpm install`, `pnpm build` y `n
 
 Copia la carpeta `skills/` dentro del directorio de skills de tu agente. Cada skill es Markdown plano con frontmatter YAML (`name` y `description`), listo para cargarse sin pasos adicionales.
 
+## Empezar
+
+En Claude Code, dentro del repositorio que vas a entregar:
+
+```text
+/handover-kit:entrega
+```
+
+1. El agente abre la interfaz local (`handover ui --agent`) antes de crear nada y te da el enlace.
+2. Ahí eliges los documentos, creas el paquete y tomas las decisiones que sepas.
+3. Vuelves al chat y escribes «listo»: el agente lee el paquete y trabaja solo en esos documentos.
+
+Si ya nombraste los documentos en el chat («prepara el manual de despliegue y el acta»), el agente los crea con `handover init --docs manual-despliegue,acta-entrega` sin volver a preguntar, y abre la interfaz para las decisiones. Sin navegador (equipo remoto o sin pantalla), te pregunta los documentos en el chat.
+
 ## Desde cero
+
+Lo mismo, paso a paso y a mano, con el CLI.
 
 1. **Inicializa el paquete** en la raíz del proyecto (crea `docs/handover/` con `handover.yaml` y la plantilla de `manual-usuario`):
 
@@ -250,6 +266,8 @@ Antes de escribir, la pantalla «Decisiones» recoge dónde usará el cliente el
 ```bash
 handover ui            # abre el navegador
 handover ui --no-open  # solo imprime la dirección
+handover ui --agent    # la deja en segundo plano y devuelve la terminal (lo usa el agente)
+handover ui --stop     # detiene la interfaz abierta de este paquete
 ```
 
 ## Estructura

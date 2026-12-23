@@ -27,6 +27,7 @@ import { getSetupResponse, postSetupResponse } from './api/setup.js';
 import { computeCheckBundle, createBundleCache } from './api/state-cache.js';
 import { cached, detectKit, type DetectKitOptions } from './api/kit.js';
 import { createToolsService } from './api/tools.js';
+import { handleSessionRequest, type SessionIdentity } from './session.js';
 import type { DoctorProbes } from '../doctor.js';
 
 const COOKIE_NAME = 'handover_ui';
@@ -71,6 +72,10 @@ export interface UiServerOptions {
   doctorProbes?: DoctorProbes;
   /** How `handover` is looked up for the agent brief (default: this process and its PATH). */
   kit?: DetectKitOptions;
+  /** Lets the CLI recognize and stop this server (see session.ts). */
+  session?: SessionIdentity;
+  /** Calls `onIdle` once after `ms` without an open request (a connected browser holds one: SSE). */
+  idle?: { ms: number; onIdle: () => void; now?: () => number; everyMs?: number };
 }
 
 export interface UiServerHandle {
@@ -387,7 +392,18 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServerH
     },
   });
 
+  const now = options.idle?.now ?? Date.now;
+  let openRequests = 0;
+  let lastRequest = now();
+  let idleTimer: NodeJS.Timeout | undefined;
+
   const server = http.createServer((req, res) => {
+    openRequests += 1;
+    lastRequest = now();
+    res.once('close', () => {
+      openRequests -= 1;
+      lastRequest = now();
+    });
     void (async () => {
       const uiStrings = getStrings(defaultLocale).ui;
       const method = (req.method ?? 'GET').toUpperCase();
@@ -437,6 +453,9 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServerH
         return;
       }
 
+      // The CLI proves with the token that it may ask; a browser never calls this.
+      if (options.session && handleSessionRequest(req, res, parsedUrl, token, options.session)) return;
+
       // API routes
       if (pathname === '/api' || pathname.startsWith('/api/')) {
         const cookieToken = parseCookie(req.headers.cookie, COOKIE_NAME);
@@ -446,7 +465,7 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServerH
         }
 
         if (pathname === '/api/setup' && method === 'GET') {
-          sendJson(res, 200, getSetupResponse(packageDir, repoDir, await kit.get()));
+          sendJson(res, 200, getSetupResponse(packageDir, repoDir, await kit.get(), options.session?.agent));
           return;
         }
 
@@ -461,7 +480,7 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServerH
             }
             throw err;
           }
-          const result = postSetupResponse({ packageDir, repoDir, locale: defaultLocale, payload, kit: await kit.get() });
+          const result = postSetupResponse({ packageDir, repoDir, locale: defaultLocale, payload, kit: await kit.get(), agent: options.session?.agent });
           if (result.status === 201) {
             bundleCache.invalidate();
             eventsHub.rewatchPackage();
@@ -1030,7 +1049,18 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServerH
   boundPort = addr.port;
   const url = `http://127.0.0.1:${boundPort}/?t=${token}`;
 
+  const idle = options.idle;
+  if (idle) {
+    lastRequest = now();
+    idleTimer = setInterval(() => {
+      if (openRequests > 0 || now() - lastRequest < idle.ms) return;
+      clearInterval(idleTimer);
+      idle.onIdle();
+    }, idle.everyMs ?? 60_000);
+  }
+
   const close = async (): Promise<void> => {
+    clearInterval(idleTimer);
     actionRunner.stopAll();
     const settled = bundleCache.close();
     eventsHub.close();

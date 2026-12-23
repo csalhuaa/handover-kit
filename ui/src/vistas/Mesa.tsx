@@ -9,7 +9,7 @@ import { BotonAccion } from '../consola';
 import { useDatos } from '../datos';
 import { NOMBRE_PARTE, porDecidir } from '../decisiones';
 import { PLAN_PARTS, type PlanPart } from '../../../src/plan';
-import { Encargo, trabajoAgente } from '../encargo';
+import { Encargo, sinAplicar, trabajoAgente } from '../encargo';
 import { ESTADO_DOC, situacion } from '../folios';
 import { enlaceAlDato } from '../entrega';
 import { corto, fechaBuild, hace, plural } from '../format';
@@ -354,6 +354,11 @@ export function Mesa() {
             </header>
             {sinEscribir > 0 && !teToca && faltanDatos && <p class="mientras">Mientras tanto puedes <a href="#/ficha">completar los datos de la entrega</a>.</p>}
             <TarjetaActividad />
+            {datos.setup?.agent && !trabajando && (sinEscribir > 0 || sinAplicar(datos)) && (
+              <p class="siguiente-chat">
+                <strong>Siguiente paso:</strong> {datos.plan && Object.values(datos.plan.parts).some((p) => p.state === 'pending') ? 'toma las decisiones que sepas y luego vuelve al chat y escribe «listo».' : 'vuelve al chat y escribe «listo».'}
+              </p>
+            )}
             {(saltadas.length > 0 || saltando.error) && (
               <p class={saltando.error ? 'mal' : 'mientras'} role="status">
                 {saltando.error ?? `Quedaron como «Todavía no lo sé»: ${saltadas.map((p) => NOMBRE_PARTE[p].toLowerCase()).join(', ')}.`}{' '}

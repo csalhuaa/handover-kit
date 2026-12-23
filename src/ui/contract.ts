@@ -688,6 +688,8 @@ export interface SetupResponse {
   suggested: { name: string; version: string; prefix: string };
   documents: SetupDocumentOption[];
   kit: KitInfo;
+  /** Served for an agent (`handover ui --agent`): the person goes back to the chat instead of copying the brief. */
+  agent?: boolean;
 }
 
 /** POST /api/setup: creates the package (like `handover init` + `handover new` per document). 201 with SetupResponse, 409 when it already exists. */

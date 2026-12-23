@@ -22,7 +22,8 @@ export function Inicio({ setup, alCrear }: { setup: SetupResponse; alCrear: () =
   const [version, setVersion] = useState(setup.suggested.version);
   const [cliente, setCliente] = useState('');
   const [prefijo, setPrefijo] = useState(setup.suggested.prefix);
-  const [elegidos, setElegidos] = useState<string[]>(setup.documents.filter((d) => d.recommended).map((d) => d.type));
+  const habituales = setup.documents.filter((d) => d.recommended).map((d) => d.type);
+  const [elegidos, setElegidos] = useState<string[]>(habituales);
   const [creando, setCreando] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const alternar = (t: string): void => setElegidos((e) => (e.includes(t) ? e.filter((x) => x !== t) : [...e, t]));
@@ -71,6 +72,10 @@ export function Inicio({ setup, alCrear }: { setup: SetupResponse; alCrear: () =
           <fieldset class="inicio-docs">
             <legend>Los documentos</legend>
             <p class="ayuda">Marcados, los habituales en una entrega. Después puedes agregar los demás.</p>
+            <div class="inicio-atajos">
+              <button class="enlace" type="button" onClick={() => setElegidos(setup.documents.map((d) => d.type))}>Marcar todos</button>
+              <button class="enlace" type="button" onClick={() => setElegidos(habituales)}>Solo los habituales</button>
+            </div>
             <ul>
               {setup.documents.map((d) => (
                 <li key={d.type}>
@@ -87,7 +92,9 @@ export function Inicio({ setup, alCrear }: { setup: SetupResponse; alCrear: () =
         {error && <p class="mal" role="alert">{error}</p>}
         <footer>
           <button class="boton grande" type="submit" disabled={!listo || creando}>{creando ? 'Creando…' : `Crear el paquete con ${plural(elegidos.length, 'documento', 'documentos')}`}</button>
-          <p class="ayuda">Después, tu agente escribe los documentos con el encargo que te dará la siguiente pantalla. Tú respondes, revisas, compilas y firmas desde aquí.</p>
+          <p class="ayuda">{setup.agent
+            ? 'Después, toma las decisiones que sepas, vuelve al chat y escribe «listo»: tu agente escribe solo estos documentos.'
+            : 'Después, tu agente escribe los documentos con el encargo que te dará la siguiente pantalla. Tú respondes, revisas, compilas y firmas desde aquí.'}</p>
         </footer>
       </form>
     </main>

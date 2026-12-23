@@ -524,6 +524,8 @@ export interface CliStrings {
   initCreated: (filePath: string) => string;
   initSkipped: (filePath: string) => string;
   initDone: (created: number, skipped: number) => string;
+  initBadDocs: (unknown: string[], valid: string[]) => string;
+  initExists: (dir: string) => string;
   newMissingType: (valid: string[]) => string;
   newCustomProblems: (problems: string[]) => string;
   newCustomIdExists: (id: string) => string;
@@ -705,6 +707,12 @@ export interface UiStrings {
   notBuiltBody: string;
   started: (url: string) => string;
   stopHint: string;
+  reused: (url: string) => string;
+  background: (url: string) => string;
+  stopped: string;
+  notRunning: string;
+  stopFailed: string;
+  startFailed: (cause: string) => string;
   invalidPort: (value: string) => string;
   unauthorized: string;
   invalidHost: string;
@@ -1607,6 +1615,12 @@ const STRINGS: Record<Locale, I18nStrings> = {
         'La carpeta dist/ui no está disponible todavía. Ejecute "pnpm build" para compilar la interfaz web y vuelva a abrir esta URL.',
       started: (url) => `Interfaz web disponible en: ${url}`,
       stopHint: 'Pulse Ctrl+C para detener el servidor.',
+      reused: (url) => `La interfaz web de este paquete ya estaba abierta: ${url}`,
+      background: (url) => `Interfaz web disponible en: ${url}\nQueda abierta en segundo plano; se cierra con "handover ui --stop" o tras 4 horas sin uso.`,
+      stopped: 'Interfaz web detenida.',
+      notRunning: 'No hay ninguna interfaz web abierta para este paquete.',
+      stopFailed: 'No se pudo detener la interfaz web.',
+      startFailed: (cause) => `No se pudo iniciar la interfaz web en segundo plano: ${cause}`,
       invalidPort: (value) => `Puerto inválido "${value}". Use un número entre 0 y 65535.`,
       unauthorized: 'Sesión no autorizada. Abra la URL con el token impreso por "handover ui".',
       invalidHost: 'Cabecera Host no permitida.',
@@ -1842,6 +1856,10 @@ const STRINGS: Record<Locale, I18nStrings> = {
         `Último build (${fileName ?? '.docx'}): ${date ?? 'sin compilar'}`,
       initCreated: (filePath) => `Creado: ${filePath}`,
       initSkipped: (filePath) => `Omitido (ya existe): ${filePath}`,
+      initBadDocs: (unknown, valid) =>
+        `${unknown.length ? `Documento desconocido en --docs: ${unknown.join(', ')}.` : '--docs no nombra ningún documento.'} Tipos válidos: ${valid.join(', ')}.`,
+      initExists: (dir) =>
+        `Ya existe un paquete en ${dir}; init --docs no lo sobrescribe. Para agregar un documento usa "handover new <tipo>".`,
       initDone: (created, skipped) =>
         `Inicialización completada: ${created} archivo(s) creado(s), ${skipped} omitido(s).`,
       newMissingType: (valid) =>
@@ -1934,6 +1952,7 @@ const STRINGS: Record<Locale, I18nStrings> = {
 
 Comandos:
   init [--dir docs/handover]                                Crea handover.yaml y plantilla inicial
+  init --docs <tipo,tipo> [--dir docs/handover]             Crea el paquete con exactamente esos documentos
   new <tipo> [--dir docs/handover]                          Crea documents/<tipo>/ y lo agrega al manifiesto
   exclude <tipo> [--dir docs/handover]                      Deja un documento fuera de la entrega (sus archivos se conservan)
   include <tipo> [--dir docs/handover]                      Vuelve a incluirlo
@@ -1962,6 +1981,8 @@ Comandos:
   check --layout [<tipo>] [--json] [--dir docs/handover]    Revisión automática de maquetación (.docx y PDF si existe)
   status [--dir docs/handover]                              Muestra el estado del paquete
   ui [--dir docs/handover] [--port <n>] [--no-open]         Abre la interfaz web local del paquete
+  ui --agent [--dir docs/handover] [--port <n>] [--no-open] La deja abierta en segundo plano y devuelve la terminal (para agentes)
+  ui --stop [--dir docs/handover]                           Detiene la interfaz abierta de este paquete
   review list [--open] [--json] [--dir docs/handover]       Lista las notas de review.yaml
   review resolve <id> --note "<texto>" [--dir docs/handover] Marca una nota de review.yaml como resuelta
   doctor [--dir docs/handover] [--json]                     Comprueba el entorno (Node, PDF, Chromium, Docker, git)
@@ -2749,6 +2770,12 @@ Comandos:
         'The dist/ui directory is not available yet. Run "pnpm build" to build the web interface and reload this URL.',
       started: (url) => `Web interface available at: ${url}`,
       stopHint: 'Press Ctrl+C to stop the server.',
+      reused: (url) => `The web interface of this package was already running: ${url}`,
+      background: (url) => `Web interface available at: ${url}\nIt stays open in the background; close it with "handover ui --stop", or it closes after 4 hours without use.`,
+      stopped: 'Web interface stopped.',
+      notRunning: 'No web interface is running for this package.',
+      stopFailed: 'Could not stop the web interface.',
+      startFailed: (cause) => `Could not start the web interface in the background: ${cause}`,
       invalidPort: (value) => `Invalid port "${value}". Use a number between 0 and 65535.`,
       unauthorized: 'Unauthorized session. Open the URL with the token printed by "handover ui".',
       invalidHost: 'Host header not allowed.',
@@ -2984,6 +3011,10 @@ Comandos:
         `Last build (${fileName ?? '.docx'}): ${date ?? 'not built yet'}`,
       initCreated: (filePath) => `Created: ${filePath}`,
       initSkipped: (filePath) => `Skipped (already exists): ${filePath}`,
+      initBadDocs: (unknown, valid) =>
+        `${unknown.length ? `Unknown document in --docs: ${unknown.join(', ')}.` : '--docs names no document.'} Valid types: ${valid.join(', ')}.`,
+      initExists: (dir) =>
+        `There is already a package in ${dir}; init --docs does not overwrite it. To add a document use "handover new <type>".`,
       initDone: (created, skipped) =>
         `Initialization complete: ${created} file(s) created, ${skipped} skipped.`,
       newMissingType: (valid) =>
@@ -3076,6 +3107,7 @@ Comandos:
 
 Commands:
   init [--dir docs/handover]                                Create handover.yaml and starter template
+  init --docs <type,type> [--dir docs/handover]             Create the package with exactly those documents
   new <type> [--dir docs/handover]                          Create documents/<type>/ and add it to the manifest
   exclude <type> [--dir docs/handover]                      Leave a document out of the delivery (its files are kept)
   include <type> [--dir docs/handover]                      Bring it back
@@ -3104,6 +3136,8 @@ Commands:
   check --layout [<type>] [--json] [--dir docs/handover]    Automatic layout check (.docx and PDF if present)
   status [--dir docs/handover]                              Show delivery package status summary
   ui [--dir docs/handover] [--port <n>] [--no-open]         Open the local web interface for the package
+  ui --agent [--dir docs/handover] [--port <n>] [--no-open] Keep it open in the background and return the terminal (for agents)
+  ui --stop [--dir docs/handover]                           Stop the running interface of this package
   review list [--open] [--json] [--dir docs/handover]       List notes in review.yaml
   review resolve <id> --note "<note>" [--dir docs/handover] Mark a review.yaml note as resolved
   doctor [--dir docs/handover] [--json]                     Check the environment (Node, PDF, Chromium, Docker, git)

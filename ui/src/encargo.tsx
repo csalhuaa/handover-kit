@@ -189,10 +189,13 @@ export function AvisoAgente() {
     <section class="aviso-agente" aria-label="Para el agente">
       <p role="status"><strong>{pendiente.frase}</strong> No se le envía nada automáticamente.</p>
       <div>
-        {!movil && <span>Cuando termines de responder, avísale:</span>}
-        <BotonCopiar texto={textoAviso(datos)} etiqueta="Copiar aviso para el agente" />
-        {/* En el teléfono la segunda salida se pliega: el aviso no debe comerse la pantalla. */}
-        {movil ? <details><summary>Más opciones</summary><div>{completo}</div></details> : completo}
+        {datos.setup?.agent
+          ? <span>Cuando termines de responder, vuelve al chat y escribe «listo».</span>
+          : <>{!movil && <span>Cuando termines de responder, avísale:</span>}<BotonCopiar texto={textoAviso(datos)} etiqueta="Copiar aviso para el agente" /></>}
+        {/* La segunda salida se pliega en el teléfono, y siempre que el agente espera en el chat. */}
+        {movil || datos.setup?.agent
+          ? <details><summary>{datos.setup?.agent ? 'Usar otra ventana u otro agente' : 'Más opciones'}</summary><div>{datos.setup?.agent && <BotonCopiar texto={textoAviso(datos)} etiqueta="Copiar aviso para el agente" />}{completo}</div></details>
+          : completo}
       </div>
     </section>
   );
@@ -228,19 +231,41 @@ export function Encargo({ abierto = false }: { abierto?: boolean }) {
   const visto = principal === 'revisar' ? (elegido ?? principal) : principal;
   const texto = textoEncargo(datos, visto);
   const otro = principal === 'revisar';
+  /** Con el agente esperando en el chat, copiar el encargo es la otra salida y no la principal. */
+  const agente = !!datos.setup?.agent;
+  const botones = (
+    <>
+      <BotonCopiar texto={textoEncargo(datos, principal)} etiqueta={otro ? 'Revisar el sistema primero' : 'Copiar el encargo: escribir'} clase={datos.trabajando || agente ? 'boton sec' : 'boton'} alCopiar={() => setElegido(principal)} />
+      {otro && <BotonCopiar texto={textoEncargo(datos, 'escribir')} etiqueta="Escribir directamente" alCopiar={() => setElegido('escribir')} />}
+      {datos.trabajando && <p class="ayuda aviso-ocre">El agente parece estar trabajando. Espera a que termine antes de copiarlo otra vez.</p>}
+    </>
+  );
+  const ver = (
+    <details open={abierto}>
+      <summary>Ver el encargo: {NOMBRE_MODO[visto]}</summary>
+      <pre tabIndex={0} aria-label="Texto del encargo">{texto}</pre>
+    </details>
+  );
+  if (agente) {
+    return (
+      <div class="encargo">
+        <p><strong>Vuelve al chat y escribe «listo».</strong> Tu agente sigue desde ahí.</p>
+        <details class="encargo-otro">
+          <summary>Usar otra ventana u otro agente</summary>
+          <div class="encargo-acciones">{botones}<p class="ayuda">Pégalo en una sola ventana abierta en la carpeta del repositorio.</p></div>
+          {ver}
+        </details>
+      </div>
+    );
+  }
   return (
     <div class="encargo">
       {otro && <p>Primero conviene que el agente pruebe el sistema y te muestre los defectos, para decidir qué se corrige antes de escribir.</p>}
       <div class="encargo-acciones">
-        <BotonCopiar texto={textoEncargo(datos, principal)} etiqueta={otro ? 'Revisar el sistema primero' : 'Copiar el encargo: escribir'} clase={datos.trabajando ? 'boton sec' : 'boton'} alCopiar={() => setElegido(principal)} />
-        {otro && <BotonCopiar texto={textoEncargo(datos, 'escribir')} etiqueta="Escribir directamente" alCopiar={() => setElegido('escribir')} />}
-        {datos.trabajando && <p class="ayuda aviso-ocre">El agente parece estar trabajando. Espera a que termine antes de copiarlo otra vez.</p>}
+        {botones}
         <p class="ayuda">Es el único encargo: el mismo en todas las pantallas, y se actualiza solo. Pégalo en una sola ventana de Claude Code abierta en la carpeta del repositorio. Cuando termine, vuelve aquí, responde las preguntas nuevas y cópialo otra vez para la siguiente vuelta, en una conversación nueva.</p>
       </div>
-      <details open={abierto}>
-        <summary>Ver el encargo: {NOMBRE_MODO[visto]}</summary>
-        <pre tabIndex={0} aria-label="Texto del encargo">{texto}</pre>
-      </details>
+      {ver}
     </div>
   );
 }

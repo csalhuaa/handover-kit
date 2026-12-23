@@ -106,6 +106,8 @@ h2 > .cuenta { margin-left: 8px; }
 .aviso-agente div { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
 .aviso-agente .boton { min-height: 30px; font-size: 13px; }
 .mientras { margin: 8px 0 0; }
+.siguiente-chat { margin: 14px 0 0; padding: 11px 14px; border-radius: 6px; background: var(--azul-tenue); }
+.encargo-otro > .encargo-acciones { margin-top: 10px; }
 .hoja { flex: 1; min-width: 0; height: 100%; overflow: auto; background: var(--hoja); scrollbar-gutter: stable; }
 .hoja-int { max-width: 1000px; padding: 32px clamp(16px, 4vw, 44px) 96px; }
 .hoja-int.ancha { max-width: 1560px; }
@@ -544,6 +546,7 @@ dialog { border: 0; color: var(--tinta); }
 .inicio-docs label { display: flex; gap: 11px; height: 100%; padding: 9px 10px; border-radius: 6px; cursor: pointer; }
 .inicio-docs label:has(:checked) { background: var(--azul-tenue); }
 .inicio-docs strong { display: block; font-weight: 600; line-height: 1.35; }
+.inicio-atajos { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 8px; font-size: 14px; }
 .inicio-docs small { display: block; font-size: 13px; line-height: 1.4; color: var(--gris); }
 .inicio footer { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 24px; }
 .inicio footer .ayuda { flex: 1; min-width: 260px; }

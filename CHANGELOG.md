@@ -2,6 +2,20 @@
 
 Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). El proyecto sigue [versionado semántico](https://semver.org/lang/es/).
 
+## [2.15.0] - 2026-12-22
+
+### Añadido
+
+- Un solo inicio: la skill `entrega` abre la interfaz antes de crear nada; la persona elige los documentos, crea el paquete, decide lo que sabe y escribe «listo» en el chat. Si ya nombró los documentos, se respetan.
+- `handover ui --agent`: deja la interfaz en segundo plano y devuelve la terminal; si ya hay una del mismo paquete, la reutiliza. Se cierra tras 4 horas sin navegador ni peticiones. `handover ui --stop` la detiene. La sesión se anota en una carpeta del usuario, fuera del repositorio (`HANDOVER_STATE_DIR` la cambia).
+- `handover init --docs <tipo,tipo>`: crea el paquete con exactamente esos documentos, también sin manual de usuario. No sobrescribe un paquete existente.
+- En la pantalla de inicio, «Marcar todos» y «Solo los habituales».
+
+### Cambiado
+
+- Si ya hay una interfaz abierta del paquete, `handover ui` la reutiliza en lugar de abrir otra.
+- Con la interfaz abierta por el agente, las pantallas piden volver al chat y escribir «listo»; copiar el encargo queda como segunda opción.
+
 ## [2.14.1] - 2026-12-22
 
 ### Corregido

@@ -248,6 +248,48 @@ describe('interfaz web: entrega', () => {
 });
 
 describe('interfaz web: arranque sin paquete', () => {
+  /** El servidor de ejemplo respondiendo como uno que abrió `handover ui --agent`. */
+  const conAgente = (page: Page) =>
+    page.route('**/api/setup', async (ruta) => {
+      const respuesta = await ruta.fetch();
+      await ruta.fulfill({ response: respuesta, json: { ...((await respuesta.json()) as object), agent: true } });
+    });
+
+  it('marca todos o solo los habituales, y sin agente explica que el encargo vendrá después', async () => {
+    const page = await abrir('?vacio#/');
+    await page.getByRole('button', { name: 'Marcar todos' }).click();
+    expect(await page.getByRole('checkbox', { checked: false }).count()).toBe(0);
+    await page.getByRole('button', { name: /^Crear el paquete con 10 documentos/ }).waitFor();
+    await page.getByRole('button', { name: 'Solo los habituales' }).click();
+    await page.getByRole('button', { name: /^Crear el paquete con 6 documentos/ }).waitFor();
+    await page.getByText(/con el encargo que te dará la siguiente pantalla/).waitFor();
+    expect(await page.getByText(/escribe «listo»/).count()).toBe(0);
+  });
+
+  it('con el agente esperando, la selección y la portada piden volver al chat y copiar queda en segundo plano', async () => {
+    const page = await abrir('?vacio#/', { antes: conAgente });
+    await page.getByText(/vuelve al chat y escribe «listo»/).waitFor();
+    await page.getByRole('button', { name: /^Crear el paquete/ }).click();
+    const camino = page.getByRole('region', { name: 'Camino de la entrega' });
+    await camino.waitFor();
+    await page.locator('.siguiente-chat').getByText(/vuelve al chat y escribe «listo»/).waitFor();
+    await camino.getByRole('button', { name: /^Escribir|^Corregir/ }).last().click();
+    const copiar = camino.getByRole('button', { name: /^(Copiar el encargo: escribir|Revisar el sistema primero)/ });
+    expect(await copiar.isVisible()).toBe(false);
+    await camino.getByText('Usar otra ventana u otro agente').click();
+    expect(await copiar.isVisible()).toBe(true);
+    expect(await copiar.getAttribute('class')).toContain('sec');
+  });
+
+  it('sin agente la portada deja el encargo como siempre', async () => {
+    const page = await abrir('#/mesa');
+    const camino = page.getByRole('region', { name: 'Camino de la entrega' });
+    await camino.getByRole('button', { name: /^Corregir/ }).click();
+    await camino.getByRole('button', { name: /^(Copiar el encargo: escribir|Revisar el sistema primero)/ }).waitFor();
+    expect(await page.locator('.siguiente-chat').count()).toBe(0);
+    expect(await page.getByText('Usar otra ventana u otro agente').count()).toBe(0);
+  });
+
   it('propone los valores del repositorio, bloquea las siglas inválidas y al crear lleva a Entrega', async () => {
     const page = await abrir('?vacio#/');
     await h1(page, 'Prepara la entrega de AppExplorer').waitFor();

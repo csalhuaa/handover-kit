@@ -8,7 +8,7 @@ import YAML, { isSeq, type YAMLMap } from 'yaml';
 import { z } from 'zod';
 import type { Locale } from '../../config.js';
 import { getStrings } from '../../i18n.js';
-import { buildInitManifest, defaultGitProbe, detectDeploymentVariant, detectRepoFacts, type RepoFacts } from '../../init-detect.js';
+import { buildInitManifest, defaultGitProbe, detectDeploymentVariant, detectRepoFacts, type GitProbe, type RepoFacts } from '../../init-detect.js';
 import {
   createManifestSchema,
   DEFAULT_MANIFEST_YAML,
@@ -19,7 +19,7 @@ import {
   MANIFEST_FILENAME,
   type DocumentType,
 } from '../../manifest.js';
-import { scaffoldDocument, scaffoldPackage } from '../../scaffold.js';
+import { scaffoldDocument, scaffoldPackage, type ScaffoldCounts, type ScaffoldLog } from '../../scaffold.js';
 import type { ApiError, KitInfo, SetupResponse } from '../contract.js';
 
 const RECOMMENDED = new Set<DocumentType>([
@@ -100,7 +100,7 @@ function existingTypes(packageDir: string): Set<string> {
   }
 }
 
-export function getSetupResponse(packageDir: string, repoDir: string, kit: KitInfo): SetupResponse {
+export function getSetupResponse(packageDir: string, repoDir: string, kit: KitInfo, agent = false): SetupResponse {
   const hasPackage = hasPackageManifest(packageDir);
   const facts = detectRepoFacts(repoDir);
   const name = facts.productName ?? path.basename(repoDir);
@@ -118,24 +118,33 @@ export function getSetupResponse(packageDir: string, repoDir: string, kit: KitIn
       exists: existing.has(type),
     })),
     kit,
+    agent,
   };
 }
 
+/** What the form of the interface says about the delivery; `handover init --docs` leaves it to the detection. */
+type Identity = Pick<z.infer<typeof setupSchema>, 'name' | 'version' | 'client' | 'prefix'>;
+
 function buildManifest(
-  data: z.infer<typeof setupSchema>,
   types: DocumentType[],
   packageDir: string,
   repoDir: string,
+  identity?: Identity,
+  gitProbe?: GitProbe,
 ): string {
-  // The product name and version come from the form, so their "detected, please confirm" notes are left out.
-  const facts: RepoFacts = { ...detectRepoFacts(repoDir) };
-  delete facts.productName;
-  delete facts.version;
+  const facts: RepoFacts = { ...detectRepoFacts(repoDir, gitProbe) };
+  // With a name and version from the form, their "detected, please confirm" notes are left out.
+  if (identity) {
+    delete facts.productName;
+    delete facts.version;
+  }
   const doc = YAML.parseDocument(buildInitManifest(DEFAULT_MANIFEST_YAML, facts));
-  doc.setIn(['delivery', 'codePrefix'], data.prefix);
-  doc.setIn(['delivery', 'product', 'name'], data.name);
-  doc.setIn(['delivery', 'product', 'version'], data.version);
-  if (data.client) doc.setIn(['delivery', 'client', 'organization'], data.client);
+  if (identity) {
+    doc.setIn(['delivery', 'codePrefix'], identity.prefix);
+    doc.setIn(['delivery', 'product', 'name'], identity.name);
+    doc.setIn(['delivery', 'product', 'version'], identity.version);
+    if (identity.client) doc.setIn(['delivery', 'client', 'organization'], identity.client);
+  }
   const repo = relativePosix(packageDir, repoDir) || '.';
   if (repo !== '../..') doc.setIn(['delivery', 'source', 'repo'], repo);
 
@@ -167,14 +176,50 @@ function blockedFolder(packageDir: string, types: DocumentType[]): string | null
   return null;
 }
 
+/**
+ * Creates a package with exactly these documents (catalog order, no repetitions). The caller checks that there is
+ * no package yet. `blocked` names a file standing where a folder must go; then nothing was written.
+ */
+export function createPackage(options: {
+  packageDir: string;
+  repoDir: string;
+  types: readonly DocumentType[];
+  identity?: Identity;
+  gitProbe?: GitProbe;
+  templatePath?: string;
+  io?: ScaffoldLog;
+}): { blocked: string } | ({ blocked?: undefined } & ScaffoldCounts) {
+  const { packageDir, repoDir, identity, gitProbe, templatePath } = options;
+  const io = options.io ?? { log: () => {}, warn: () => {} };
+  const types = DOCUMENT_TYPES.filter((type) => options.types.includes(type));
+  const blocked = blockedFolder(packageDir, types);
+  if (blocked) return { blocked: relativePosix(repoDir, blocked) };
+
+  const manifest = buildManifest(types, packageDir, repoDir, identity, gitProbe);
+  let created = 0;
+  let skipped = 0;
+  for (const type of types) {
+    if (type !== 'manual-usuario') {
+      const variant = type === 'manual-despliegue' ? detectDeploymentVariant(repoDir) : undefined;
+      const counts = scaffoldDocument({ configDir: packageDir, type, key: type, locale: 'es', io, variant });
+      created += counts.created;
+      skipped += counts.skipped;
+    }
+  }
+  // Last, because it writes the manifest: a failure before this leaves no package and can be retried.
+  const counts = scaffoldPackage({ configDir: packageDir, manifest, userManual: types.includes('manual-usuario'), templatePath, locale: 'es', io });
+  return { created: created + counts.created, skipped: skipped + counts.skipped };
+}
+
 export function postSetupResponse(options: {
   packageDir: string;
   repoDir: string;
   locale: Locale;
   payload: unknown;
   kit: KitInfo;
+  agent?: boolean;
 }): SetupHttpResult {
-  const { packageDir, repoDir, locale, payload, kit } = options;
+  const { packageDir, repoDir, locale, payload, kit, agent } = options;
   const ui = getStrings(locale).ui;
   if (hasPackageManifest(packageDir)) return { status: 409, body: { error: ui.setupExists } };
 
@@ -183,20 +228,7 @@ export function postSetupResponse(options: {
     const field = parsed.error.issues[0]?.path.join('.') || 'body';
     return { status: 400, body: { error: ui.setupInvalid(field) } };
   }
-  // Catalog order, without repetitions.
-  const types = DOCUMENT_TYPES.filter((type) => parsed.data.documents.includes(type));
-  const blocked = blockedFolder(packageDir, types);
-  if (blocked) return { status: 409, body: { error: ui.setupBlocked(relativePosix(repoDir, blocked)) } };
-
-  const manifest = buildManifest(parsed.data, types, packageDir, repoDir);
-  const io = { log: () => {}, warn: () => {} };
-  for (const type of types) {
-    if (type !== 'manual-usuario') {
-      const variant = type === 'manual-despliegue' ? detectDeploymentVariant(repoDir) : undefined;
-      scaffoldDocument({ configDir: packageDir, type, key: type, locale: 'es', io, variant });
-    }
-  }
-  // Last, because it writes the manifest: a failure before this leaves no package and can be retried.
-  scaffoldPackage({ configDir: packageDir, manifest, userManual: types.includes('manual-usuario'), locale: 'es', io });
-  return { status: 201, body: getSetupResponse(packageDir, repoDir, kit) };
+  const created = createPackage({ packageDir, repoDir, types: parsed.data.documents, identity: parsed.data });
+  if (created.blocked) return { status: 409, body: { error: ui.setupBlocked(created.blocked) } };
+  return { status: 201, body: getSetupResponse(packageDir, repoDir, kit, agent) };
 }

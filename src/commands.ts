@@ -46,7 +46,8 @@ import { findGuideTopic, formatGuideList, listGuideTopics } from './guide.js';
 import { runSync as runSyncExtractors, SYNC_EXTRACTORS, type SyncDeps } from './sync.js';
 import { defaultDoctorProbes, formatDoctorReport, runDoctorChecks, type DoctorProbes } from './doctor.js';
 import { canUseVariant, DEPLOYMENT_VARIANTS, looksLikeTemplate, scaffoldDocument, scaffoldPackage, type DeploymentVariant } from './scaffold.js';
-import { setupRepoDir } from './ui/api/setup.js';
+import { createPackage, setupRepoDir } from './ui/api/setup.js';
+import { findLive, logFailure, packageKey, removeRecord, sessionUrl, startDetached, stopSession, writeRecord } from './ui/session.js';
 import { DEFAULT_DIR, defaultPackageDir } from './package-dir.js';
 export { defaultPackageDir };
 import { buildInitManifest, detectDeploymentVariant, detectRepoFacts, type GitProbe } from './init-detect.js';
@@ -679,9 +680,37 @@ function warnIfLegacy(pkg: LoadedPackage, io: CliIo): void {
   }
 }
 
+/** Takes `--docs a,b` out of the arguments of `init`; the names are checked against the catalog. */
+function takeDocs(args: string[], locale: Locale): { rest: string[]; docs?: (typeof DOCUMENT_TYPES)[number][] } {
+  const cli = getStrings(locale).cli;
+  const rest: string[] = [];
+  let raw: string | undefined;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === '--docs') {
+      const next = args[i + 1];
+      if (!next || next.startsWith('--')) throw new Error(cli.optionRequiresArg('--docs'));
+      raw = raw ? `${raw},${next}` : next;
+      i++;
+    } else if (arg.startsWith('--docs=')) {
+      raw = raw ? `${raw},${arg.slice('--docs='.length)}` : arg.slice('--docs='.length);
+    } else {
+      rest.push(arg);
+    }
+  }
+  if (raw === undefined) return { rest };
+  const names = raw.split(',').map((n) => n.trim()).filter(Boolean);
+  const unknown = names.filter((n) => !(DOCUMENT_TYPES as readonly string[]).includes(n));
+  if (names.length === 0 || unknown.length > 0) {
+    throw new Error(cli.initBadDocs(unknown, [...DOCUMENT_TYPES]));
+  }
+  return { rest, docs: names as (typeof DOCUMENT_TYPES)[number][] };
+}
+
 export async function runInit(args: string[], deps: CliDeps = {}): Promise<number> {
   const io = deps.io ?? DEFAULT_IO;
-  const { dir, help } = parseDirOnlyArgs('init', args, 'es');
+  const { rest, docs } = takeDocs(args, 'es');
+  const { dir, help } = parseDirOnlyArgs('init', rest, 'es');
   if (help) {
     io.log(getStrings('es').cli.usage);
     return 0;
@@ -691,16 +720,32 @@ export async function runInit(args: string[], deps: CliDeps = {}): Promise<numbe
   const locale = detectLocaleFromDir(configDir);
   const cli = getStrings(locale).cli;
 
-  const { created, skipped } = scaffoldPackage({
-    configDir,
-    manifest: buildInitManifest(
-      DEFAULT_MANIFEST_YAML,
-      detectRepoFacts(path.resolve(configDir, '..', '..'), deps.gitProbe),
-    ),
-    templatePath: deps.templatePath,
-    locale,
-    io,
-  });
+  let created: number;
+  let skipped: number;
+  if (docs) {
+    if (hasPackageManifest(configDir)) throw new Error(cli.initExists(configDir));
+    const result = createPackage({
+      packageDir: configDir,
+      repoDir: setupRepoDir(configDir),
+      types: docs,
+      gitProbe: deps.gitProbe,
+      templatePath: deps.templatePath,
+      io,
+    });
+    if (result.blocked !== undefined) throw new Error(getStrings(locale).ui.setupBlocked(result.blocked));
+    ({ created, skipped } = result);
+  } else {
+    ({ created, skipped } = scaffoldPackage({
+      configDir,
+      manifest: buildInitManifest(
+        DEFAULT_MANIFEST_YAML,
+        detectRepoFacts(path.resolve(configDir, '..', '..'), deps.gitProbe),
+      ),
+      templatePath: deps.templatePath,
+      locale,
+      io,
+    }));
+  }
 
   io.log(cli.initDone(created, skipped));
   if (created > 0) {
@@ -2529,12 +2574,15 @@ export function usageForCommand(command: string, usage: string): string | undefi
 function parseUiArgs(
   args: string[],
   locale: Locale,
-): { dir: string; port: number; noOpen: boolean; help: boolean } {
+): { dir: string; port: number; noOpen: boolean; agent: boolean; stop: boolean; serve?: string; help: boolean } {
   const strings = getStrings(locale);
   const cli = strings.cli;
   let dir = defaultPackageDir();
   let port = 0;
   let noOpen = false;
+  let agent = false;
+  let stop = false;
+  let serve: string | undefined;
   let help = false;
 
   const parsePort = (raw: string): number => {
@@ -2564,6 +2612,13 @@ function parseUiArgs(
       port = parsePort(arg.slice('--port='.length));
     } else if (arg === '--no-open') {
       noOpen = true;
+    } else if (arg === '--agent') {
+      agent = true;
+    } else if (arg === '--stop') {
+      stop = true;
+    } else if (arg.startsWith('--serve=')) {
+      // Internal: the background server that `--agent` starts.
+      serve = arg.slice('--serve='.length);
     } else if (arg === '--help' || arg === '-h') {
       help = true;
     } else {
@@ -2571,7 +2626,7 @@ function parseUiArgs(
     }
   }
 
-  return { dir, port, noOpen, help };
+  return { dir, port, noOpen, agent, stop, serve, help };
 }
 
 function openBrowser(url: string): void {
@@ -2597,7 +2652,7 @@ function openBrowser(url: string): void {
 
 export async function runUi(args: string[], deps: CliDeps = {}): Promise<number> {
   const io = deps.io ?? DEFAULT_IO;
-  const { dir, port, noOpen, help } = parseUiArgs(args, 'es');
+  const { dir, port, noOpen, agent, stop, serve, help } = parseUiArgs(args, 'es');
   if (help) {
     const own = usageForCommand('ui', getStrings('es').cli.usage);
     io.log(own ?? getStrings('es').cli.usage);
@@ -2605,6 +2660,21 @@ export async function runUi(args: string[], deps: CliDeps = {}): Promise<number>
   }
 
   const pkgDir = path.resolve(dir);
+  const key = packageKey(pkgDir);
+  if (stop) {
+    const strings = getStrings(detectLocaleFromDir(pkgDir)).ui;
+    const live = await findLive(key);
+    if (!live) {
+      io.log(strings.notRunning);
+      return 0;
+    }
+    if (!(await stopSession(live))) {
+      io.error(strings.stopFailed);
+      return 1;
+    }
+    io.log(strings.stopped);
+    return 0;
+  }
   // Without a manifest the interface starts on the setup screen; an invalid one still fails here.
   const pkg = hasPackageManifest(pkgDir) ? loadPackage(pkgDir) : null;
   const locale = pkg?.config.locale ?? 'es';
@@ -2618,25 +2688,82 @@ export async function runUi(args: string[], deps: CliDeps = {}): Promise<number>
         ? path.resolve(pkg.dir, '..', '..')
         : pkg.dir;
 
-  const uiServer = await startUiServer({ packageDir: pkgDir, repoDir, port, locale, warmChecks: true });
-  io.log(uiStrings.started(uiServer.url));
-  io.log(uiStrings.stopHint);
+  const version = readPackageVersion();
+  const open = (url: string): void => {
+    if (!noOpen) openBrowser(url);
+  };
 
-  if (!noOpen) {
-    openBrowser(uiServer.url);
+  if (serve === undefined) {
+    const live = await findLive(key);
+    if (live) {
+      if (live.version === version && (port === 0 || port === live.port)) {
+        io.log(uiStrings.reused(sessionUrl(live)));
+        open(sessionUrl(live));
+        return 0;
+      }
+      // A background server is replaced; one somebody left running in a terminal stays.
+      if (live.agent) await stopSession(live);
+    }
+    if (agent) {
+      let record;
+      try {
+        record = await startDetached(key, (launch) => ['ui', `--dir=${pkgDir}`, `--port=${port}`, `--serve=${launch}`]);
+      } catch (err) {
+        throw new Error(uiStrings.startFailed(err instanceof Error ? err.message : String(err)));
+      }
+      io.log(uiStrings.background(sessionUrl(record)));
+      open(sessionUrl(record));
+      return 0;
+    }
   }
 
-  await new Promise<void>((resolve) => {
-    const shutdown = () => {
-      process.off('SIGINT', shutdown);
-      process.off('SIGTERM', shutdown);
-      void uiServer.close().finally(resolve);
-    };
-    process.once('SIGINT', shutdown);
-    process.once('SIGTERM', shutdown);
+  let finish: () => void = () => {};
+  const finished = new Promise<void>((resolve) => {
+    finish = resolve;
   });
+  const background = serve !== undefined;
+  const uiServer = await startUiServer({
+    packageDir: pkgDir,
+    repoDir,
+    port,
+    locale,
+    warmChecks: true,
+    session: { key, version, agent: background, onStop: () => finish() },
+    ...(background ? { idle: { ms: idleMs(), everyMs: Math.min(60_000, idleMs()), onIdle: () => finish() } } : {}),
+  }).catch((err: unknown) => {
+    // Nobody sees the output of the background server.
+    if (background) logFailure(key, err instanceof Error ? err.message : String(err));
+    throw err;
+  });
+  writeRecord({
+    pid: process.pid,
+    port: uiServer.port,
+    token: uiServer.token,
+    version,
+    agent: background,
+    packageDir: key,
+    ...(serve ? { launch: serve } : {}),
+  });
+  // The background server prints nothing: its output goes to a log file and the address holds the token.
+  if (!background) {
+    io.log(uiStrings.started(uiServer.url));
+    io.log(uiStrings.stopHint);
+    open(uiServer.url);
+  }
 
+  process.once('SIGINT', finish);
+  process.once('SIGTERM', finish);
+  await finished;
+  process.off('SIGINT', finish);
+  process.off('SIGTERM', finish);
+  removeRecord(key, uiServer.token);
+  await uiServer.close();
   return 0;
+}
+
+/** 4 hours without a browser or a request; the variable is for tests. */
+function idleMs(): number {
+  return Number(process.env.HANDOVER_UI_IDLE_MS) || 4 * 60 * 60 * 1000;
 }
 
 function parseReviewArgs(args: string[]): {

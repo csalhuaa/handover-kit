@@ -17,24 +17,37 @@ Rare-path detail: `handover guide`; read a topic only when it applies.
 1. If `handover --version` fails, ask before installing it.
 2. Run `handover doctor`. Only Node 22+ and git are required. **Never install system tools on your own**: tell the user what each document needs and install only what they approve (`handover guide tools`).
 
-## 1. Set up the package
+## 1. Start in the interface
 
-1. If `docs/handover/` does not exist, run `handover init`; if it has `handover.config.yaml` (old layout), run `handover migrate`.
-2. **One interview for the whole package.** Ask only what the repository cannot tell you, in one round, and fill in `delivery:` in `handover.yaml`. The list: `handover guide interview`.
-3. **The delivered commit** (`delivery.source.commit`, always in quotes) is the one that will be handed over. If fixes are still pending, write it at the end of step 3, not now.
-4. **Never put credentials in any file.** Say how they are delivered ("in person", "through the password manager"), never what they are.
+One path. `handover ui --agent` opens the interface in the background and prints its link; give the person the link, again whenever you leave questions for them.
 
-## 2. Choose the documents
+- Old layout (`docs/handover/handover.config.yaml`): `handover migrate` first.
+- **No package, no documents named:** run `handover ui --agent`, say in two lines what to do there (pick the documents and create the package, take the decisions they know, return and write «listo»), then **stop and wait**. Do not run `init` or pick documents.
+- **No package, documents named:** `handover init --docs <tipo,tipo>`, then `handover ui --agent` for decisions. Do not ask which again.
+- **Package exists:** `handover ui --agent`, read `documents` and continue.
+- **On «listo»:** re-read `handover.yaml` and `review.yaml`. Still no package: say so and wait.
+- **No browser (remote, headless) or `ui` fails:** ask for the documents here, listing the ten of section 2 with one line each, then `init --docs`.
 
-Core: `manual-usuario`, `manual-despliegue`, `informe-verificacion`, `acta-entrega`.
+Then:
 
-Recommended, depending on the project; propose each with a one-line reason: `pruebas-aceptacion` (formal acceptance tests), `notas-version` (earlier deliveries or updates), `manual-tecnico` (another team maintains it), `diccionario-datos` (relational database), `dependencias-licencias` (commercial use, license compliance), `guias-rapidas` (many non-technical users). Each has its own skill. If the contract requires another document, create it with `handover new personalizado --id <slug> --title "<título>" --code <SIGLA>` and follow its template (`documents/<slug>/manual.md`). Once approved, run `handover new <tipo>` for each.
+1. **One interview for the whole package.** Ask only what neither the repository nor the interface answered, in one round, and fill in `delivery:` in `handover.yaml`. The list: `handover guide interview`.
+2. **The delivered commit** (`delivery.source.commit`, always in quotes) is the one that will be handed over. If fixes are still pending, write it at the end of step 3, not now.
+3. **Never put credentials in any file.** Say how they are delivered ("in person", "through the password manager"), never what they are.
+
+## 2. The documents
+
+**Work only on those listed in `documents`.** Propose, in one line, only missing ones worth it; never create one unapproved (`handover new <tipo>` once approved).
+
+- Core: `manual-usuario` (how each role uses it), `manual-despliegue` (install and operate), `informe-verificacion` (what was tested), `acta-entrega` (what is handed over, signatures).
+- Depending on the project: `pruebas-aceptacion` (formal acceptance tests), `notas-version` (earlier deliveries or updates), `manual-tecnico` (another team maintains it), `diccionario-datos` (relational database), `dependencias-licencias` (commercial use, licenses), `guias-rapidas` (many non-technical users).
+
+Each has its own skill. A document the contract requires beyond these: `handover new personalizado --id <slug> --title "<título>" --code <SIGLA>`, following its template (`documents/<slug>/manual.md`).
 
 ## How to split the work: one agent per document
 
 Split:
 
-1. **You (the coordinator)** run the interview, `handover sync`, `handover context` and the tests, keeping only the plan, paths and short summaries. Do not draft documents in this context.
+1. **You (the coordinator)** run the setup and interview, `handover sync`, `handover context` and the tests, keeping only the plan, paths and short summaries. Do not draft documents in this context.
 2. **One agent per document**, each with a fresh context, in section 3's order, at most two at a time, and never two on the same document. Brief each with: the package path and its type (it edits only `documents/<tipo>/`, plus `findings.yaml` if its skill says so); "read `data/context.md` first, then only the skill `<tipo>` and the guide topics it points to"; its open review items (`handover review list --open`); what to return (pages, questions left for the person, proposed findings, kit defects; No more than 30 lines).
 3. Without subagents, one document at a time.
 4. **Look only at cover, TOC and flagged pages**, one at a time at 60 dpi; never contact sheets (`handover guide layout`).

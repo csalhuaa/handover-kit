@@ -17,7 +17,7 @@ The person asking reviews and approves. You explore, capture, write, build and c
 
 ## 1. Set up and interview
 
-1. If `docs/handover/handover.yaml` does not exist, run `handover init` (or follow the `entrega` skill first). If there is no user manual, run `handover new manual-usuario`; it never overwrites files.
+1. If `docs/handover/handover.yaml` does not exist, follow the `entrega` skill first (for this document alone: `handover init --docs manual-usuario`). If there is no user manual, run `handover new manual-usuario`; it never overwrites files.
 2. Ask only what the code cannot tell you, in a single round: client and author; Who are the readers, and what is their technical level; URL and roles with test accounts; test data; what the manual does not cover; What document code and version should it carry, and who approves it. **Clients:** web, mobile app or both; if a delivered app is not covered, 1.2 says so.
 3. Fill in the cover of `manual.md` (replace every `<...>`) and `handover.yaml` (`delivery:`, `brand`, `app.baseUrl`, `app.roles`).
 4. Tell the user which environment variables to set per role; never ask them to paste passwords into the chat.

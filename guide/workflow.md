@@ -8,6 +8,8 @@ Another order makes documents contradict each other.
 
 ## 0. Decisions
 
+Start in the interface (`handover ui --agent`, skill `entrega`): the person picks the documents, takes the decisions they know and says «listo». Then read what they chose.
+
 `delivery.plan` in `handover.yaml` says where the client will use the product, what is handed over and the support terms (`handover guide plan`). If something is undecided, say which parts and **do not invent or infer them**: the kit blocks print them as questions.
 
 ## 1. Discovery, before any document

@@ -28,7 +28,7 @@ const DUENOS: Array<{ id: Owner; nombre: string; explica: string; vacio: string 
 ];
 
 export function Bandeja() {
-  const { state, items, error, cargando, recargar } = useDatos();
+  const { state, items, error, cargando, recargar, setup } = useDatos();
   const { params } = useRuta();
   const pedido = params.get('id');
   const delPedido = items.find((i) => i.id === pedido)?.owner;
@@ -89,7 +89,7 @@ export function Bandeja() {
             </label>
           </div>
           <p class="explica" aria-live="polite">
-            {cargando && !state ? 'Leyendo la entrega…' : propios.length ? info.explica : doc ? `${info.vacio.replace('.', '')} en este documento.` : info.vacio}
+            {cargando && !state ? 'Leyendo la entrega…' : propios.length ? (info.id === 'agent' && setup?.agent ? 'Texto por completar o corregir. Vuelve al chat y escribe «listo».' : info.explica) : doc ? `${info.vacio.replace('.', '')} en este documento.` : info.vacio}
             {dueno === 'human' && sinEscribir > 0 && ` ${sinEscribir === 1 ? 'Un documento sigue' : `${sinEscribir} documentos siguen`} sin escribir; sus preguntas aparecerán cuando el agente los redacte.`}
             {dueno === 'human' && contestadas > 0 && ` Ya respondiste ${contestadas} de ${propios.length}.`}
           </p>
