@@ -2,7 +2,7 @@ import type {
   AcceptanceResponse,
   ActivityResponse,
   DeliveryResponse,
-  DocumentListResponse,
+  DocumentListResponse, ManualView,
   DeliveryUpdate,
   ActionStart,
   ApiError,
@@ -168,8 +168,8 @@ export const getPlan = (): Promise<PlanResponse> => request('/api/plan');
 export const patchPlan = (etag: string, cambio: PlanUpdate) => patchConEtag<PlanResponse>('/api/plan', etag, cambio);
 
 export const getDocuments = (): Promise<DocumentListResponse> => request('/api/documents');
-export const patchDocument = (type: string, etag: string, included: boolean) =>
-  patchConEtag<DocumentListResponse>(`/api/documents/${encodeURIComponent(type)}`, etag, { included });
+export const patchDocument = (type: string, etag: string, cambio: { included: boolean } | { view: ManualView }) =>
+  patchConEtag<DocumentListResponse>(`/api/documents/${encodeURIComponent(type)}`, etag, cambio);
 
 export const getTools = (refresh = false): Promise<ToolsResponse> => request(`/api/tools${refresh ? '?refresh=1' : ''}`);
 

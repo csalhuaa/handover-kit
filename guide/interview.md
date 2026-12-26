@@ -14,5 +14,6 @@ Ask only what neither the repository nor `handover ui` answered (documents picke
 - Environments that are delivered (URLs) and the delivery date.
 - Technical deliverables besides the documents: source code, built application, database, credentials handed over through a secure channel.
 - A document the client or the contract requires that is not in `documents`.
+- Only when the repository has a web and a mobile application and `documents` has no manual per application: whether the same people use them for the same tasks (`handover guide manual-devices`). Do not ask about views otherwise: what `handover.yaml` or the person already said decides, and with nothing said the manual is for the computer.
 
 Never put credentials in any file: say how they are delivered, never what they are.

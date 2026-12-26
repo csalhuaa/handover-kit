@@ -50,6 +50,7 @@ import { getStrings } from './i18n.js';
 import { readDecisions } from './review.js';
 import { planTables, questionMarker } from './plan-blocks.js';
 import { isDocumentType, type DeliveryConfig, type LoadedPackage, type ResolvedDocument } from './manifest.js';
+import { isUserManual } from './manifest.js';
 import type { Issue } from './manual/lint.js';
 import { planErDiagrams } from './diagrams/er.js';
 import { flowFigures, flowTable, missingSections, resolveFlowArg, type SectionResolver, type SectionResult } from './diagrams/flow/document.js';
@@ -1143,6 +1144,27 @@ export function resolveDataBlocks(
       continue;
     }
 
+    // Where the step by step is: one sentence with a single user manual, a table with one per application.
+    if (name === 'MANUALES' || name === 'MANUALS') {
+      if (args) {
+        pushError(block, bStrings.errors.unexpectedArgs(name, args));
+        continue;
+      }
+      const manuals = (context.documents ?? []).filter(isUserManual);
+      const m = bStrings.manuals;
+      const sentence = (text: string): void => {
+        expanded.push({ type: 'paragraph', inlines: [{ type: 'text', text }], line: block.line });
+      };
+      if (manuals.length === 0) sentence(m.none);
+      else if (manuals.length === 1) sentence(m.one(manuals[0].title, manuals[0].code, manuals[0].version));
+      else {
+        sentence(m.several);
+        const rows = manuals.map((d) => [d.code, d.title, `v${d.version}`]);
+        expanded.push(table(block.line, m.caption, m.headers, rows));
+      }
+      continue;
+    }
+
     if (name === 'PRUEBAS' || name === 'TESTS') {
       if (args) {
         pushError(block, bStrings.errors.unexpectedArgs(name, args));
@@ -1659,7 +1681,10 @@ export function resolveDataBlocks(
           const labels: string[] = [];
           const seenLabels = new Set<string>();
           for (const r of f.manualRefs) {
-            const label = r.missing ? ab.traceManualMissing : (r.heading ?? ab.traceManualMissing);
+            // With one manual per application the heading alone does not say which one.
+            const manuals = (context.documents ?? []).filter(isUserManual);
+            const code = manuals.length > 1 ? manuals.find((d) => d.type === (r.document ?? 'manual-usuario'))?.code : undefined;
+            const label = r.missing || !r.heading ? ab.traceManualMissing : code ? `${r.heading} (${code})` : r.heading;
             if (!seenLabels.has(label)) {
               seenLabels.add(label);
               labels.push(label);

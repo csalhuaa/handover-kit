@@ -5,7 +5,7 @@ description: Crea o actualiza el manual de usuario profesional de una aplicació
 
 # Manual de usuario
 
-A manual for end users of a web application: real screenshots and one procedure per task, by role (`.docx`, PDF). Each screenshot keeps a recipe (`handover recapture`).
+A manual for end users: real screenshots and one procedure per task, by role (`.docx`, PDF). Each screenshot keeps a recipe (`handover recapture`).
 
 The person asking approves. You explore, capture, write, build and check in the `locale` language.
 
@@ -18,9 +18,11 @@ The person asking approves. You explore, capture, write, build and check in the 
 ## 1. Set up and interview
 
 1. If `docs/handover/handover.yaml` does not exist, follow the `entrega` skill first (for this document alone: `handover init --docs manual-usuario`). If there is no user manual, run `handover new manual-usuario`; it never overwrites files.
-2. Ask once, only what the code cannot tell: client and author; Who are the readers, and what is their technical level; URL and roles with test accounts; test data; what the manual does not cover; What document code and version should it carry, and who approves it. **Clients:** web, mobile app or both; if a delivered app is not covered, 1.2 says so.
+2. Ask once, only what the code cannot tell: client and author; Who are the readers, and what is their technical level; URL and roles with test accounts; test data; what the manual does not cover; What document code and version should it carry, and who approves it.
 3. Fill in the cover of `manual.md` (replace every `<...>`) and `handover.yaml` (`delivery:`, `brand`, `app.baseUrl`, `app.roles`).
 4. Tell the user which environment variables to set per role; never ask them to paste passwords into the chat.
+
+**View and apps:** follow the manual's `view` in `handover.yaml` (absent: computer only, no phone section or screenshots, no question). Otherwise, or several apps: `handover guide manual-devices`.
 
 ## 2. Inventory and plan (approval required)
 
@@ -32,8 +34,8 @@ Show the plan, flows included, as a table. Wait for approval before writing. If 
 
 1. Open the app and log in as the role: `playwright-cli -s=manual open <baseUrl>`, then `playwright-cli -s=manual resize 1366 800`. Use the same named session (`-s=manual`) in every command. Delete the `.playwright-cli/` folder or add it to `.gitignore`.
 2. **Do the task for real** to confirm every step and message. Document only what you verified. Never invent features.
-3. Capture each screen the reader needs: `playwright-cli screenshot --filename docs/handover/documents/manual-usuario/assets/<area>-<pantalla>.png` (names like `comun-login.png`); crop to an element (`screenshot <target>`) for dropdowns or dialogs.
-4. **Write the recipe right away** in `captures/<area>.capture.mjs`, then check it with `handover recapture --only <nombre>`. A screenshot whose recipe does not reproduce it is not finished. Syntax (web, Android, SPAs, one-shot state, login, `captures/static.txt`): `handover guide recapture`.
+3. Capture each screen the reader needs: `playwright-cli screenshot --filename docs/handover/documents/manual-usuario/assets/<area>-<pantalla>.png`; crop to an element (`screenshot <target>`) for dropdowns or dialogs.
+4. **Write the recipe right away** in `captures/<area>.capture.mjs`, then check it with `handover recapture --only <nombre>`. A screenshot whose recipe does not reproduce it is not finished. Syntax: `handover guide recapture`.
 5. **Defects of the product:** if something does not work as the code or interface promises, do not document it as correct. Record it in `docs/handover/findings.yaml` (format: `handover guide findings`) and tell the user. Never copy findings into the text by hand: use `[[HALLAZGOS]]`.
 6. **Flows:** `handover guide user-flows` (`diagramas/*.flujo.yaml`, `mark` in recipes, same steps in text, 5-second test).
 7. **Data in screenshots:** fictitious only; cover sensitive data (IDs, emails, tokens) with `mask`. Say in 1.5 that screenshot numbers are sample data.

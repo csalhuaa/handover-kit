@@ -1,6 +1,6 @@
 import { createContext } from 'preact';
 import { useCallback, useContext, useEffect, useRef, useState } from 'preact/hooks';
-import type { ActivityResponse, DocumentListResponse, FindingsResponse, InboxItem, PlanResponse, ReviewItem, SetupResponse, StateResponse } from '../../src/ui/contract';
+import type { ActivityResponse, DocumentListResponse, ManualView, FindingsResponse, InboxItem, PlanResponse, ReviewItem, SetupResponse, StateResponse } from '../../src/ui/contract';
 import { ApiFailure, getActivity, getDocuments, getFindings, patchDocument, getInbox, getPlan, getReviews, getState } from './api';
 import { suscribir } from './eventos';
 import { decisionDe } from './tuyo';
@@ -24,6 +24,8 @@ export interface Datos {
   ultimoFuera: { type: string; title: string } | null;
   /** Deja un documento fuera de la entrega o lo vuelve a incluir; devuelve el mensaje de error o null. */
   incluir: (type: string, dentro: boolean) => Promise<string | null>;
+  /** Cambia la vista de un manual de usuario; devuelve qué hay que repetir, o el error. */
+  cambiarVista: (type: string, view: ManualView) => Promise<{ error?: string; aviso?: string }>;
   setup: SetupResponse | null;
   /** Las decisiones de la entrega. */
   plan: PlanResponse | null;
@@ -36,7 +38,7 @@ export interface Datos {
   decidido: (nota: ReviewItem) => void;
 }
 
-export const DatosCtx = createContext<Datos>({ state: null, items: [], notas: [], notasEtag: null, hallazgos: null, actividad: null, trabajando: false, documentos: null, ultimoFuera: null, incluir: async () => null, setup: null, plan: null, error: null, cargando: true, recargar: () => {}, respondido: () => {}, decidido: () => {} });
+export const DatosCtx = createContext<Datos>({ state: null, items: [], notas: [], notasEtag: null, hallazgos: null, actividad: null, trabajando: false, documentos: null, ultimoFuera: null, incluir: async () => null, cambiarVista: async () => ({}), setup: null, plan: null, error: null, cargando: true, recargar: () => {}, respondido: () => {}, decidido: () => {} });
 export const useDatos = (): Datos => useContext(DatosCtx);
 
 /** Estado y bandeja, con recarga cuando el servidor avisa de cambios en el paquete (GET /api/events). */
@@ -129,7 +131,7 @@ export function useCargaDatos(setup: SetupResponse | null): Datos {
     async (type: string, dentro: boolean): Promise<string | null> => {
       try {
         const actual = documentos ?? (await getDocuments());
-        const r = await patchDocument(type, actual.etag, dentro);
+        const r = await patchDocument(type, actual.etag, { included: dentro });
         setDocumentos(r.cuerpo);
         setUltimoFuera(dentro ? null : { type, title: r.cuerpo.documents.find((d) => d.type === type)?.title ?? type });
         recargar();
@@ -140,6 +142,25 @@ export function useCargaDatos(setup: SetupResponse | null): Datos {
           return 'handover.yaml cambió mientras tanto. No se hizo el cambio; vuelve a intentarlo.';
         }
         return e instanceof ApiFailure ? e.message : 'No se pudo hablar con handover.';
+      }
+    },
+    [documentos, recargar],
+  );
+
+  const cambiarVista = useCallback(
+    async (type: string, view: ManualView): Promise<{ error?: string; aviso?: string }> => {
+      try {
+        const actual = documentos ?? (await getDocuments());
+        const r = await patchDocument(type, actual.etag, { view });
+        setDocumentos(r.cuerpo);
+        recargar();
+        return { aviso: r.cuerpo.change?.message };
+      } catch (e) {
+        if (e instanceof ApiFailure && e.status === 409) {
+          setDocumentos(e.actual?.current as DocumentListResponse);
+          return { error: 'handover.yaml cambió mientras tanto. No se hizo el cambio; vuelve a intentarlo.' };
+        }
+        return { error: e instanceof ApiFailure ? e.message : 'No se pudo hablar con handover.' };
       }
     },
     [documentos, recargar],
@@ -173,5 +194,5 @@ export function useCargaDatos(setup: SetupResponse | null): Datos {
 
   const notas = fuera.size ? revision.items.filter((n) => !n.target.document || !fuera.has(n.target.document)) : revision.items;
 
-  return { state: entregado, plan, documentos, ultimoFuera, incluir, items: repartidos, hallazgos, actividad, trabajando, decidido, respondido, notas, notasEtag: revision.etag, setup, error, cargando, recargar };
+  return { state: entregado, plan, documentos, ultimoFuera, incluir, cambiarVista, items: repartidos, hallazgos, actividad, trabajando, decidido, respondido, notas, notasEtag: revision.etag, setup, error, cargando, recargar };
 }

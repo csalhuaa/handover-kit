@@ -6,7 +6,7 @@ import {
   type CaseTraceDef,
 } from './acceptance.js';
 import { loadDocumentSource } from './document.js';
-import type { LoadedPackage } from './manifest.js';
+import { isUserManual, type LoadedPackage } from './manifest.js';
 import { parseManual, type BlockNode } from './manual/parse.js';
 import type { CaseResult } from './ui/contract.js';
 
@@ -19,7 +19,7 @@ const TRACE_HEADER_RE = /^(trazabilidad|traceability)\b/i;
 const CASES_HEADER_RE = /^(casos|cases)\b/i;
 const PA_RANGE_RE = /\bPA-(\d+)\s+(?:a|to)\s+PA-(\d+)\b/gi;
 const PA_SINGLE_RE = /\bPA-\d{3,}\b/g;
-const MANUAL_REF_RE = /\{\{\s*ref:manual-usuario#([\w-]+)\s*\}\}/g;
+const MANUAL_REF_RE = /\{\{\s*ref:([\w-]+)#([\w-]+)\s*\}\}/g;
 const APARTADO_REF_RE = /\b(?:apartado|section)\s+[«"“]([^»"”]+)[»"”]/gi;
 const HEADING_NUM_PREFIX_RE = /^\d+(?:\.\d+)*\.?\s+/;
 const PLACEHOLDER_RE = /<[^>]+>/;
@@ -42,6 +42,8 @@ export interface FeatureDef {
 export interface ManualRef {
   /** Anchor id for `{{ref:manual-usuario#anchor}}`, or null for title-only `apartado "X"` refs. */
   anchor: string | null;
+  /** The additional user manual the reference points to; absent for `manual-usuario` (or a title no manual has). */
+  document?: string;
   raw: string;
   heading: string | null;
   missing: boolean;
@@ -181,16 +183,27 @@ function normalizeTitle(text: string): string {
   return text.trim().replace(/\s+/g, ' ').toLowerCase();
 }
 
-interface ManualHeadingIndex {
+interface HeadingIndex {
   byAnchor: Map<string, string>;
   byTitle: Map<string, string>;
 }
 
+/** Headings of every user manual of the delivery, and the keys that are user manuals (in or out of it). */
+interface ManualHeadingIndex {
+  manuals: Map<string, HeadingIndex>;
+  keys: Set<string>;
+}
+
 function loadManualHeadings(pkg: LoadedPackage): ManualHeadingIndex {
+  return {
+    manuals: new Map(pkg.documents.filter(isUserManual).map((d) => [d.type, loadHeadings(d)])),
+    keys: new Set(['manual-usuario', ...[...pkg.documents, ...pkg.excluded].filter(isUserManual).map((d) => d.type)]),
+  };
+}
+
+function loadHeadings(manualDoc: LoadedPackage['documents'][number]): HeadingIndex {
   const byAnchor = new Map<string, string>();
   const byTitle = new Map<string, string>();
-  const manualDoc = pkg.documents.find((d) => d.type === 'manual-usuario');
-  if (!manualDoc) return { byAnchor, byTitle };
   const src = loadDocumentSource(manualDoc.dir, manualDoc.relDir);
   if (!src) return { byAnchor, byTitle };
   for (const block of parseManual(src.markdown).blocks) {
@@ -208,6 +221,11 @@ function loadManualHeadings(pkg: LoadedPackage): ManualHeadingIndex {
   return { byAnchor, byTitle };
 }
 
+/** The `document` field of a reference: only for additional manuals; absent means the plain one. */
+function other(key: string | undefined): { document?: string } {
+  return key && key !== 'manual-usuario' ? { document: key } : {};
+}
+
 function extractManualRefs(text: string | null, index: ManualHeadingIndex): ManualRef[] {
   if (!text) return [];
   const refs: ManualRef[] = [];
@@ -216,12 +234,13 @@ function extractManualRefs(text: string | null, index: ManualHeadingIndex): Manu
   MANUAL_REF_RE.lastIndex = 0;
   let m: RegExpExecArray | null;
   while ((m = MANUAL_REF_RE.exec(text)) !== null) {
-    const anchor = m[1];
-    const key = `anchor:${anchor}`;
+    const [, document, anchor] = m;
+    if (!index.keys.has(document)) continue;
+    const key = `anchor:${document}#${anchor}`; // same anchor in two manuals: two references
     if (seen.has(key)) continue;
     seen.add(key);
-    const heading = index.byAnchor.get(anchor) ?? null;
-    refs.push({ anchor, raw: m[0], heading, missing: heading === null });
+    const heading = index.manuals.get(document)?.byAnchor.get(anchor) ?? null;
+    refs.push({ anchor, ...other(document), raw: m[0], heading, missing: heading === null });
   }
 
   APARTADO_REF_RE.lastIndex = 0;
@@ -231,8 +250,9 @@ function extractManualRefs(text: string | null, index: ManualHeadingIndex): Manu
     const key = `title:${normalizeTitle(title)}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    const heading = index.byTitle.get(normalizeTitle(title)) ?? null;
-    refs.push({ anchor: null, raw: m[0], heading, missing: heading === null });
+    const found = [...index.manuals].find(([, h]) => h.byTitle.has(normalizeTitle(title)));
+    const heading = found?.[1].byTitle.get(normalizeTitle(title)) ?? null;
+    refs.push({ anchor: null, ...other(found?.[0]), raw: m[0], heading, missing: heading === null });
   }
 
   return refs;
@@ -325,7 +345,7 @@ export function buildTraceability(
   const seenMissingRef = new Set<string>();
 
   const recordMissingRef = (ref: ManualRef, featureId?: string, caseId?: string) => {
-    const key = `${featureId ?? ''}|${caseId ?? ''}|${ref.anchor ?? ref.raw}`;
+    const key = `${featureId ?? ''}|${caseId ?? ''}|${ref.anchor ? `${ref.document ?? ''}#${ref.anchor}` : ref.raw}`;
     if (seenMissingRef.has(key)) return;
     seenMissingRef.add(key);
     missingManualRefs.push({
@@ -367,7 +387,7 @@ export function buildTraceability(
     const seenRefs = new Set<string>();
     const pushRefs = (list: ManualRef[]) => {
       for (const r of list) {
-        const key = r.anchor ? `anchor:${r.anchor}` : `title:${normalizeTitle(r.raw)}`;
+        const key = r.anchor ? `anchor:${r.document ?? ''}#${r.anchor}` : `title:${normalizeTitle(r.raw)}`;
         if (!seenRefs.has(key)) {
           seenRefs.add(key);
           collectedRefs.push(r);

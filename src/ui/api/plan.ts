@@ -1,4 +1,5 @@
 /** GET and PATCH /api/plan: the decisions of the delivery, written over the lines of handover.yaml they replace. */
+import { documentKind } from '../../manifest.js';
 import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -81,7 +82,7 @@ function read(configPath: string): { content: string; etag: string } {
   return { content: buf.toString('utf8'), etag: createHash('sha256').update(buf).digest('hex') };
 }
 
-const writtenDocs = (pkg: LoadedPackage) => new Set(pkg.documents.filter((d) => !looksLikeTemplate(d.dir, d.custom ? 'personalizado' : d.type)).map((d) => d.type));
+const writtenDocs = (pkg: LoadedPackage) => new Set(pkg.documents.filter((d) => !looksLikeTemplate(d.dir, documentKind(d))).map((d) => d.type));
 
 function responseOf(pkg: LoadedPackage, etag: string): PlanResponse {
   const source = sourceOf(pkg);
@@ -103,7 +104,7 @@ function responseOf(pkg: LoadedPackage, etag: string): PlanResponse {
         part,
         {
           ...partStatus(part, source),
-          documents: pkg.documents.filter((d) => PART_DOCUMENTS[part].includes(d.type)).map((d) => ({ type: d.type, title: d.title, written: written.has(d.type) })),
+          documents: pkg.documents.filter((d) => PART_DOCUMENTS[part].includes(documentKind(d))).map((d) => ({ type: d.type, title: d.title, written: written.has(d.type) })),
         },
       ]),
     ) as PlanResponse['parts'],
@@ -256,7 +257,7 @@ function askRevision(pkg: LoadedPackage, repoDir: string, before: Plan['destinat
   const locale = pkg.config.locale;
   const names = getStrings(locale).plan.destinations;
   const written = writtenDocs(pkg);
-  const docs = pkg.documents.filter((d) => PART_DOCUMENTS.destination.includes(d.type) && written.has(d.type));
+  const docs = pkg.documents.filter((d) => PART_DOCUMENTS.destination.includes(documentKind(d)) && written.has(d.type));
   const from = typeOf(before);
   const prompt = `${REVISE_PREFIX}: ${from ? names[from] : 'sin decidir'} → ${names[to]}. Revisa este documento.`;
   for (const doc of docs) {

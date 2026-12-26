@@ -158,7 +158,11 @@ export function buildContext(options: BuildContextOptions): string {
   if (extra.length > 0) out.push(...extra, '');
 
   out.push(`## ${c.documents}`);
-  for (const d of pkg.documents) out.push(`- ${d.type}: v${d.version} (${d.status})`);
+  for (const d of pkg.documents) {
+    // The view of a manual is already decided: the agent reads it here and does not ask again.
+    const manual = [d.view ? `view: ${d.view}` : '', d.application ? `application: ${d.application}` : ''].filter(Boolean).join(', ');
+    out.push(`- ${d.type}: v${d.version} (${d.status})${manual ? ` [${manual}]` : ''}`);
+  }
   out.push('');
 
   if (facts) {

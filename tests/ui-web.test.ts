@@ -281,6 +281,111 @@ describe('interfaz web: arranque sin paquete', () => {
     expect(await copiar.getAttribute('class')).toContain('sec');
   });
 
+  /** El repositorio de ejemplo con una aplicación web y una móvil; guarda lo que se envía al crear. */
+  const conDosApps = (enviado: unknown[]) => async (page: Page) => {
+    await page.route('**/api/setup', async (ruta) => {
+      if (ruta.request().method() === 'POST') {
+        enviado.push(ruta.request().postDataJSON());
+        return ruta.fulfill({ status: 409, json: { error: 'capturado' } });
+      }
+      const respuesta = await ruta.fetch();
+      const apps = { web: [{ dir: 'apps/web', tech: 'next' }], mobile: [{ dir: 'apps/movil', tech: 'Expo' }] };
+      await ruta.fulfill({ response: respuesta, json: { ...((await respuesta.json()) as object), apps } });
+    });
+  };
+  const crear = (page: Page) => page.getByRole('button', { name: /^Crear el paquete/ });
+  const vista = (page: Page) => page.getByRole('group', { name: /^¿Qué vista muestra el manual/ });
+
+  it('pregunta la vista solo con el manual marcado, con Computadora de partida y sin enviar nada si no se toca', async () => {
+    const enviado: Array<Record<string, unknown>> = [];
+    const page = await abrir('?vacio#/', {
+      tolerar: /409/,
+      antes: (p) =>
+        p.route('**/api/setup', async (ruta) => {
+          if (ruta.request().method() !== 'POST') return ruta.fallback();
+          enviado.push(ruta.request().postDataJSON() as Record<string, unknown>);
+          await ruta.fulfill({ status: 409, json: { error: 'capturado' } });
+        }),
+    });
+    expect(await vista(page).getByRole('radio', { name: /^Computadora Capturas/ }).isChecked()).toBe(true);
+    expect(await page.getByText('¿Las usan las mismas personas').count()).toBe(0);
+    // The text fields' width rule must not stretch the radios.
+    expect((await vista(page).getByRole('radio', { name: /^Celular/ }).boundingBox())?.width).toBeLessThan(24);
+    await crear(page).click();
+    await page.getByRole('alert').getByText('capturado').waitFor();
+    expect(enviado[0]).not.toHaveProperty('view');
+    expect(enviado[0]).not.toHaveProperty('manuals');
+    await vista(page).getByRole('radio', { name: /^Celular/ }).check();
+    await crear(page).click();
+    await expect.poll(() => enviado.length).toBe(2);
+    expect(enviado[1].view).toBe('phone');
+    await page.getByRole('checkbox', { name: /^Manual de usuario/ }).uncheck();
+    expect(await vista(page).count()).toBe(0);
+    await crear(page).click();
+    await expect.poll(() => enviado.length).toBe(3);
+    expect(enviado[2]).not.toHaveProperty('view');
+  });
+
+  it('con web y móvil pregunta si las usan las mismas personas: sí, un manual con la vista sugerida', async () => {
+    const enviado: unknown[] = [];
+    const page = await abrir('?vacio#/', { antes: conDosApps(enviado), tolerar: /409/ });
+    await page.getByText(/Hay una aplicación web \(next en apps\/web\) y una móvil \(Expo en apps\/movil\)/).waitFor();
+    await crear(page).filter({ hasText: '6 documentos' }).waitFor();
+    await page.getByRole('radio', { name: 'Sí: un solo manual' }).check();
+    expect(await page.getByRole('radio', { name: /solo donde cambia \(sugerida\)/ }).isChecked()).toBe(true);
+    await crear(page).click();
+    await expect.poll(() => enviado.length).toBe(1);
+    expect(enviado[0]).toMatchObject({ view: 'computer-phone' });
+    expect(enviado[0]).not.toHaveProperty('manuals');
+  });
+
+  it('con web y móvil y respuesta no: propone los nombres, no crea el segundo solo y deja elegir uno', async () => {
+    const enviado: unknown[] = [];
+    const page = await abrir('?vacio#/', { antes: conDosApps(enviado), tolerar: /409/ });
+    await page.getByRole('radio', { name: 'No: un manual por aplicación' }).check();
+    const web = page.getByRole('checkbox', { name: 'Aplicación web' });
+    const movil = page.getByRole('checkbox', { name: 'Aplicación móvil' });
+    expect([await web.isChecked(), await movil.isChecked()]).toEqual([true, false]);
+    await crear(page).filter({ hasText: '6 documentos' }).waitFor();
+    await movil.check();
+    await crear(page).filter({ hasText: '7 documentos' }).waitFor();
+    const titulo = page.getByRole('textbox', { name: 'Título del manual de la aplicación móvil' });
+    expect(await titulo.inputValue()).toBe('Manual de usuario: aplicación móvil');
+    await titulo.fill('Manual de campo');
+    await crear(page).click();
+    await expect.poll(() => enviado.length).toBe(1);
+    expect(enviado[0]).toMatchObject({ manuals: [{ app: 'web', title: 'Manual de usuario: aplicación web' }, { app: 'mobile', title: 'Manual de campo' }] });
+    await web.uncheck();
+    await crear(page).click();
+    await expect.poll(() => enviado.length).toBe(2);
+    expect(enviado[1]).toMatchObject({ manuals: [{ app: 'mobile', title: 'Manual de campo' }] });
+    expect(enviado[1]).not.toHaveProperty('view');
+    await movil.uncheck();
+    expect(await crear(page).isDisabled()).toBe(true);
+    await page.getByRole('alert').getByText(/Marca al menos uno/).waitFor();
+  });
+
+  it('la vista se cambia desde el documento y dice qué capturas repetir', async () => {
+    const enviado: unknown[] = [];
+    const lista = (view: string) => ({ etag: 'e1', documents: [{ type: 'manual-usuario', title: 'Manual de usuario', code: 'X-MU-001', included: true, citedBy: [], view }] });
+    const page = await abrir('#/expediente?doc=manual-usuario', {
+      antes: async (p) => {
+        await p.route('**/api/documents', (ruta) => ruta.fulfill({ json: lista('computer') }));
+        await p.route('**/api/documents/manual-usuario', (ruta) => {
+          // The same address reads the document and changes its entry.
+          if (ruta.request().method() !== 'PATCH') return ruta.fallback();
+          enviado.push(ruta.request().postDataJSON());
+          return ruta.fulfill({ json: { ...lista('phone'), change: { retake: ['inicio'], message: 'Hay que volver a tomar en celular: inicio.' } } });
+        });
+      },
+    });
+    const selector = page.getByRole('combobox', { name: 'Vista' });
+    expect(await selector.inputValue()).toBe('computer');
+    await selector.selectOption('phone');
+    await page.getByRole('status').filter({ hasText: 'Hay que volver a tomar en celular: inicio.' }).waitFor();
+    expect(enviado).toEqual([{ view: 'phone' }]);
+  });
+
   it('sin agente la portada deja el encargo como siempre', async () => {
     const page = await abrir('#/mesa');
     const camino = page.getByRole('region', { name: 'Camino de la entrega' });

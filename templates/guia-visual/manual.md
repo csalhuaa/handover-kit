@@ -25,11 +25,7 @@
 
 ## 4. Dónde encontrar el detalle
 
-<!-- si-existe: manual-usuario -->
-El paso a paso completo, con lo que hacer si algo falla, está en el Manual de usuario ({{docs.manual-usuario.code}}, versión {{docs.manual-usuario.version}}).
-<!-- si-no -->
-Para dudas sobre el uso del sistema, acuda a los contactos siguientes.
-<!-- fin-si -->
+[[MANUALES]]
 
 [[SOPORTE canales]]
 

@@ -112,7 +112,7 @@ export function getTraceabilityResponse(pkg: LoadedPackage): AcceptanceHttpResul
           role: f.role,
           coverage: f.coverage,
           cases: f.cases.map((x) => ({ id: x.id, critical: x.critical, result: x.result })),
-          manual: (f.manualRefs ?? []).map((r) => ({ anchor: r.anchor, heading: r.heading, missing: r.missing })),
+          manual: (f.manualRefs ?? []).map((r) => ({ anchor: r.anchor, heading: r.heading, missing: r.missing, ...(r.document ? { document: r.document } : {}) })),
           findings: f.findingIds,
         }))
       : [],

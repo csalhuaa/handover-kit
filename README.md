@@ -303,6 +303,24 @@ handover new personalizado --id plan-capacitacion --title "Plan de capacitación
 
 Esto agrega a `handover.yaml` la entrada `{ type: personalizado, id: plan-capacitacion, title: ..., code: PC }` (opcional `chapterPageBreak: false`) y crea `documents/plan-capacitacion/manual.md` desde una plantilla genérica. El `id` (minúsculas con guiones, único y distinto de los tipos del catálogo) hace de carpeta y de clave: `handover build plan-capacitacion`, `{{docs.plan-capacitacion.code}}`, `[[DOCUMENTOS]]` y `check` lo tratan como a cualquier otro documento. El código resultante es `<PREFIJO>-PC-001`.
 
+### Vista del manual y varias aplicaciones
+
+Los manuales de usuario se separan por personas y tareas, no por tamaño de pantalla. Cada manual dice qué vista muestra (`view` en su entrada de `handover.yaml`):
+
+| `view` | Qué muestra |
+|---|---|
+| sin `view` o `computer` | Solo computadora. Es lo que ocurre si no se dice nada. |
+| `phone` | Capturas tomadas en un teléfono emulado. |
+| `computer-phone` | Computadora y, además, el celular solo donde cambia, con la sección «Uso desde el celular». |
+
+```bash
+handover init --docs manual-usuario --view computer-phone
+handover manual manual-usuario --view phone     # la cambia y dice qué capturas repetir
+handover new manual-usuario --id manual-movil --code MUM --title "Manual de usuario: aplicación móvil" --view phone --app "aplicación móvil"
+```
+
+Si la interfaz detecta una aplicación web y una móvil en el repositorio, pregunta si las usan las mismas personas para las mismas tareas; con «No» propone un manual por aplicación, cada uno con su código y su carpeta. Guía para redactarlos: `handover guide manual-devices`.
+
 ## Formato Markdown
 
 - **Portada:** dos líneas `#` (título y subtítulo) y líneas `**Clave:** valor`. Si se omiten, se genera desde el manifiesto.
@@ -399,6 +417,7 @@ app:
 - **Estado de la sesión:** cada captura usa un contexto de navegador nuevo; se restaura `sessionStorage` y, si el acceso no produjo sesión, el rol falla.
 - **Auxiliares:** los archivos de `captures/` que no terminan en `.capture.mjs` (por ejemplo `_app.mjs`) no son recetas y las recetas pueden importarlos (`irA`, `abrir`…). En aplicaciones de una sola página sin rutas, use `path: '/'` y navegue en `before`.
 - **`--only <nombre>`:** vuelve a tomar solo esa receta o captura.
+- **Celular:** `device: 'movil'` (en la receta o en una captura) usa un teléfono emulado de Playwright (ancho, toque, escala y agente de usuario); `device: 'computadora'` pide lo contrario. En un manual con `view: phone` es lo que se usa por defecto. Es el navegador del teléfono emulado, no una aplicación nativa.
 - **`captures/static.txt`:** imágenes que no salen de la aplicación (diagramas, logos, capturas manuales de estados irrepetibles), un nombre de archivo por línea.
 
 ### Android (adb)

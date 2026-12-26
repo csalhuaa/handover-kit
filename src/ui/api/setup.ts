@@ -8,7 +8,7 @@ import YAML, { isSeq, type YAMLMap } from 'yaml';
 import { z } from 'zod';
 import type { Locale } from '../../config.js';
 import { getStrings } from '../../i18n.js';
-import { buildInitManifest, defaultGitProbe, detectDeploymentVariant, detectRepoFacts, type GitProbe, type RepoFacts } from '../../init-detect.js';
+import { buildInitManifest, defaultGitProbe, detectApps, detectDeploymentVariant, detectRepoFacts, type GitProbe, type RepoFacts } from '../../init-detect.js';
 import {
   createManifestSchema,
   DEFAULT_MANIFEST_YAML,
@@ -17,9 +17,11 @@ import {
   hasPackageManifest,
   loadPackage,
   MANIFEST_FILENAME,
+  MANUAL_VIEWS,
   type DocumentType,
+  type ManualView,
 } from '../../manifest.js';
-import { scaffoldDocument, scaffoldPackage, type ScaffoldCounts, type ScaffoldLog } from '../../scaffold.js';
+import { scaffoldDocument, scaffoldPackage, setCoverTitle, type ScaffoldCounts, type ScaffoldLog } from '../../scaffold.js';
 import type { ApiError, KitInfo, SetupResponse } from '../contract.js';
 
 const RECOMMENDED = new Set<DocumentType>([
@@ -44,7 +46,35 @@ const setupSchema = z.object({
   client: oneLine(200).nullable(),
   prefix: z.string().regex(/^[A-Z0-9]{2,6}$/),
   documents: z.array(z.enum(DOCUMENT_TYPES)).min(1),
+  view: z.enum(MANUAL_VIEWS).optional(),
+  manuals: z
+    .array(z.object({ app: z.enum(['web', 'mobile']), title: oneLine(120).pipe(z.string().min(1)) }).strict())
+    .min(1)
+    .max(2)
+    .refine((list) => new Set(list.map((m) => m.app)).size === list.length)
+    .optional(),
 });
+
+/** The second user manual of a package with one per application. */
+export const SECOND_MANUAL = { id: 'manual-movil', code: 'MUM' } as const;
+
+interface ManualEntry {
+  view?: ManualView;
+  title?: string;
+  application?: string;
+}
+
+const APPLICATION_NAMES = { web: 'aplicación web', mobile: 'aplicación móvil' } as const;
+
+/** The user manuals the form asked for: the plain one and, with one per application, the mobile one. */
+function manualEntries(view: ManualView | undefined, manuals: Array<{ app: 'web' | 'mobile'; title: string }> | undefined): ManualEntry[] {
+  const shown = (v: ManualView | undefined) => (v === 'computer' ? undefined : v);
+  if (!manuals) return [{ view: shown(view) }];
+  // The web manual first: it is the one that keeps the plain key, folder and code.
+  return [...manuals]
+    .sort((a) => (a.app === 'web' ? -1 : 1))
+    .map((m) => ({ title: m.title, application: APPLICATION_NAMES[m.app], view: m.app === 'mobile' ? ('phone' as const) : shown(view) }));
+}
 
 export interface SetupHttpResult {
   status: number;
@@ -105,8 +135,10 @@ export function getSetupResponse(packageDir: string, repoDir: string, kit: KitIn
   const facts = detectRepoFacts(repoDir);
   const name = facts.productName ?? path.basename(repoDir);
   const existing = hasPackage ? existingTypes(packageDir) : new Set<string>();
+  const apps = hasPackage ? undefined : detectApps(repoDir);
   return {
     hasPackage,
+    ...(apps && apps.web.length > 0 && apps.mobile.length > 0 ? { apps } : {}),
     packageDir: relativePosix(repoDir, packageDir),
     repo: repoInfo(packageDir, repoDir),
     suggested: { name, version: facts.version ?? '1.0', prefix: suggestPrefix(name) },
@@ -131,6 +163,7 @@ function buildManifest(
   repoDir: string,
   identity?: Identity,
   gitProbe?: GitProbe,
+  manuals: ManualEntry[] = [{}],
 ): string {
   const facts: RepoFacts = { ...detectRepoFacts(repoDir, gitProbe) };
   // With a name and version from the form, their "detected, please confirm" notes are left out.
@@ -150,11 +183,22 @@ function buildManifest(
 
   const documents = doc.get('documents', true);
   if (!isSeq(documents)) throw new Error('DEFAULT_MANIFEST_YAML has no documents list');
-  documents.items = types.map((type) => {
-    const item = doc.createNode({ type, version: '1.0', status: 'draft' }) as YAMLMap;
-    item.flow = true;
-    (item.get('version', true) as YAML.Scalar).type = 'QUOTE_DOUBLE';
-    return item;
+  documents.items = types.flatMap((type) => {
+    const own = type === 'manual-usuario' ? manuals : [{} as ManualEntry];
+    return own.map(({ view, title, application }, i) => {
+      const item = doc.createNode({
+        type,
+        ...(i > 0 ? SECOND_MANUAL : {}),
+        ...(title ? { title } : {}),
+        ...(application ? { application } : {}),
+        ...(view ? { view } : {}),
+        version: '1.0',
+        status: 'draft',
+      }) as YAMLMap;
+      item.flow = true;
+      (item.get('version', true) as YAML.Scalar).type = 'QUOTE_DOUBLE';
+      return item;
+    });
   });
   const text = doc.toString({ lineWidth: 0 });
   createManifestSchema('es').parse(YAML.parse(text));
@@ -162,11 +206,12 @@ function buildManifest(
 }
 
 /** First path that must be a folder but is a file, so nothing gets half created. */
-function blockedFolder(packageDir: string, types: DocumentType[]): string | null {
-  const folders = types.flatMap((type) => {
-    const docDir = path.join(packageDir, 'documents', type);
+function blockedFolder(packageDir: string, types: DocumentType[], manuals: ManualEntry[]): string | null {
+  const keys: string[] = [...types, ...(types.includes('manual-usuario') && manuals.length > 1 ? [SECOND_MANUAL.id] : [])];
+  const folders = keys.flatMap((key) => {
+    const docDir = path.join(packageDir, 'documents', key);
     const own = [path.join(docDir, 'assets')];
-    return type === 'manual-usuario' ? [...own, path.join(docDir, 'captures')] : own;
+    return key === 'manual-usuario' || key === SECOND_MANUAL.id ? [...own, path.join(docDir, 'captures')] : own;
   });
   for (const folder of folders) {
     for (let current = folder; path.dirname(current) !== current; current = path.dirname(current)) {
@@ -188,14 +233,17 @@ export function createPackage(options: {
   gitProbe?: GitProbe;
   templatePath?: string;
   io?: ScaffoldLog;
+  view?: ManualView;
+  manuals?: Array<{ app: 'web' | 'mobile'; title: string }>;
 }): { blocked: string } | ({ blocked?: undefined } & ScaffoldCounts) {
   const { packageDir, repoDir, identity, gitProbe, templatePath } = options;
   const io = options.io ?? { log: () => {}, warn: () => {} };
   const types = DOCUMENT_TYPES.filter((type) => options.types.includes(type));
-  const blocked = blockedFolder(packageDir, types);
+  const manuals = manualEntries(options.view, options.manuals);
+  const blocked = blockedFolder(packageDir, types, manuals);
   if (blocked) return { blocked: relativePosix(repoDir, blocked) };
 
-  const manifest = buildManifest(types, packageDir, repoDir, identity, gitProbe);
+  const manifest = buildManifest(types, packageDir, repoDir, identity, gitProbe, manuals);
   let created = 0;
   let skipped = 0;
   for (const type of types) {
@@ -206,8 +254,18 @@ export function createPackage(options: {
       skipped += counts.skipped;
     }
   }
+  const defaultTitle = DOCUMENT_CATALOG['manual-usuario'].titles.es;
+  if (types.includes('manual-usuario') && manuals.length > 1) {
+    const counts = scaffoldDocument({ configDir: packageDir, type: 'manual-usuario', key: SECOND_MANUAL.id, locale: 'es', io });
+    setCoverTitle(path.join(packageDir, 'documents', SECOND_MANUAL.id), defaultTitle, manuals[1].title!);
+    created += counts.created;
+    skipped += counts.skipped;
+  }
   // Last, because it writes the manifest: a failure before this leaves no package and can be retried.
   const counts = scaffoldPackage({ configDir: packageDir, manifest, userManual: types.includes('manual-usuario'), templatePath, locale: 'es', io });
+  if (types.includes('manual-usuario') && manuals[0].title) {
+    setCoverTitle(path.join(packageDir, 'documents', 'manual-usuario'), defaultTitle, manuals[0].title);
+  }
   return { created: created + counts.created, skipped: skipped + counts.skipped };
 }
 
@@ -228,7 +286,7 @@ export function postSetupResponse(options: {
     const field = parsed.error.issues[0]?.path.join('.') || 'body';
     return { status: 400, body: { error: ui.setupInvalid(field) } };
   }
-  const created = createPackage({ packageDir, repoDir, types: parsed.data.documents, identity: parsed.data });
+  const created = createPackage({ packageDir, repoDir, types: parsed.data.documents, identity: parsed.data, view: parsed.data.view, manuals: parsed.data.manuals });
   if (created.blocked) return { status: 409, body: { error: ui.setupBlocked(created.blocked) } };
   return { status: 201, body: getSetupResponse(packageDir, repoDir, kit, agent) };
 }

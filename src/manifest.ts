@@ -40,6 +40,14 @@ export const CUSTOM_DOCUMENT_TYPE = 'personalizado';
 export const CUSTOM_ID_PATTERN = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 export const CUSTOM_CODE_PATTERN = /^[A-Z0-9]{1,6}$/;
 
+/** What a user manual shows. Absent means `computer`; `computer-phone` adds the phone only where it changes. */
+export const MANUAL_VIEWS = ['computer', 'phone', 'computer-phone'] as const;
+export type ManualView = (typeof MANUAL_VIEWS)[number];
+
+export function isManualView(value: string): value is ManualView {
+  return (MANUAL_VIEWS as readonly string[]).includes(value);
+}
+
 export interface DocumentCatalogEntry {
   sigla: string;
   level: DocumentLevel;
@@ -143,6 +151,18 @@ export interface ResolvedDocumentEntry {
   chapterPageBreak: boolean;
   landscape?: boolean;
   custom: boolean;
+  /** A user manual: the plain `manual-usuario` or another one with its own id. */
+  userManual?: true;
+}
+
+/** True for the user manual and for every additional one (one per application). */
+export function isUserManual(doc: { type: string; userManual?: boolean }): boolean {
+  return doc.userManual === true || doc.type === 'manual-usuario';
+}
+
+/** Catalog kind of a document: which template, skill and rules apply to it. */
+export function documentKind(doc: { type: string; custom?: boolean; userManual?: boolean }): string {
+  return doc.custom ? CUSTOM_DOCUMENT_TYPE : isUserManual(doc) ? 'manual-usuario' : doc.type;
 }
 
 /** Single place that turns a manifest entry (built-in or custom) into its catalog data. */
@@ -159,10 +179,12 @@ export function resolveDocumentEntry(entry: DocumentEntry, locale: Locale): Reso
     };
   }
   const cat = DOCUMENT_CATALOG[entry.type];
+  const extraManual = entry.type === 'manual-usuario' && entry.id !== undefined;
   return {
-    key: entry.type,
+    key: extraManual ? entry.id! : entry.type,
     title: entry.title ?? cat.titles[locale],
-    sigla: cat.sigla,
+    sigla: extraManual ? (entry.code ?? '') : cat.sigla,
+    ...(entry.type === 'manual-usuario' ? { userManual: true as const } : {}),
     level: cat.level,
     chapterPageBreak: entry.chapterPageBreak ?? cat.chapterPageBreak,
     ...(cat.orientation === 'landscape' ? { landscape: true } : {}),
@@ -448,10 +470,14 @@ export const documentEntrySchema = z.object({
   title: z.string().min(1).optional(),
   audience: z.string().min(1).optional(),
   chapterPageBreak: z.boolean().optional(),
-  /** Only for `type: personalizado`: slug that keys the document (folder, variables, CLI). */
+  /** For `type: personalizado` and additional user manuals: slug that keys the document (folder, variables, CLI). */
   id: z.string().optional(),
-  /** Only for `type: personalizado`: short uppercase sigla used in the document code. */
+  /** Same documents: short uppercase sigla used in the document code. */
   code: z.string().optional(),
+  /** Only user manuals: which screen they show (absent: computer). */
+  view: z.enum(MANUAL_VIEWS).optional(),
+  /** Only user manuals: the application it covers, when the package has one manual per application. */
+  application: z.string().min(1).optional(),
   /** false: the document is out of this delivery. Its files stay; nothing builds, checks or cites it. */
   included: z.boolean().optional(),
 });
@@ -487,6 +513,11 @@ export function createManifestSchema(locale: Locale) {
           for (const message of customDocumentProblems(manifest.locale, doc)) {
             ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['documents', idx], message });
           }
+        } else if (doc.type === 'manual-usuario' && (doc.id !== undefined || doc.code !== undefined)) {
+          // An additional user manual is identified like a custom document.
+          for (const message of customDocumentProblems(manifest.locale, doc)) {
+            ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['documents', idx], message });
+          }
         } else if (doc.id !== undefined || doc.code !== undefined) {
           ctx.addIssue({
             code: z.ZodIssueCode.custom,
@@ -494,19 +525,22 @@ export function createManifestSchema(locale: Locale) {
             message: m.customFieldsOnlyCustom(doc.type),
           });
         }
+        if (doc.type !== 'manual-usuario' && (doc.view !== undefined || doc.application !== undefined)) {
+          ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['documents', idx], message: m.manualFieldsOnlyManual(doc.type) });
+        }
         const resolved = resolveDocumentEntry(doc, manifest.locale);
         const isDuplicateKey = Boolean(resolved.key && seen.has(resolved.key));
         if (isDuplicateKey) {
           ctx.addIssue({
             code: z.ZodIssueCode.custom,
-            path: ['documents', idx, doc.type === CUSTOM_DOCUMENT_TYPE ? 'id' : 'type'],
+            path: ['documents', idx, doc.id !== undefined ? 'id' : 'type'],
             message: m.duplicateDocType(resolved.key),
           });
         }
         if (resolved.sigla && siglas.has(resolved.sigla) && !isDuplicateKey) {
           ctx.addIssue({
             code: z.ZodIssueCode.custom,
-            path: ['documents', idx, doc.type === CUSTOM_DOCUMENT_TYPE ? 'code' : 'type'],
+            path: ['documents', idx, doc.code !== undefined ? 'code' : 'type'],
             message: m.customCodeDuplicate(resolved.sigla),
           });
         }
@@ -536,6 +570,10 @@ export interface ResolvedDocument {
   chapterPageBreak: boolean;
   dir: string;
   relDir: string;
+  /** A user manual (the plain one or an additional one). */
+  userManual?: boolean;
+  view?: ManualView;
+  application?: string;
 }
 
 export interface LoadedPackage {
@@ -624,6 +662,9 @@ export function loadPackage(dir: string): LoadedPackage {
         audience: doc.audience,
         chapterPageBreak: r.chapterPageBreak,
         ...(r.landscape ? { landscape: true } : {}),
+        ...(r.userManual ? { userManual: true } : {}),
+        ...(doc.view ? { view: doc.view } : {}),
+        ...(doc.application ? { application: doc.application } : {}),
         dir: path.join(packageDir, 'documents', r.key),
         relDir: `documents/${r.key}`,
         included: doc.included !== false,
@@ -658,6 +699,7 @@ export function loadPackage(dir: string): LoadedPackage {
           version: '1.0',
           status: 'draft',
           title: DOCUMENT_CATALOG['manual-usuario'].titles[config.locale],
+          userManual: true,
           chapterPageBreak: true,
           dir: path.join(packageDir, 'manual-usuario'),
           relDir: 'manual-usuario',
@@ -686,6 +728,8 @@ export function addDocumentToManifest(
     title?: string;
     code?: string;
     chapterPageBreak?: boolean;
+    view?: ManualView;
+    application?: string;
   },
 ): boolean {
   const resolved = path.resolve(manifestPath);
@@ -704,9 +748,9 @@ export function addDocumentToManifest(
       if (item && typeof item === 'object' && 'get' in item) {
         const map = item as YAMLMap;
         const t = map.get('type');
-        if (entry.type === CUSTOM_DOCUMENT_TYPE) {
-          if (t === CUSTOM_DOCUMENT_TYPE && map.get('id') === entry.id) return false;
-        } else if (t === entry.type) {
+        if (entry.id !== undefined) {
+          if (map.get('id') === entry.id) return false;
+        } else if (t === entry.type && !map.has('id')) {
           return false;
         }
       }
@@ -719,6 +763,8 @@ export function addDocumentToManifest(
     ...(entry.title !== undefined ? { title: entry.title } : {}),
     ...(entry.code !== undefined ? { code: entry.code } : {}),
     ...(entry.chapterPageBreak !== undefined ? { chapterPageBreak: entry.chapterPageBreak } : {}),
+    ...(entry.view !== undefined ? { view: entry.view } : {}),
+    ...(entry.application !== undefined ? { application: entry.application } : {}),
     version: entry.version ?? '1.0',
     status: entry.status ?? 'draft',
   }) as YAMLMap;
@@ -755,6 +801,68 @@ export function addDocumentToManifest(
   return true;
 }
 
+/** The entry of `documents:` whose key (id, or type) is `key`. */
+function findDocumentItem(list: YAMLSeq, key: string): YAMLMap | undefined {
+  return list.items.find((i): i is YAMLMap => isMap(i) && (i.get('id') ?? i.get('type')) === key);
+}
+
+/**
+ * Sets `view`, `title` or `application` on a user manual, editing only its entry, so comments and line endings stay.
+ * `computer` removes the `view` key, which is the same thing.
+ */
+export function setManualFields(
+  manifestPath: string,
+  key: string,
+  fields: { view?: ManualView; title?: string; application?: string },
+): 'changed' | 'unchanged' | 'unknown' {
+  const original = fs.readFileSync(manifestPath, 'utf8');
+  let content = original;
+  for (const [name, value] of Object.entries(fields)) {
+    if (value === undefined) continue;
+    const doc = YAML.parseDocument(content);
+    const list = doc.get('documents', true);
+    if (doc.errors.length > 0 || !isSeq(list)) return 'unknown';
+    const item = findDocumentItem(list, key);
+    if (!item?.range || item.get('type') !== 'manual-usuario') return 'unknown';
+    content = editEntry(content, item, name, name === 'view' && value === 'computer' ? null : value);
+  }
+  if (content === original) return 'unchanged';
+  createManifestSchema(YAML.parse(content)?.locale === 'en' ? 'en' : 'es').parse(YAML.parse(content));
+  fs.writeFileSync(manifestPath, content, 'utf8');
+  return 'changed';
+}
+
+/** One key of one entry: replaced, added or (value null) removed, without reformatting the rest. */
+function editEntry(content: string, item: YAMLMap, name: string, value: string | null): string {
+  const [start, valueEnd] = item.range!;
+  const entry = content.slice(start, valueEnd);
+  const eol = content.includes('\r\n') ? '\r\n' : '\n';
+  const current = item.get(name, true);
+  const text = value === null ? '' : /^[a-z-]+$/.test(value) ? value : JSON.stringify(value);
+  if (isScalar(current) && current.range) {
+    if (value !== null) {
+      return current.value === value ? content : content.slice(0, current.range[0]) + text + content.slice(current.range[1]);
+    }
+    const cut = item.flow
+      ? entry.replace(new RegExp(`,\\s*${name}\\s*:\\s*[\\w-]+`), '')
+      : entry.replace(new RegExp(`\\r?\\n[ \\t]+${name}[ \\t]*:[^\\r\\n]*`), '');
+    return content.slice(0, start) + cut + content.slice(valueEnd);
+  }
+  if (value === null) return content;
+  if (item.flow) {
+    const brace = start + entry.lastIndexOf('}');
+    const head = content.slice(0, brace).replace(/\s+$/, '');
+    return `${head}, ${name}: ${text}${content.slice(head.length)}`;
+  }
+  const lineStart = content.lastIndexOf('\n', start) + 1;
+  const indent = ' '.repeat(start - lineStart);
+  // After the last value of the entry, keeping a comment on that line where it is.
+  const last = start + entry.replace(/\s+$/, '').length;
+  const newline = content.indexOf('\n', last);
+  const at = newline < 0 ? content.length : newline + 1;
+  return `${content.slice(0, at)}${newline < 0 ? eol : ''}${indent}${name}: ${text}${eol}${content.slice(at)}`;
+}
+
 /**
  * Takes a document out of the delivery or brings it back, by editing only its entry in `documents:`, so comments,
  * alignment and line endings stay. `key` is the built-in type or the id of a custom document.
@@ -764,9 +872,7 @@ export function setDocumentIncluded(manifestPath: string, key: string, included:
   const doc = YAML.parseDocument(content);
   const list = doc.get('documents', true);
   if (doc.errors.length > 0 || !isSeq(list)) return 'unknown';
-  const item = list.items.find(
-    (i): i is YAMLMap => isMap(i) && (i.get('type') === CUSTOM_DOCUMENT_TYPE ? i.get('id') : i.get('type')) === key,
-  );
+  const item = findDocumentItem(list, key);
   if (!item?.range) return 'unknown';
   if ((item.get('included') !== false) === included) return 'unchanged';
 

@@ -271,12 +271,18 @@ export interface DocumentEntryInfo {
   included: boolean;
   /** Titles of the included documents whose text cites this one. */
   citedBy: string[];
+  /** Only user manuals: what they show. */
+  view?: ManualView;
 }
 
-/** GET /api/documents, and the answer of PATCH /api/documents/:type `{included}` (If-Match: etag of handover.yaml). */
+export type ManualView = 'computer' | 'phone' | 'computer-phone';
+
+/** GET /api/documents, and the answer of PATCH /api/documents/:type `{included}` or `{view}` (If-Match: etag of handover.yaml). */
 export interface DocumentListResponse {
   documents: DocumentEntryInfo[];
   etag: string;
+  /** After a `{view}` change: the screenshots to take again and what else to do. */
+  change?: { retake: string[]; message: string };
 }
 
 // ---------------------------------------------------------------------------
@@ -652,7 +658,8 @@ export interface TraceabilityFeatureView {
   role: string | null;
   coverage: TraceabilityCoverage;
   cases: Array<{ id: string; critical: boolean; result: CaseResult }>;
-  manual: Array<{ anchor: string | null; heading: string | null; missing: boolean }>;
+  /** `document`: the additional manual the reference points to (absent: manual-usuario). */
+  manual: Array<{ anchor: string | null; heading: string | null; missing: boolean; document?: string }>;
   findings: string[];
 }
 
@@ -692,6 +699,8 @@ export interface SetupResponse {
   suggested: { name: string; version: string; prefix: string };
   documents: SetupDocumentOption[];
   kit: KitInfo;
+  /** Only when the repository has both a web and a mobile application: what was found. */
+  apps?: { web: Array<{ dir: string; tech: string }>; mobile: Array<{ dir: string; tech: string }> };
   /** Served for an agent (`handover ui --agent`): the person goes back to the chat instead of copying the brief. */
   agent?: boolean;
 }
@@ -704,4 +713,8 @@ export interface SetupRequest {
   /** 2 to 6 uppercase letters or digits. */
   prefix: string;
   documents: string[];
+  /** View of the user manual (absent: computer). */
+  view?: ManualView;
+  /** One user manual per application (1 or 2), with their titles; absent: a single manual. */
+  manuals?: Array<{ app: 'web' | 'mobile'; title: string }>;
 }

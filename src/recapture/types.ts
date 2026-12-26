@@ -37,6 +37,8 @@ export interface ShotClip {
 }
 
 export interface CaptureShot {
+  /** Overrides the device of the recipe. */
+  device?: ShotDevice;
   name: string;
   path: string;
   before?: (page: Page) => Promise<void> | void;
@@ -48,7 +50,12 @@ export interface CaptureShot {
   waitMs?: number;
 }
 
+/** Screen a web shot is taken on: `movil`/`phone` emulates a phone, `computadora`/`computer` is app.viewport. */
+export type ShotDevice = 'movil' | 'phone' | 'computadora' | 'computer';
+
 export interface CaptureRecipe {
+  /** Device of its shots; a shot may override it. */
+  device?: ShotDevice;
   platform?: 'web';
   role?: string;
   timeout?: number;
@@ -199,6 +206,8 @@ export interface RecaptureOptions {
   role?: string;
   headless?: boolean;
   locale?: Locale;
+  /** Web shots whose recipe says no device are taken on a phone (manual with view: phone). */
+  phone?: boolean;
   adbExecutor?: AdbExecutor;
   adbEnv?: NodeJS.ProcessEnv;
   sleep?: (ms: number) => Promise<void>;

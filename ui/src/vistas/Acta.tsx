@@ -240,7 +240,7 @@ function Trazabilidad({ data, alElegirCaso }: { data: TraceabilityResponse; alEl
   const renderManual = (m: TraceabilityFeatureView['manual'][number], i: number) =>
     m.missing || !m.heading
       ? <span key={`m-${i}`} class="traza-faltante">Sin apartado en el manual</span>
-      : <a key={`m-${i}`} class="traza-manual" href="#/expediente?doc=manual-usuario">{m.heading}</a>;
+      : <a key={`m-${i}`} class="traza-manual" href={`#/expediente?doc=${m.document ?? 'manual-usuario'}`}>{m.heading}</a>;
   return (
     <section class="grupo" id="trazabilidad" aria-labelledby="g-trazabilidad">
       <h2 id="g-trazabilidad">Trazabilidad<span class="cuenta">{data.features.length}</span></h2>

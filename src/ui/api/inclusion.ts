@@ -3,7 +3,8 @@ import fs from 'node:fs';
 import { z } from 'zod';
 import { loadDocumentSource } from '../../document.js';
 import { getStrings } from '../../i18n.js';
-import { loadPackage, setDocumentIncluded, type LoadedPackage, type ResolvedDocument } from '../../manifest.js';
+import { isUserManual, loadPackage, MANUAL_VIEWS, setDocumentIncluded, setManualFields, type LoadedPackage, type ResolvedDocument } from '../../manifest.js';
+import { viewChange } from '../../manual-view.js';
 import { normalizeEtag } from '../../review.js';
 import type { ApiError, DocumentListResponse } from '../contract.js';
 
@@ -29,6 +30,7 @@ function listOf(pkg: LoadedPackage): DocumentListResponse {
     code: d.code || null,
     included,
     citedBy: cited.filter((c) => c.type !== d.type && c.types.has(d.type)).map((c) => c.title),
+    ...(isUserManual(d) ? { view: d.view ?? 'computer' } : {}),
   });
   return { etag: etagOf(pkg.configPath), documents: [...pkg.documents.map(entry(true)), ...pkg.excluded.map(entry(false))] };
 }
@@ -38,18 +40,34 @@ export function getDocumentListResponse(pkg: LoadedPackage): InclusionHttpResult
   return { status: 200, etag: body.etag, body };
 }
 
-export function patchDocumentResponse(options: { pkg: LoadedPackage; id: string; payload: unknown; ifMatchHeader: string | undefined }): InclusionHttpResult {
+export async function patchDocumentResponse(options: { pkg: LoadedPackage; id: string; payload: unknown; ifMatchHeader: string | undefined }): Promise<InclusionHttpResult> {
   const { pkg, id, payload, ifMatchHeader } = options;
   const ui = getStrings(pkg.config.locale).ui;
   const etag = etagOf(pkg.configPath);
   if (normalizeEtag(ifMatchHeader) !== etag) {
     return { status: 409, etag, body: { error: ui.deliveryData.conflict, current: listOf(pkg), etag } satisfies ApiError };
   }
+  if (payload && typeof payload === 'object' && 'view' in payload) return patchView(pkg, id, payload);
   const parsed = z.object({ included: z.boolean() }).strict().safeParse(payload);
   if (!parsed.success) return { status: 400, body: { error: ui.deliveryData.invalid('included') } satisfies ApiError };
   if (pkg.mode !== 'manifest' || setDocumentIncluded(pkg.configPath, id, parsed.data.included) === 'unknown') {
     return { status: 404, body: { error: ui.notFound } satisfies ApiError };
   }
   const body = listOf(loadPackage(pkg.dir));
+  return { status: 200, etag: body.etag, body };
+}
+
+/** What a user manual shows; the answer says which screenshots the new view asks for. */
+async function patchView(pkg: LoadedPackage, id: string, payload: unknown): Promise<InclusionHttpResult> {
+  const ui = getStrings(pkg.config.locale).ui;
+  const parsed = z.object({ view: z.enum(MANUAL_VIEWS) }).strict().safeParse(payload);
+  if (!parsed.success) return { status: 400, body: { error: ui.deliveryData.invalid('view') } satisfies ApiError };
+  const doc = [...pkg.documents, ...pkg.excluded].find((d) => d.type === id && isUserManual(d));
+  if (pkg.mode !== 'manifest' || !doc) return { status: 404, body: { error: ui.notFound } satisfies ApiError };
+  const change = await viewChange(doc.dir, doc.view ?? 'computer', parsed.data.view, pkg.config.locale);
+  if (setManualFields(pkg.configPath, id, { view: parsed.data.view }) === 'unknown') {
+    return { status: 404, body: { error: ui.notFound } satisfies ApiError };
+  }
+  const body: DocumentListResponse = { ...listOf(loadPackage(pkg.dir)), change };
   return { status: 200, etag: body.etag, body };
 }

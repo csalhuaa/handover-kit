@@ -41,6 +41,8 @@ Then:
 - Core: `manual-usuario` (how each role uses it), `manual-despliegue` (install and operate), `informe-verificacion` (what was tested), `acta-entrega` (what is handed over, signatures).
 - Depending on the project: `pruebas-aceptacion` (formal acceptance tests), `notas-version` (earlier deliveries or updates), `manual-tecnico` (another team maintains it), `diccionario-datos` (relational database), `dependencias-licencias` (commercial use, licenses), `guias-rapidas` (many non-technical users), `guia-visual` (drawings per role; after the manual).
 
+Manual `view` in `documents` is decided (absent: computer, do not ask). Said in chat, or web plus mobile app: `handover guide manual-devices`.
+
 Each has its own skill. A document the contract requires beyond these: `handover new personalizado --id <slug> --title "<título>" --code <SIGLA>`, following its template (`documents/<slug>/manual.md`).
 
 ## How to split the work: one agent per document
@@ -50,7 +52,7 @@ Split:
 1. **You (the coordinator)** run the setup and interview, `handover sync`, `handover context` and the tests, keeping only the plan, paths and short summaries. Do not draft documents in this context.
 2. **One agent per document**, each with a fresh context, in section 3's order, at most two at a time, and never two on the same document. Brief each with: the package path and its type (it edits only `documents/<tipo>/`, plus `findings.yaml` if its skill says so); "read `data/context.md` first, then only the skill `<tipo>` and the guide topics it points to"; its open review items (`handover review list --open`); what to return (pages, questions left for the person, proposed findings, kit defects; No more than 30 lines).
 3. Without subagents, one document at a time.
-4. **Look only at cover, TOC and flagged pages**, one at a time at 60 dpi; never contact sheets (`handover guide layout`).
+4. Look only at cover, TOC and flagged pages (`handover guide layout`).
 
 ## Facts, context and review
 
@@ -74,14 +76,14 @@ No skill: follow the template and `handover guide facts`.
 
 ## 4. Check and deliver
 
-Outputs: `documents/<tipo>/dist/`. Rebuild after the last change to `findings.yaml` or results, or `handover check` reports `doc-stale`. List `data/sbom.spdx.json` and `data/sbom.cdx.json` in `technicalDeliverables` when delivered.
+Outputs: `documents/<tipo>/dist/`. Rebuild after the last change to `findings.yaml` or results, or `handover check` reports `doc-stale`.
 
 1. Run `handover sync`, `handover build --all`, then `handover check` (`--brief` for routine checks). Fix every error (the fix is printed as `→ <command>`).
 2. Run `handover check --layout` after building; inspect only the flagged pages, the cover and the TOC (`handover guide layout`). `--layout` points to pages; it does not approve layout.
 3. Summarize pages and status per document, open findings and questions.
 4. When the client provides the missing data, set the documents to `status: final`; `handover check --final` must pass with no errors before anything is sent to be signed.
 5. A correction raises `documents[].version` and adds a history line.
-6. Diagrams (`flowchart LR`, never over 8 nodes): `handover guide diagrams`.
+6. Diagrams: `handover guide diagrams`.
 
 ## Never
 

@@ -2,6 +2,24 @@
 
 Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). El proyecto sigue [versionado semántico](https://semver.org/lang/es/).
 
+## [2.17.0] - 2026-12-25
+
+### Añadido
+
+- Vista de cada manual de usuario (`view` en `handover.yaml`): computadora (por defecto), celular, o computadora y celular solo donde cambia. Se elige en la interfaz, con `init --view` o con el comando nuevo `handover manual <id>`, que además dice qué capturas repetir.
+- Capturas web en un teléfono emulado (`device: 'movil'` en la receta o en la captura), con inicio de sesión, `mark`, `clip` y `mask`.
+- Varios manuales de usuario en un paquete, uno por aplicación, con su identificador, título, código y carpeta; las referencias `{{ref:...}}`, la trazabilidad, el acta y la guía visual (`[[MANUALES]]`) los conocen.
+- Detección de aplicación web y móvil en el repositorio; la interfaz pregunta si las usan las mismas personas antes de proponer un manual por aplicación, sin crear el segundo por su cuenta.
+- Guía `handover guide manual-devices`.
+
+### Cambiado
+
+- Los recorridos hechos con capturas de celular usan marcos angostos, hasta cuatro por fila.
+
+### Corregido
+
+- El botón «Crear el paquete» ya no sobresale en pantallas angostas.
+
 ## [2.16.0] - 2026-12-25
 
 ### Añadido

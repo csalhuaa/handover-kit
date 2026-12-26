@@ -14,6 +14,18 @@ export interface RepoFacts {
   hints: string[];
 }
 
+export interface DetectedApp {
+  /** Folder relative to the repository ("." for the root). */
+  dir: string;
+  tech: string;
+}
+
+/** Applications with a screen found in the repository, by where they run. */
+export interface DetectedApps {
+  web: DetectedApp[];
+  mobile: DetectedApp[];
+}
+
 export type GitProbe = (args: string[], cwd: string) => string | null;
 
 export const defaultGitProbe: GitProbe = (args, cwd) => {
@@ -213,9 +225,92 @@ function detectHints(repoDir: string): string[] {
   return hints;
 }
 
+const WEB_PACKAGES = ['next', 'nuxt', '@angular/core', '@sveltejs/kit', 'svelte', '@remix-run/react', 'astro', 'react-dom', 'vue', 'solid-js', 'preact'];
+
+/** Every file down to four folders (`apps/mobile/app/build.gradle`), without builds, tests or dependencies. */
+function appFiles(dir: string): string[] {
+  return repoFiles(dir, '', 0, 3);
+}
+
+/**
+ * Web and mobile applications of the repository. Conservative on purpose: a library (peer dependency on the UI
+ * framework) is not an application, and react-native-web alone does not make a web package a mobile one.
+ */
+export function detectApps(repoDir: string): DetectedApps {
+  const files = appFiles(repoDir);
+  const apps: DetectedApps = { web: [], mobile: [] };
+  const read = (rel: string): string => readText(path.join(repoDir, rel)) ?? '';
+  const dirOf = (file: string): string => (file.includes('/') ? file.slice(0, file.lastIndexOf('/')) : '.');
+  const under = (dir: string, parent: string): boolean => parent === '.' || dir === parent || dir.startsWith(`${parent}/`);
+  const add = (list: DetectedApp[], dir: string, tech: string): void => {
+    if (!list.some((a) => a.dir === dir)) list.push({ dir, tech });
+  };
+  /** Folders of cross-platform apps: the native projects inside them are not other applications. */
+  const crossPlatform: string[] = [];
+
+  for (const file of files.filter((f) => /(^|\/)package\.json$/.test(f))) {
+    const pkg = readJson(path.join(repoDir, file));
+    if (!pkg) continue;
+    const deps = (pkg.dependencies ?? {}) as Record<string, string>;
+    const dev = (pkg.devDependencies ?? {}) as Record<string, string>;
+    const peers = (pkg.peerDependencies ?? {}) as Record<string, string>;
+    const dir = dirOf(file);
+    if ('react-native' in peers || 'react' in peers || 'vue' in peers) continue;
+    const native = 'expo' in deps || 'react-native' in deps;
+    const hasNativeProject = files.some((f) => under(dirOf(f), dir) && /(^|\/)(android|ios)\//.test(f.slice(dir === '.' ? 0 : dir.length + 1)));
+    const hasAppJson = files.includes(dir === '.' ? 'app.json' : `${dir}/app.json`);
+    // `react-native` next to a web framework, with no native project or app.json, is a web package that borrows from it.
+    if (native && ('expo' in deps || hasNativeProject || hasAppJson || !WEB_PACKAGES.some((p) => p in deps))) {
+      add(apps.mobile, dir, 'expo' in deps ? 'Expo' : 'React Native');
+      crossPlatform.push(dir);
+      continue;
+    }
+    const all = { ...dev, ...deps };
+    const web = WEB_PACKAGES.find((p) => p in all);
+    // A framework with no way to start or build it is a shared package, not an application.
+    const scripts = Object.keys((pkg.scripts ?? {}) as Record<string, string>);
+    if (web && scripts.some((s) => /^(dev|start|serve|build)/.test(s))) add(apps.web, dir, web);
+  }
+  for (const file of files.filter((f) => /(^|\/)pubspec\.yaml$/.test(f))) {
+    const dir = dirOf(file);
+    const at = (rel: string) => (dir === '.' ? rel : `${dir}/${rel}`);
+    if (/^\s+sdk:\s*flutter\s*$/m.test(read(file)) && files.includes(at('lib/main.dart'))) {
+      add(apps.mobile, dir, 'Flutter');
+      crossPlatform.push(dir);
+    }
+  }
+  for (const file of files.filter((f) => /(^|\/)build\.gradle(\.kts)?$/.test(f))) {
+    if (!/com\.android\.application|android\.application\b/.test(read(file).replace(/^.*\bapply\s+false\b.*$/gm, ''))) continue;
+    // The module folder is `app/` inside the Android project.
+    const dir = dirOf(file).replace(/(^|\/)app$/, '') || '.';
+    if (!crossPlatform.some((c) => under(dir, c))) add(apps.mobile, dir, 'Android');
+  }
+  for (const file of files.filter((f) => /\.xcodeproj\/project\.pbxproj$/.test(f))) {
+    const dir = dirOf(dirOf(file));
+    if (!crossPlatform.some((c) => under(dir, c)) && !apps.mobile.some((a) => a.tech === 'Android' && a.dir !== '.' && under(dir, a.dir))) add(apps.mobile, dir, 'iOS');
+  }
+  // Server-rendered web: only with views of its own, so an API alone is not taken for a web application.
+  for (const file of files) {
+    const dir = dirOf(file);
+    const name = file.slice(file.lastIndexOf('/') + 1);
+    const views = (folder: string) => files.some((f) => f.startsWith(dir === '.' ? folder : `${dir}/${folder}`));
+    if (name === 'manage.py' && views('templates/')) add(apps.web, dir, 'Django');
+    if (name === 'composer.json' && /"(laravel\/framework|symfony\/framework-bundle)"/.test(read(file)) && (views('resources/views/') || views('templates/'))) add(apps.web, dir, 'PHP');
+    if (name === 'Gemfile' && /gem ['"]rails['"]/.test(read(file)) && views('app/views/')) add(apps.web, dir, 'Rails');
+  }
+  return apps;
+}
+
 export function detectRepoFacts(repoDir: string, git: GitProbe = defaultGitProbe): RepoFacts {
   const product = detectProduct(repoDir);
   const facts: RepoFacts = { hints: detectHints(repoDir) };
+  const apps = detectApps(repoDir);
+  if (apps.web.length > 0 && apps.mobile.length > 0) {
+    const list = (all: DetectedApp[]) => all.map((a) => `${a.dir} (${a.tech})`).join(', ');
+    facts.hints.push(
+      `aplicación web en ${list(apps.web)} y móvil en ${list(apps.mobile)}: pregunte si las usan las mismas personas para las mismas tareas (handover guide manual-devices)`,
+    );
+  }
   if (product.name) {
     facts.productName = humanizeProductName(product.name);
     facts.productNameSource = `${product.source}: ${product.name}`;
@@ -292,7 +387,7 @@ const SERVER_PACKAGES = ['express', 'fastify', 'koa', 'hono', '@nestjs/core', '@
 const SKIPPED_DIRS = new Set(['node_modules', 'build', 'dist', 'target', 'out', 'vendor', 'docs', 'test', 'tests', 'examples']);
 
 /** File paths relative to the repository, down to three folders (`android/app/build.gradle`). */
-function repoFiles(dir: string, prefix = '', depth = 0): string[] {
+function repoFiles(dir: string, prefix = '', depth = 0, maxDepth = 2): string[] {
   let entries: fs.Dirent[];
   try {
     entries = fs.readdirSync(dir, { withFileTypes: true });
@@ -301,8 +396,8 @@ function repoFiles(dir: string, prefix = '', depth = 0): string[] {
   }
   return entries.flatMap((e) => {
     if (e.isFile()) return [`${prefix}${e.name}`];
-    if (!e.isDirectory() || depth >= 2 || e.name.startsWith('.') || SKIPPED_DIRS.has(e.name)) return [];
-    return repoFiles(path.join(dir, e.name), `${prefix}${e.name}/`, depth + 1);
+    if (!e.isDirectory() || depth >= maxDepth || e.name.startsWith('.') || SKIPPED_DIRS.has(e.name)) return [];
+    return repoFiles(path.join(dir, e.name), `${prefix}${e.name}/`, depth + 1, maxDepth);
   });
 }
 

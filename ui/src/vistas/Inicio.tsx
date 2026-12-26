@@ -1,7 +1,8 @@
 import { useState } from 'preact/hooks';
-import type { SetupResponse } from '../../../src/ui/contract';
+import type { ManualView, SetupResponse } from '../../../src/ui/contract';
 import { ApiFailure, postSetup } from '../api';
 import { corto, plural } from '../format';
+import { VistaDelManual, APLICACIONES, type Aplicacion } from '../vista-inicio';
 
 const PARA: Record<string, string> = {
   'manual-usuario': 'Cómo usa el producto cada rol, con capturas',
@@ -27,9 +28,22 @@ export function Inicio({ setup, alCrear }: { setup: SetupResponse; alCrear: () =
   const [elegidos, setElegidos] = useState<string[]>(habituales);
   const [creando, setCreando] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Sin respuesta, todo queda como antes: un manual, vista de computadora.
+  const [vistaElegida, setVistaElegida] = useState<ManualView | null>(null);
+  const [mismas, setMismas] = useState<boolean | null>(null);
+  const [apps, setApps] = useState<Record<Aplicacion, { si: boolean; titulo: string }>>({
+    web: { si: true, titulo: APLICACIONES.web.titulo },
+    mobile: { si: false, titulo: APLICACIONES.mobile.titulo },
+  });
+  const conManual = elegidos.includes('manual-usuario');
+  const separados = conManual && setup.apps !== undefined && mismas === false;
+  const vista: ManualView = vistaElegida ?? (setup.apps && mismas ? 'computer-phone' : 'computer');
+  const manuales = separados ? (['web', 'mobile'] as const).filter((a) => apps[a].si).map((a) => ({ app: a, title: apps[a].titulo.trim() })) : [];
+  const manualesMal = separados && (manuales.length === 0 || manuales.some((m) => !m.title));
+  const total = elegidos.length + (manuales.length === 2 ? 1 : 0);
   const alternar = (t: string): void => setElegidos((e) => (e.includes(t) ? e.filter((x) => x !== t) : [...e, t]));
   const prefijoMal = prefijo !== '' && !/^[A-Z0-9]{2,6}$/.test(prefijo);
-  const listo = nombre.trim() && version.trim() && /^[A-Z0-9]{2,6}$/.test(prefijo) && elegidos.length > 0;
+  const listo = nombre.trim() && version.trim() && /^[A-Z0-9]{2,6}$/.test(prefijo) && elegidos.length > 0 && !manualesMal;
 
   const crear = async (e: Event): Promise<void> => {
     e.preventDefault();
@@ -37,7 +51,7 @@ export function Inicio({ setup, alCrear }: { setup: SetupResponse; alCrear: () =
     setCreando(true);
     setError(null);
     try {
-      await postSetup({ name: nombre.trim(), version: version.trim(), client: cliente.trim() || null, prefix: prefijo, documents: setup.documents.filter((d) => elegidos.includes(d.type)).map((d) => d.type) });
+      await postSetup({ name: nombre.trim(), version: version.trim(), client: cliente.trim() || null, prefix: prefijo, documents: setup.documents.filter((d) => elegidos.includes(d.type)).map((d) => d.type), ...(conManual && vista !== 'computer' && (!separados || apps.web.si) ? { view: vista } : {}), ...(separados ? { manuals: manuales } : {}) });
       window.location.hash = '#/mesa';
       alCrear();
     } catch (x) {
@@ -79,11 +93,14 @@ export function Inicio({ setup, alCrear }: { setup: SetupResponse; alCrear: () =
             </div>
             <ul>
               {setup.documents.map((d) => (
-                <li key={d.type}>
+                <li key={d.type} class={d.type === 'manual-usuario' && conManual ? 'con-vista' : undefined}>
                   <label>
                     <input type="checkbox" checked={elegidos.includes(d.type)} onChange={() => alternar(d.type)} />
                     <span><strong>{d.title}</strong><small>{PARA[d.type] ?? ''}</small></span>
                   </label>
+                  {d.type === 'manual-usuario' && conManual && (
+                    <VistaDelManual apps={setup.apps} mismas={mismas} alResponder={setMismas} vista={vista} alElegirVista={setVistaElegida} manuales={apps} alCambiarManuales={setApps} />
+                  )}
                 </li>
               ))}
             </ul>
@@ -92,7 +109,7 @@ export function Inicio({ setup, alCrear }: { setup: SetupResponse; alCrear: () =
 
         {error && <p class="mal" role="alert">{error}</p>}
         <footer>
-          <button class="boton grande" type="submit" disabled={!listo || creando}>{creando ? 'Creando…' : `Crear el paquete con ${plural(elegidos.length, 'documento', 'documentos')}`}</button>
+          <button class="boton grande" type="submit" disabled={!listo || creando}>{creando ? 'Creando…' : `Crear el paquete con ${plural(total, 'documento', 'documentos')}`}</button>
           <p class="ayuda">{setup.agent
             ? 'Después, toma las decisiones que sepas, vuelve al chat y escribe «listo»: tu agente escribe solo estos documentos.'
             : 'Después, tu agente escribe los documentos con el encargo que te dará la siguiente pantalla. Tú respondes, revisas, compilas y firmas desde aquí.'}</p>

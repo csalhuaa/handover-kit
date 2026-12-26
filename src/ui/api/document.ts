@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { documentKind } from '../../manifest.js';
 import { variantOf } from '../../diagrams/index.js';
 import { loadApiData, loadApiNotes } from '../../api.js';
 import { checkPackage, collectManifestPlaceholders } from '../../check.js';
@@ -423,7 +424,7 @@ export async function getDocumentResponse(
     docRelDir: doc.relDir,
     sourceMap: source.sourceMap,
     configRelFile: pkg.configFile,
-    docType: doc.type,
+    docType: documentKind(doc),
   });
 
   const holes = collectManifestPlaceholders(pkg, 'warning').map((i) => ({ field: i.field!, placeholder: i.placeholder! }));

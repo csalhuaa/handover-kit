@@ -45,6 +45,8 @@ export interface Screenshot {
   mark: Rect | null;
   badge: { x: number; y: number; n: number } | null;
   step: number;
+  /** A portrait phone screen: drawn with a plain rounded frame. */
+  phone?: boolean;
 }
 
 export interface Drawing {
@@ -427,7 +429,8 @@ export async function layoutScreens(
   const phones = screens.every(tall);
   const n = flow.pasos.length;
   // Four frames read better as two pairs than as three and one.
-  const perRow = variant === 'wide' ? (phones ? Math.min(n, 6) : n === 4 ? 2 : 3) : phones ? 3 : 2;
+  // Phone screens are narrow: up to four a row, still large enough to read.
+  const perRow = phones ? Math.min(n, 4) : variant === 'wide' ? (n === 4 ? 2 : 3) : 2;
   const rows = splitRows(n, perRow);
   const gap = 38;
   const cellW = Math.floor((width - PAD * 2 - gap * (perRow - 1)) / perRow);
@@ -462,7 +465,7 @@ export async function layoutScreens(
       const frame: Rect = { x: cellX + (cellW - f.frame.w) / 2, y, w: f.frame.w, h: f.frame.h };
       const mark = screens[i].mark ? markRect(frame, f.image, screens[i].mark!) : null;
       const badge = mark ? { ...placeBadge(mark, frame, f.image, screens[i].width, i, busy), n: i + 1 } : null;
-      out.push({ frame, image: f.image, mark, badge, step: i });
+      out.push({ frame, image: f.image, mark, badge, step: i, ...(phones ? { phone: true } : {}) });
       boxes.push({ x: cellX, y: y + rowImageH + 8, w: cellW, h: captionSizes[i].h, cls: 'caption', html: captions[i] });
       if (c > 0) {
         arrows.push({ points: [[cellX - gap + 4, y + rowImageH / 2], [cellX - 4, y + rowImageH / 2]] });

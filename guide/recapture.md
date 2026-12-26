@@ -22,6 +22,7 @@ export default {
 };
 ```
 
+- `device: 'movil'` (recipe or shot) takes a web screenshot on an emulated phone; `'computadora'` uses `app.viewport`. Without it, the manual's `view: phone` means phone, anything else computer (`handover guide manual-devices`).
 - `mark: '<locator>'` records where to press (for visual flows); nothing is drawn on the screenshot.
 - `clip` only accepts `{ locator, padding? }`. It never takes coordinates or a plain string.
 - `timeout` (ms) on a shot or recipe raises the wait for slow screens; `maskColor` sets the color of the `mask` boxes.

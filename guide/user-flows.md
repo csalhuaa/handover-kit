@@ -46,6 +46,8 @@ pasos:                              # in order; numbered 1..n
 fin: Pedido atendido                # optional end mark (default «Fin»)
 ```
 
+A `recorrido` whose screenshots are all portrait (phone) is drawn with narrow rounded frames, up to 4 per row.
+
 A step without `pregunta` leads to the next one; the last one ends. Six or more steps are drawn in two rows.
 
 ## Screen by screen

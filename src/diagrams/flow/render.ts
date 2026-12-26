@@ -47,6 +47,7 @@ body{background:#fff;color:#1f2933;font-family:${family};font-size:17px;line-hei
 .footer{font-size:14px;color:#52606d;text-align:right}
 .shot{border:2px solid #7b8794;overflow:hidden;background:#fff}
 .shot img{position:absolute;display:block}
+.shot.phone{border-width:3px;border-radius:16px}
 `;
 }
 
@@ -70,7 +71,7 @@ export function drawingHtml(drawing: Drawing, images: string[], options: Pick<Fl
   const shots = drawing.screens
     .map(
       (s) =>
-        `<div class="shot" style="${place({ x: s.frame.x - 2, y: s.frame.y - 2, w: s.frame.w + 4, h: s.frame.h + 4 })}"><img src="${images[s.step]}" alt="" style="${place(s.image)}"></div>`,
+        `<div class="shot${s.phone ? ' phone' : ''}" style="${place({ x: s.frame.x - (s.phone ? 3 : 2), y: s.frame.y - (s.phone ? 3 : 2), w: s.frame.w + (s.phone ? 6 : 4), h: s.frame.h + (s.phone ? 6 : 4) })}"><img src="${images[s.step]}" alt="" style="${place(s.image)}"></div>`,
     )
     .join('');
   // White halos around the brand stroke keep the outline visible on any screen and in grayscale.

@@ -73,6 +73,7 @@ import {
   type LoadedPackage,
   type ResolvedDocument,
 } from './manifest.js';
+import { documentKind, isUserManual } from './manifest.js';
 import {
   findTemplatePlaceholdersOnLine,
   findUnresolvedMarkersOnLine,
@@ -1117,12 +1118,20 @@ function inspectTraceability(
     }
   }
 
-  // With the user manual out of the delivery every citation of it is missing for one and the same reason.
-  const manualOut = pkg.excluded.some((d) => d.type === 'manual-usuario');
-  if (manualOut && matrix.missingManualRefs.length > 0) {
-    issues.push({ ...base, code: 'trace-manual-ref-missing', level: final ? 'error' : 'warning', message: c.traceManualExcluded });
+  // With a user manual out of the delivery every citation of it is missing for one and the same reason.
+  const manualsOut = pkg.excluded.filter(isUserManual).map((d) => d.type);
+  const noManual = !pkg.documents.some(isUserManual);
+  const cites = new Set<string>();
+  const unexplained = matrix.missingManualRefs.filter((missing) => {
+    const key = missing.ref.anchor ? (missing.ref.document ?? 'manual-usuario') : noManual ? manualsOut[0] : undefined;
+    if (!key || !manualsOut.includes(key)) return true;
+    cites.add(key);
+    return false;
+  });
+  for (const key of cites) {
+    issues.push({ ...base, code: 'trace-manual-ref-missing', level: final ? 'error' : 'warning', message: c.traceManualExcluded(key) });
   }
-  for (const missing of manualOut ? [] : matrix.missingManualRefs) {
+  for (const missing of unexplained) {
     const where = [missing.featureId, missing.caseId].filter(Boolean).join(' / ') || doc.type;
     issues.push({
       ...base,
@@ -1840,7 +1849,7 @@ export async function checkPackage(options: CheckPackageOptions): Promise<CheckR
         if (undecidedData.has(key)) note(askedBy, key, doc);
       }
       const concerned = findingsState.findings.filter((f) => (f.status === 'open' || f.status === 'accepted') && f.affects?.includes(doc.type));
-      if (concerned.length && !looksLikeTemplate(doc.dir, doc.custom ? 'personalizado' : doc.type)) {
+      if (concerned.length && !looksLikeTemplate(doc.dir, documentKind(doc))) {
         const text = `${authored}\n${JSON.stringify(parsed.blocks)}`;
         for (const f of concerned) {
           if (new RegExp(`\\b${f.id}\\b`).test(text)) continue;
@@ -1910,7 +1919,7 @@ export async function checkPackage(options: CheckPackageOptions): Promise<CheckR
       docRelDir: doc.relDir,
       sourceMap: source.sourceMap,
       configRelFile: pkg.configFile,
-      docType: doc.type,
+      docType: documentKind(doc),
     });
 
     for (const err of lintResult.errors) {

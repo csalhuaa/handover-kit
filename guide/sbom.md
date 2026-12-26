@@ -30,6 +30,6 @@ licenses:
 5. Proprietary terms are recorded as `LicenseRef-<Vendor>-<name>` with the URL of the terms.
 6. If the terms oblige the client to something (an active account, payment, attribution), record it as a finding in `findings.yaml` (`handover guide findings`) and tell the user. It is information, not legal advice.
 
-`handover sync` and `handover build` copy the recorded licenses into `data/sbom.spdx.json` and `data/sbom.cdx.json`.
+`handover sync` and `handover build` copy the recorded licenses into `data/sbom.spdx.json` and `data/sbom.cdx.json`. When they are delivered, list both in `delivery.technicalDeliverables`.
 
 Details of the document: skill `dependencias-licencias`.

@@ -81,6 +81,7 @@ export interface ManifestStrings {
   customCodeInvalid: (code: string) => string;
   customCodeDuplicate: (code: string) => string;
   customFieldsOnlyCustom: (type: string) => string;
+  manualFieldsOnlyManual: (type: string) => string;
 }
 
 export interface FindingsStrings {
@@ -195,6 +196,13 @@ export interface ApiStrings {
 
 export interface BlocksStrings {
   agreements: { caption: string; headers: string[]; accepted: string; fix: string; none: string; pending: string; toAgree: string; undecidedQuestion: string; deadlineQuestion: string; provider: string };
+  manuals: {
+    none: string;
+    one: (title: string, code: string, version: string) => string;
+    several: string;
+    caption: string;
+    headers: [string, string, string];
+  };
   captions: {
     deliverables: string;
     documents: string;
@@ -424,7 +432,7 @@ export interface CheckStrings {
   traceInconsistent: (caseId: string, featureId: string) => string;
   traceFeatureUntested: (featureId: string) => string;
   traceManualRefMissing: (ref: string, where: string) => string;
-  traceManualExcluded: string;
+  traceManualExcluded: (key: string) => string;
 }
 
 export interface CliStrings {
@@ -544,6 +552,10 @@ export interface CliStrings {
     documentAlready: (type: string, included: boolean) => string;
     documentUnknown: (type: string, known: string[]) => string;
     newVariantOnlyDeployment: string;
+    viewInvalid: (value: string, valid: string[]) => string;
+    viewOnlyManual: string;
+    manualNotFoundKey: (key: string, manuals: string[]) => string;
+    manualUpdated: (key: string) => string;
     newVariantInvalid: (variant: string, valid: string[]) => string;
     newVariantWritten: (docDir: string) => string;
   migrateNoLegacyConfig: (legacyPath: string) => string;
@@ -696,6 +708,15 @@ export interface I18nStrings {
   check: CheckStrings;
   layout: LayoutStrings;
   lint: LintStrings;
+  manualView: {
+    same: string;
+    unreadable: string;
+    retake: (names: string[], phone: boolean) => string;
+    drop: (names: string[], phone: boolean) => string;
+    addPhone: string;
+    removeSection: string;
+    nothing: string;
+  };
   recapture: RecaptureStrings;
   sync: SyncStrings;
   diagrams: DiagramsStrings;
@@ -910,6 +931,7 @@ const STRINGS: Record<Locale, I18nStrings> = {
       customCodeInvalid: (code) => `La sigla "${code}" no es válida: use de 1 a 6 letras mayúsculas o números (p. ej. PC).`,
       customCodeDuplicate: (code) => `La sigla "${code}" ya la usa otro documento del manifiesto.`,
       customFieldsOnlyCustom: (type) => `"id" y "code" solo se usan con type: personalizado (aquí type: ${type}).`,
+      manualFieldsOnlyManual: (type) => `"view" y "application" solo se usan en un manual de usuario, no en "${type}".`,
     },
     findings: {
       severities: {
@@ -1073,6 +1095,13 @@ const STRINGS: Record<Locale, I18nStrings> = {
         undecidedQuestion: '¿Qué hallazgos abiertos se corregirán, quién lo hará y en qué plazo?',
         deadlineQuestion: '¿En qué plazo se corregirán los hallazgos pendientes?',
         provider: 'Equipo proveedor',
+      },
+      manuals: {
+        none: 'Para dudas sobre el uso del sistema, acuda a los contactos siguientes.',
+        one: (title, code, version) => `El paso a paso completo, con lo que hacer si algo falla, está en el ${title} (${code}, versión ${version}).`,
+        several: 'El paso a paso completo, con lo que hacer si algo falla, está en el manual de la aplicación que usted use.',
+        caption: 'Manuales de usuario',
+        headers: ['Código', 'Documento', 'Versión'],
       },
       captions: {
         deliverables: 'Entregables',
@@ -1366,7 +1395,7 @@ const STRINGS: Record<Locale, I18nStrings> = {
         `La trazabilidad del caso "${caseId}" nombra ${featureId}, pero ${featureId} no lista a "${caseId}" en la sección 4.`,
       traceFeatureUntested: (featureId) =>
         `La característica ${featureId} no tiene casos de prueba asociados en la sección 4.`,
-      traceManualExcluded: 'La trazabilidad cita el manual de usuario, que está fuera de la entrega. Vuelva a incluirlo con "handover include manual-usuario" o quite esas citas de los casos.',
+      traceManualExcluded: (key) => `La trazabilidad cita el manual de usuario, que está fuera de la entrega. Vuelva a incluirlo con "handover include ${key}" o quite esas citas de los casos.`,
       traceManualRefMissing: (ref, where) =>
         `La referencia al manual "${ref}" (${where}) no coincide con ningún encabezado de manual-usuario.`,
     },
@@ -1517,6 +1546,15 @@ const STRINGS: Record<Locale, I18nStrings> = {
         missingMandatoryChapter: (chapterLabel) =>
           `Falta el capítulo obligatorio "${chapterLabel}".`,
       },
+    },
+    manualView: {
+      same: 'La vista no cambió.',
+      unreadable: 'No se pudieron leer las recetas de captura: hay que revisar qué capturas repetir.',
+      retake: (names, phone) => `Hay que volver a tomar en ${phone ? 'celular' : 'computadora'} (handover recapture): ${names.join(', ')}.`,
+      drop: (names, phone) => `Estas capturas piden ${phone ? 'computadora' : 'celular'} y ya no corresponden (hay que quitar device de su receta, o la figura): ${names.join(', ')}.`,
+      addPhone: 'Faltan por revisar las capturas de celular (device: \'movil\') donde la pantalla cambia y la sección «Uso desde el celular».',
+      removeSection: 'Hay que quitar la sección «Uso desde el celular» y los textos sobre el celular.',
+      nothing: 'No hay capturas con receta web que repetir; conviene revisar el texto y las figuras.',
     },
     recapture: {
       invalidRecipe: (filePath, details, expectedShape) =>
@@ -1880,6 +1918,10 @@ const STRINGS: Record<Locale, I18nStrings> = {
         `No se puede crear el documento personalizado:\n${problems.map((p) => `  - ${p}`).join('\n')}\nUso: handover new personalizado --id <id> --title "<título>" --code <SIGLA>`,
       newCustomIdExists: (id) => `Ya existe un documento con el id "${id}" en el manifiesto.`,
       newVariantOnlyDeployment: '--variant solo se usa con manual-despliegue.',
+      viewInvalid: (value, valid) => `Vista no válida "${value}". Use: ${valid.join(', ')}.`,
+      viewOnlyManual: '--view y --app solo se usan con el manual de usuario.',
+      manualNotFoundKey: (key, manuals) => `"${key}" no es un manual de usuario del paquete. Manuales: ${manuals.join(', ') || 'ninguno'}.`,
+      manualUpdated: (key) => `Manual "${key}" actualizado en handover.yaml.`,
       newVariantInvalid: (variant, valid) => `Variante desconocida: "${variant}". Válidas: ${valid.join(', ')}.`,
       newVariantWritten: (docDir) =>
         `No se cambió nada: ${docDir} ya tiene texto propio (o viene de otra versión de la plantilla) y cambiar de variante lo borraría. Si no hay nada que conservar, borre sus archivos .md y vuelva a ejecutar el comando.`,
@@ -1969,6 +2011,11 @@ Comandos:
   exclude <tipo> [--dir docs/handover]                      Deja un documento fuera de la entrega (sus archivos se conservan)
   include <tipo> [--dir docs/handover]                      Vuelve a incluirlo
   new manual-despliegue [--variant servidor|movil]           Elige la variante (movil: app sin servidor propio)
+  new manual-usuario --id <id> --title <título> --code <SIGLA> [--view <vista>] [--app <aplicación>]
+                                                            Otro manual de usuario, para otra aplicación
+  init --docs ... --view computer|phone|computer-phone      Qué vista muestra el manual (sin decirlo: computadora)
+  manual <id> [--view <vista>] [--title <título>] [--app <aplicación>]
+                                                            Cambia la vista, el título o la aplicación de un manual
   new personalizado --id <id> --title <título> --code <SIGLA> [--chapter-page-break true|false]
                                                             Crea un documento fuera del catálogo (plan de capacitación, etc.)
   migrate [--dir docs/handover]                             Migra handover.config.yaml y manual-usuario/ a handover.yaml
@@ -2076,6 +2123,7 @@ Comandos:
       customCodeInvalid: (code) => `Invalid code "${code}": use 1 to 6 uppercase letters or digits (e.g. TP).`,
       customCodeDuplicate: (code) => `The code "${code}" is already used by another document in the manifest.`,
       customFieldsOnlyCustom: (type) => `"id" and "code" are only used with type: personalizado (here type: ${type}).`,
+      manualFieldsOnlyManual: (type) => `"view" and "application" are only used on a user manual, not on "${type}".`,
     },
     findings: {
       severities: {
@@ -2235,6 +2283,13 @@ Comandos:
         undecidedQuestion: 'Which open findings will be fixed, by whom and by when?',
         deadlineQuestion: 'By when will the pending findings be fixed?',
         provider: 'Provider team',
+      },
+      manuals: {
+        none: 'For questions about using the system, ask the contacts below.',
+        one: (title, code, version) => `The complete step by step, with what to do if something fails, is in the ${title} (${code}, version ${version}).`,
+        several: 'The complete step by step, with what to do if something fails, is in the manual of the application you use.',
+        caption: 'User manuals',
+        headers: ['Code', 'Document', 'Version'],
       },
       captions: {
         deliverables: 'Deliverables',
@@ -2528,7 +2583,7 @@ Comandos:
         `Case "${caseId}" references ${featureId} in Traceability, but ${featureId} does not list "${caseId}" back in section 4.`,
       traceFeatureUntested: (featureId) =>
         `Feature ${featureId} has no test cases linked in section 4.`,
-      traceManualExcluded: 'Traceability cites the user manual, which is out of the delivery. Bring it back with "handover include manual-usuario" or remove those citations from the cases.',
+      traceManualExcluded: (key) => `Traceability cites the user manual, which is out of the delivery. Bring it back with "handover include ${key}" or remove those citations from the cases.`,
       traceManualRefMissing: (ref, where) =>
         `Manual reference "${ref}" (${where}) does not match any heading in manual-usuario.`,
     },
@@ -2679,6 +2734,15 @@ Comandos:
         missingMandatoryChapter: (chapterLabel) =>
           `Missing mandatory chapter "${chapterLabel}".`,
       },
+    },
+    manualView: {
+      same: 'The view did not change.',
+      unreadable: 'The capture recipes could not be read: check which screenshots must be retaken.',
+      retake: (names, phone) => `Retake on a ${phone ? 'phone' : 'computer'} (handover recapture): ${names.join(', ')}.`,
+      drop: (names, phone) => `These screenshots ask for a ${phone ? 'computer' : 'phone'} and no longer fit (remove device from their recipe, or the figure): ${names.join(', ')}.`,
+      addPhone: 'Add phone screenshots (device: \'movil\') where the screen changes, and the section about using it on a phone.',
+      removeSection: 'Remove the section about using it on a phone and the texts about the phone.',
+      nothing: 'No screenshot with a web recipe to retake; check the text and the figures.',
     },
     recapture: {
       invalidRecipe: (filePath, details, expectedShape) =>
@@ -3042,6 +3106,10 @@ Comandos:
         `Cannot create the custom document:\n${problems.map((p) => `  - ${p}`).join('\n')}\nUsage: handover new personalizado --id <id> --title "<title>" --code <CODE>`,
       newCustomIdExists: (id) => `A document with id "${id}" already exists in the manifest.`,
       newVariantOnlyDeployment: '--variant only applies to manual-despliegue.',
+      viewInvalid: (value, valid) => `Invalid view "${value}". Use: ${valid.join(', ')}.`,
+      viewOnlyManual: '--view and --app are only used with the user manual.',
+      manualNotFoundKey: (key, manuals) => `"${key}" is not a user manual of the package. Manuals: ${manuals.join(', ') || 'none'}.`,
+      manualUpdated: (key) => `Manual "${key}" updated in handover.yaml.`,
       newVariantInvalid: (variant, valid) => `Unknown variant: "${variant}". Valid: ${valid.join(', ')}.`,
       newVariantWritten: (docDir) =>
         `Nothing changed: ${docDir} already has text of its own (or comes from another template version) and switching variants would delete it. If nothing has to be kept, delete its .md files and run the command again.`,
@@ -3131,6 +3199,11 @@ Commands:
   exclude <type> [--dir docs/handover]                      Leave a document out of the delivery (its files are kept)
   include <type> [--dir docs/handover]                      Bring it back
   new manual-despliegue [--variant servidor|movil]           Pick the variant (movil: app with no server of its own)
+  new manual-usuario --id <id> --title <title> --code <CODE> [--view <view>] [--app <application>]
+                                                            Another user manual, for another application
+  init --docs ... --view computer|phone|computer-phone      Which view the manual shows (not said: computer)
+  manual <id> [--view <view>] [--title <title>] [--app <application>]
+                                                            Change the view, title or application of a manual
   new personalizado --id <id> --title <title> --code <CODE> [--chapter-page-break true|false]
                                                             Create a document outside the catalog (training plan, etc.)
   migrate [--dir docs/handover]                             Migrate handover.config.yaml and manual-usuario/ to handover.yaml

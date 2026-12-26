@@ -542,7 +542,7 @@ export async function startUiServer(options: UiServerOptions): Promise<UiServerH
             throw err;
           }
           const ifMatch = req.headers['if-match'];
-          const result = patchDocumentResponse({ pkg, id, payload, ifMatchHeader: Array.isArray(ifMatch) ? ifMatch[0] : ifMatch });
+          const result = await patchDocumentResponse({ pkg, id, payload, ifMatchHeader: Array.isArray(ifMatch) ? ifMatch[0] : ifMatch });
           if (result.status === 200) eventsHub.emitChanged(['state', 'inbox', 'acceptance']);
           sendJson(res, result.status, result.body, result.etag ? { ETag: `"${result.etag}"` } : undefined);
           return;

@@ -30,6 +30,7 @@ import type {
   RecaptureOptions,
   RecaptureResult,
   RecaptureRoleConfig,
+  ShotDevice,
   UiNode,
 } from './types.js';
 
@@ -42,8 +43,11 @@ const LOCATOR_TIMEOUT_MS = 10_000;
 const DEFAULT_WAIT_MS = 300;
 const DEFAULT_MASK_COLOR = '#9ca3af';
 const APP_SETTLE_MS = 1000;
+/** Playwright device used to emulate a phone (Chromium), at 2 pixels per CSS pixel: sharp and light enough for print. */
+const PHONE_DEVICE = 'Pixel 7';
+const PHONE_SCALE = 2;
 const EXPECTED_RECIPE_SHAPE =
-  '{ platform?: "web", role?: string, timeout?: number, maskColor?: string, shots: Array<{ name: string, path: string, before?: (page) => Promise<void>, clip?: { locator: string, padding?: number }, mask?: string[], mark?: string, fullPage?: boolean, waitMs?: number }> }';
+  '{ platform?: "web", role?: string, timeout?: number, maskColor?: string, shots: Array<{ name: string, path: string, before?: (page) => Promise<void>, clip?: { locator: string, padding?: number }, mask?: string[], mark?: string, fullPage?: boolean, waitMs?: number, device?: "movil" | "computadora" }> } (device may also go on the recipe)';
 const EXPECTED_ANDROID_RECIPE_SHAPE =
   '{ platform: "android", role?: string, timeout?: number, maskColor?: string, fresh?: boolean, shots: Array<{ name: string, steps?: (device) => Promise<void>, waitMs?: number, crop?: { x, y, width, height } | { text, padding?, container? }, mask?: Array<string | { x, y, width, height }>, mark?: string | { x, y, width, height }, timeout?: number }> }';
 
@@ -62,9 +66,12 @@ const shotClipSchema = z
   })
   .strict();
 
+const deviceSchema = z.enum(['movil', 'phone', 'computadora', 'computer']).optional();
+
 const captureShotSchema = z
   .object({
     name: shotNameSchema,
+    device: deviceSchema,
     path: z.string().min(1, 'must be a non-empty route/URL path string'),
     before: z
       .custom<(page: Page) => Promise<void> | void>((val) => typeof val === 'function', {
@@ -82,6 +89,7 @@ const captureShotSchema = z
 const captureRecipeSchema = z
   .object({
     platform: z.literal('web').optional(),
+    device: deviceSchema,
     role: z.string().min(1).optional(),
     timeout: z.number().finite().positive().optional(),
     maskColor: z.string().min(1).optional(),
@@ -523,6 +531,22 @@ function withDefaultTimeout(device: AndroidDevice, timeoutMs: number): AndroidDe
   };
 }
 
+function isPhoneShot(device: ShotDevice | undefined, phoneByDefault = false): boolean {
+  return device === undefined ? phoneByDefault : device === 'movil' || device === 'phone';
+}
+
+/** Web shots of a document with the screen their recipe asks for (undefined: the one of the manual). */
+export async function listWebShots(manualDir: string, locale: Locale = 'en'): Promise<Array<{ name: string; phone: boolean | undefined }>> {
+  return (await loadRecipes(manualDir, locale)).flatMap(({ recipe }) =>
+    isAndroidRecipe(recipe)
+      ? []
+      : recipe.shots.map((shot) => {
+          const device = shot.device ?? recipe.device;
+          return { name: shot.name, phone: device === undefined ? undefined : isPhoneShot(device) };
+        }),
+  );
+}
+
 export async function listRecipeShots(manualDir: string, locale: Locale = 'en'): Promise<string[]> {
   const recipes = await loadRecipes(manualDir, locale);
   const names: string[] = [];
@@ -552,8 +576,8 @@ export async function runRecapture(options: RecaptureOptions): Promise<Recapture
   const loadedRecipes = await loadRecipes(manualDir, locale);
   const onlyRegex = only ? globToRegExp(only) : null;
 
-  // Group filtered shots by platform and role id (undefined = unauthenticated).
-  const webShotsByRole = new Map<string | undefined, RunnableShot[]>();
+  // Group filtered shots by platform and role id (undefined = unauthenticated); web ones also by screen.
+  const webGroups = new Map<string, { roleId: string | undefined; phone: boolean; shots: RunnableShot[] }>();
   const androidShotsByRole = new Map<string | undefined, AndroidBatch[]>();
 
   for (const { recipe } of loadedRecipes) {
@@ -582,19 +606,21 @@ export async function runRecapture(options: RecaptureOptions): Promise<Recapture
       if (matchingShots.length === 0) {
         continue;
       }
-      const existing = webShotsByRole.get(recipe.role) ?? [];
-      existing.push(
-        ...matchingShots.map((shot) => ({ ...shot, timeout: recipe.timeout, maskColor: recipe.maskColor })),
-      );
-      webShotsByRole.set(recipe.role, existing);
+      for (const shot of matchingShots) {
+        const phone = isPhoneShot(shot.device ?? recipe.device, options.phone);
+        const key = JSON.stringify([recipe.role ?? null, phone]);
+        const group = webGroups.get(key) ?? { roleId: recipe.role, phone, shots: [] };
+        group.shots.push({ ...shot, timeout: recipe.timeout, maskColor: recipe.maskColor });
+        webGroups.set(key, group);
+      }
     }
   }
 
-  if (webShotsByRole.size === 0 && androidShotsByRole.size === 0) {
+  if (webGroups.size === 0 && androidShotsByRole.size === 0) {
     return { captured: [], failed: [] };
   }
 
-  if (webShotsByRole.size > 0 && !app.baseUrl) {
+  if (webGroups.size > 0 && !app.baseUrl) {
     throw new Error(getStrings(locale).cli.recaptureMissingBaseUrl());
   }
   if (androidShotsByRole.size > 0 && !app.android) {
@@ -650,7 +676,7 @@ export async function runRecapture(options: RecaptureOptions): Promise<Recapture
     }
   };
 
-  await validateRoles(webShotsByRole.keys(), 'web');
+  await validateRoles([...webGroups.values()].map((g) => g.roleId), 'web');
   await validateRoles(androidShotsByRole.keys(), 'android');
 
   const assetsDir = path.join(manualDir, 'assets');
@@ -659,21 +685,24 @@ export async function runRecapture(options: RecaptureOptions): Promise<Recapture
   const captured: string[] = [];
   const failed: Array<{ name: string; error: string }> = [];
 
-  if (webShotsByRole.size > 0 && app.baseUrl) {
+  if (webGroups.size > 0 && app.baseUrl) {
     const baseUrl = app.baseUrl;
     const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'handover-recapture-'));
-    const { chromium } = await import('playwright');
+    const { chromium, devices } = await import('playwright');
+    const { defaultBrowserType: _, ...phoneDevice } = devices[PHONE_DEVICE];
     const browser = await chromium.launch({ headless });
 
     try {
-      for (const [roleId, shots] of webShotsByRole.entries()) {
+      for (const { roleId, phone, shots } of webGroups.values()) {
+        // Desktop contexts stay as they were; the phone one adds touch, mobile layout, scale and user agent.
+        const screen = phone ? { ...phoneDevice, deviceScaleFactor: PHONE_SCALE } : { viewport: app.viewport };
         let session: RoleSession | undefined;
         const creds = roleId !== undefined ? roleCredentials.get(roleId) : undefined;
         let loginError: string | undefined;
 
         if (roleId !== undefined && creds) {
           const loginContext = await browser.newContext({
-            viewport: app.viewport,
+            ...screen,
             baseURL: baseUrl,
           });
           try {
@@ -688,7 +717,7 @@ export async function runRecapture(options: RecaptureOptions): Promise<Recapture
             await waitForNetworkIdleSafe(loginPage);
 
             const origin = new URL(baseUrl).origin;
-            const storagePath = path.join(tmpDir, `storage-${sanitizeFilenameSegment(roleId)}.json`);
+            const storagePath = path.join(tmpDir, `storage-${sanitizeFilenameSegment(roleId)}${phone ? '-phone' : ''}.json`);
             const state = await loginContext.storageState({ path: storagePath });
             let sessionStorageData: RoleSession['sessionStorage'] = null;
             try {
@@ -728,13 +757,13 @@ export async function runRecapture(options: RecaptureOptions): Promise<Recapture
 
         for (const shot of shots) {
           const context = await browser.newContext({
-            viewport: app.viewport,
+            ...screen,
             baseURL: baseUrl,
             storageState: session?.storageStatePath,
           });
           try {
             await addSessionInitScript(context, session);
-            await captureSingleShot(context, shot, baseUrl, app.viewport, assetsDir);
+            await captureSingleShot(context, shot, baseUrl, screen.viewport, assetsDir);
             captured.push(shot.name);
           } catch (err: unknown) {
             failed.push({ name: shot.name, error: formatError(err) });

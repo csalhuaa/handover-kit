@@ -71,6 +71,8 @@ export default {
       mask: ['.dato-sensible'],
       // Opcional: captura de página completa (por defecto: false)
       // fullPage: false,
+      // Opcional: 'movil' emula un teléfono; 'computadora' usa app.viewport. Sin decirlo vale la vista del manual.
+      // device: 'movil',
     },
   ],
 };
@@ -234,6 +236,27 @@ ${references.block}
 `;
 }
 
+/** Login and example recipes of a user manual (only the plain one gets them from `scaffoldPackage`). */
+function manualCaptureFiles(capturesDir: string): Array<{ target: string; content: string }> {
+  return [
+    { target: path.join(capturesDir, '_login.capture.mjs'), content: EXAMPLE_LOGIN_RECIPE },
+    { target: path.join(capturesDir, 'ejemplo.capture.mjs.example'), content: EXAMPLE_CAPTURE_RECIPE },
+    { target: path.join(capturesDir, 'static.txt'), content: EXAMPLE_STATIC_TXT },
+  ];
+}
+
+/** Puts a manual's own title on the cover line of its `manual.md`, when that line still is `previous`. */
+export function setCoverTitle(docDir: string, previous: string, title: string): boolean {
+  const file = path.join(docDir, 'manual.md');
+  if (previous === title || !fs.existsSync(file)) return false;
+  const text = fs.readFileSync(file, 'utf8');
+  const first = /^# (.*?)(\r?)$/m.exec(text);
+  // The template capitalizes differently from the catalog («Manual de Usuario»).
+  if (!first || first[1].trim().toLowerCase() !== previous.toLowerCase()) return false;
+  fs.writeFileSync(file, text.slice(0, first.index) + `# ${title}${first[2]}` + text.slice(first.index + first[0].length), 'utf8');
+  return true;
+}
+
 /** The manifest, .gitignore and (unless `userManual` is false) the user manual with its example capture recipes. */
 export function scaffoldPackage(options: {
   configDir: string;
@@ -256,9 +279,7 @@ export function scaffoldPackage(options: {
     const templateContent = fs.readFileSync(resolveTemplateManualPath(options.templatePath), 'utf8');
     manualFiles.push(
       { target: path.join(manualDir, 'manual.md'), content: templateContent },
-      { target: path.join(capturesDir, '_login.capture.mjs'), content: EXAMPLE_LOGIN_RECIPE },
-      { target: path.join(capturesDir, 'ejemplo.capture.mjs.example'), content: EXAMPLE_CAPTURE_RECIPE },
-      { target: path.join(capturesDir, 'static.txt'), content: EXAMPLE_STATIC_TXT },
+      ...manualCaptureFiles(capturesDir),
     );
   }
 
@@ -318,7 +339,19 @@ export function scaffoldDocument(options: {
     templateDir = templateDirsFor(type).find((t) => t.variant === target)!.dir;
   }
   if (fs.existsSync(templateDir) && fs.statSync(templateDir).isDirectory()) {
-    return copyDirNoOverwrite(templateDir, docDir, cli, io);
+    const counts = copyDirNoOverwrite(templateDir, docDir, cli, io);
+    // An additional user manual captures its own screens, like the plain one.
+    if (type === 'manual-usuario' && key !== type) {
+      const capturesDir = path.join(docDir, 'captures');
+      fs.mkdirSync(capturesDir, { recursive: true });
+      for (const item of manualCaptureFiles(capturesDir)) {
+        if (fs.existsSync(item.target)) continue;
+        fs.writeFileSync(item.target, item.content, 'utf8');
+        io.log(cli.initCreated(item.target));
+        counts.created++;
+      }
+    }
+    return counts;
   }
 
   io.warn(cli.newNoTemplateNotice(key));

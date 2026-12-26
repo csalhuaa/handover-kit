@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { CheckResult } from '../../check.js';
+import { documentKind } from '../../manifest.js';
 import { loadDependenciesData } from '../../dependencies.js';
 import { listDiagramSourcesInDir } from '../../diagrams/index.js';
 import { FINDINGS_FILENAME, loadFindings } from '../../findings.js';
@@ -15,7 +16,7 @@ import { builtDocumentFiles } from './asset.js';
 import { formField } from './delivery.js';
 
 const documentContent = (doc: ResolvedDocument): FolioInfo['content'] =>
-  looksLikeTemplate(doc.dir, doc.custom ? 'personalizado' : doc.type) ? 'template' : 'written';
+  looksLikeTemplate(doc.dir, documentKind(doc)) ? 'template' : 'written';
 
 /** Length of each markdown file, in reading order. */
 function documentSources(doc: ResolvedDocument): FolioInfo['sources'] {

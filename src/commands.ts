@@ -45,12 +45,13 @@ import { readGitInfo } from './git.js';
 import { findGuideTopic, formatGuideList, listGuideTopics } from './guide.js';
 import { runSync as runSyncExtractors, SYNC_EXTRACTORS, type SyncDeps } from './sync.js';
 import { defaultDoctorProbes, formatDoctorReport, runDoctorChecks, type DoctorProbes } from './doctor.js';
-import { canUseVariant, DEPLOYMENT_VARIANTS, looksLikeTemplate, scaffoldDocument, scaffoldPackage, type DeploymentVariant } from './scaffold.js';
+import { canUseVariant, DEPLOYMENT_VARIANTS, looksLikeTemplate, scaffoldDocument, scaffoldPackage, setCoverTitle, type DeploymentVariant } from './scaffold.js';
 import { createPackage, setupRepoDir } from './ui/api/setup.js';
 import { findLive, logFailure, packageKey, removeRecord, sessionUrl, startDetached, stopSession, writeRecord } from './ui/session.js';
 import { DEFAULT_DIR, defaultPackageDir } from './package-dir.js';
 export { defaultPackageDir };
 import { buildInitManifest, detectDeploymentVariant, detectRepoFacts, type GitProbe } from './init-detect.js';
+import { viewChange } from './manual-view.js';
 import {
   addDocumentToManifest,
   setDocumentIncluded,
@@ -60,7 +61,14 @@ import {
   CUSTOM_DOCUMENT_TYPE,
   customDocumentProblems,
   type DocumentEntry,
+  DOCUMENT_CATALOG,
   DOCUMENT_TYPES,
+  documentKind,
+  isManualView,
+  isUserManual,
+  MANUAL_VIEWS,
+  setManualFields,
+  type ManualView,
   getDocumentOutputFilename,
   isDocumentType,
   LEGACY_CONFIG_FILENAME,
@@ -227,17 +235,21 @@ function parseNewArgs(
   code?: string;
   chapterPageBreak?: boolean;
   variant?: string;
+  view?: string;
+  application?: string;
 } {
   const cli = getStrings(locale).cli;
   let dir = defaultPackageDir();
   let type: string | undefined;
   let help = false;
-  const custom: { id?: string; title?: string; code?: string; chapterPageBreak?: boolean } = {};
+  const custom: { id?: string; title?: string; code?: string; view?: string; application?: string; chapterPageBreak?: boolean } = {};
   let variant: string | undefined;
-  const customFlags: Record<string, 'id' | 'title' | 'code' | 'chapterPageBreak'> = {
+  const customFlags: Record<string, 'id' | 'title' | 'code' | 'view' | 'application' | 'chapterPageBreak'> = {
     '--id': 'id',
     '--title': 'title',
     '--code': 'code',
+    '--view': 'view',
+    '--app': 'application',
     '--chapter-page-break': 'chapterPageBreak',
   };
 
@@ -715,7 +727,8 @@ function takeDocs(args: string[], locale: Locale): { rest: string[]; docs?: (typ
 
 export async function runInit(args: string[], deps: CliDeps = {}): Promise<number> {
   const io = deps.io ?? DEFAULT_IO;
-  const { rest, docs } = takeDocs(args, 'es');
+  const { rest: afterDocs, docs } = takeDocs(args, 'es');
+  const { rest, view } = takeView(afterDocs, 'es');
   const { dir, help } = parseDirOnlyArgs('init', rest, 'es');
   if (help) {
     io.log(getStrings('es').cli.usage);
@@ -725,6 +738,8 @@ export async function runInit(args: string[], deps: CliDeps = {}): Promise<numbe
   const configDir = path.resolve(dir);
   const locale = detectLocaleFromDir(configDir);
   const cli = getStrings(locale).cli;
+
+  if (view && docs && !docs.includes('manual-usuario')) throw new Error(cli.viewOnlyManual);
 
   let created: number;
   let skipped: number;
@@ -751,6 +766,10 @@ export async function runInit(args: string[], deps: CliDeps = {}): Promise<numbe
       locale,
       io,
     }));
+  }
+
+  if (view && setManualFields(path.join(configDir, MANIFEST_FILENAME), 'manual-usuario', { view }) === 'unknown') {
+    throw new Error(cli.manualNotFoundKey('manual-usuario', []));
   }
 
   io.log(cli.initDone(created, skipped));
@@ -783,7 +802,7 @@ export async function runDoctor(args: string[], deps: CliDeps = {}): Promise<num
 
 export async function runNew(args: string[], deps: CliDeps = {}): Promise<number> {
   const io = deps.io ?? DEFAULT_IO;
-  const { type, dir, help, variant, ...customFields } = parseNewArgs(args, 'es');
+  const { type, dir, help, variant, view: rawView, application, ...customFields } = parseNewArgs(args, 'es');
   if (help) {
     io.log(getStrings('es').cli.usage);
     return 0;
@@ -803,8 +822,20 @@ export async function runNew(args: string[], deps: CliDeps = {}): Promise<number
     io.error(cli.invalidDocType(type, [...DOCUMENT_TYPES, CUSTOM_DOCUMENT_TYPE]));
     return 1;
   }
+  const isManual = type === 'manual-usuario';
+  if (!isManual && (rawView !== undefined || application !== undefined)) {
+    io.error(cli.viewOnlyManual);
+    return 1;
+  }
+  const view = parseView(rawView, locale);
+  // An id or a code asks for another user manual, identified like a custom document.
+  const isExtraManual = isManual && (customFields.id !== undefined || customFields.code !== undefined);
+  // What `--view`, `--app` and `--title` set on the plain manual, new or already there.
+  const plainFields = isManual && !isExtraManual && (view || application || customFields.title)
+    ? { view, application, title: customFields.title }
+    : null;
 
-  if (isCustom) {
+  if (isCustom || isExtraManual) {
     const problems = customDocumentProblems(locale, customFields);
     if (problems.length > 0) {
       io.error(cli.newCustomProblems(problems));
@@ -820,14 +851,14 @@ export async function runNew(args: string[], deps: CliDeps = {}): Promise<number
 
   const pkgCli = getStrings(pkg.config.locale).cli;
   // Folder / variable key: the built-in type, or the id of a custom document.
-  const key = isCustom ? customFields.id! : type;
+  const key = isCustom || isExtraManual ? customFields.id! : type;
   // A document that was left out comes back as it was.
   if (pkg.excluded.some((d) => d.type === key)) {
     setDocumentIncluded(pkg.configPath, key, true);
     io.log(pkgCli.documentIncluded(key));
-    return 0;
+    return plainFields ? applyManualFields(configDir, key, plainFields, io) : 0;
   }
-  if (isCustom) {
+  if (isCustom || isExtraManual) {
     if (pkg.documents.some((d) => d.type === key)) {
       io.error(pkgCli.newCustomIdExists(key));
       return 1;
@@ -870,9 +901,13 @@ export async function runNew(args: string[], deps: CliDeps = {}): Promise<number
       : {}),
   });
 
+  if (isExtraManual) {
+    setCoverTitle(path.join(configDir, 'documents', key), DOCUMENT_CATALOG['manual-usuario'].titles.es, customFields.title!);
+  }
+
   const added = addDocumentToManifest(pkg.configPath, {
     type: type as DocumentEntry['type'],
-    ...(isCustom
+    ...(isCustom || isExtraManual
       ? {
           id: key,
           title: customFields.title,
@@ -880,6 +915,7 @@ export async function runNew(args: string[], deps: CliDeps = {}): Promise<number
           ...(customFields.chapterPageBreak === false ? { chapterPageBreak: false } : {}),
         }
       : {}),
+    ...(isExtraManual ? { view: view === 'computer' ? undefined : view, application } : {}),
     version: '1.0',
     status: 'draft',
   });
@@ -890,7 +926,85 @@ export async function runNew(args: string[], deps: CliDeps = {}): Promise<number
   }
 
   io.log(pkgCli.newDone(key, created, skipped));
+  return plainFields ? applyManualFields(configDir, key, plainFields, io) : 0;
+}
+
+/** The view named by the person, or an error that lists the valid ones. */
+function parseView(value: string | undefined, locale: Locale): ManualView | undefined {
+  if (value === undefined) return undefined;
+  if (!isManualView(value)) throw new Error(getStrings(locale).cli.viewInvalid(value, [...MANUAL_VIEWS]));
+  return value;
+}
+
+/** Takes `--view v` out of the arguments of `init`. */
+function takeView(args: string[], locale: Locale): { rest: string[]; view?: ManualView } {
+  const rest: string[] = [];
+  let raw: string | undefined;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === '--view') {
+      const next = args[++i];
+      if (!next || next.startsWith('--')) throw new Error(getStrings(locale).cli.optionRequiresArg('--view'));
+      raw = next;
+    } else if (arg.startsWith('--view=')) {
+      raw = arg.slice('--view='.length);
+    } else {
+      rest.push(arg);
+    }
+  }
+  return { rest, view: parseView(raw, locale) };
+}
+
+/** Writes view, title or application of a user manual and says which screenshots the new view asks for. */
+async function applyManualFields(
+  configDir: string,
+  key: string,
+  fields: { view?: ManualView; title?: string; application?: string },
+  io: CliIo,
+): Promise<number> {
+  const pkg = loadPackage(configDir);
+  const cli = getStrings(pkg.config.locale).cli;
+  const manuals = [...pkg.documents, ...pkg.excluded].filter(isUserManual);
+  const doc = manuals.find((d) => d.type === key);
+  if (!doc || pkg.mode !== 'manifest') {
+    io.error(cli.manualNotFoundKey(key, manuals.map((d) => d.type)));
+    return 1;
+  }
+  const change = fields.view ? await viewChange(doc.dir, doc.view ?? 'computer', fields.view, pkg.config.locale) : null;
+  if (setManualFields(pkg.configPath, key, fields) === 'unknown') {
+    io.error(cli.manualNotFoundKey(key, manuals.map((d) => d.type)));
+    return 1;
+  }
+  if (fields.title) setCoverTitle(doc.dir, doc.title, fields.title);
+  io.log(cli.manualUpdated(key));
+  if (change) io.log(change.message);
   return 0;
+}
+
+/** `handover manual <id> [--view v] [--title t] [--app a]`. */
+export async function runManual(args: string[], deps: CliDeps = {}): Promise<number> {
+  const io = deps.io ?? DEFAULT_IO;
+  const flags: Record<string, 'view' | 'title' | 'application' | 'dir'> = { '--view': 'view', '--title': 'title', '--app': 'application', '--dir': 'dir' };
+  const values: { view?: string; title?: string; application?: string; dir?: string } = {};
+  const names: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const eq = args[i].indexOf('=');
+    const flag = args[i].startsWith('--') && eq >= 0 ? args[i].slice(0, eq) : args[i];
+    if (flag in flags) {
+      const value = eq >= 0 ? args[i].slice(eq + 1) : args[++i];
+      if (!value || value.startsWith('--')) throw new Error(getStrings('es').cli.optionRequiresArg(flag));
+      values[flags[flag]] = value;
+    } else names.push(args[i]);
+  }
+  const [key, ...extra] = names;
+  const { dir = defaultPackageDir(), title, application } = values;
+  if (!key || extra.length > 0 || key.startsWith('-') || (!values.view && !title && !application)) {
+    io.error(getStrings('es').cli.usage);
+    return 1;
+  }
+  const configDir = path.resolve(dir);
+  const view = parseView(values.view, detectLocaleFromDir(configDir));
+  return applyManualFields(configDir, key, { view, title, application }, io);
 }
 
 /** Why a command cannot work on a document: it is not listed, or it was left out of the delivery. */
@@ -1199,7 +1313,7 @@ export async function runLint(args: string[], deps: CliDeps = {}): Promise<numbe
       docRelDir: doc.relDir,
       sourceMap: source.sourceMap,
       configRelFile: pkg.configFile,
-      docType: doc.type,
+      docType: documentKind(doc),
     });
 
     const errors = [...varIssues, ...blockIssues, ...result.errors];
@@ -1305,7 +1419,7 @@ export async function runBuild(args: string[], deps: CliDeps = {}): Promise<numb
       docRelDir: doc.relDir,
       sourceMap: source.sourceMap,
       configRelFile: pkg.configFile,
-      docType: doc.type,
+      docType: documentKind(doc),
     });
 
     if (lintResult.errors.length > 0) {
@@ -1594,6 +1708,7 @@ export async function runRecaptureCommand(args: string[], deps: CliDeps = {}): P
     role,
     headless: !headed,
     locale: pkg.config.locale,
+    ...(pkg.documents.find((d) => d.dir === docDir)?.view === 'phone' ? { phone: true } : {}),
   });
 
   if (result.captured.length === 0 && result.failed.length === 0) {
@@ -1651,7 +1766,7 @@ export async function runStatus(args: string[], deps: CliDeps = {}): Promise<num
       docRelDir: doc.relDir,
       sourceMap: source.sourceMap,
       configRelFile: pkg.configFile,
-      docType: doc.type,
+      docType: documentKind(doc),
     });
 
     const chapters = analyzeMandatoryChapters(parsed, pkg.config);
@@ -1840,10 +1955,10 @@ export async function runStatus(args: string[], deps: CliDeps = {}): Promise<num
       docRelDir: doc.relDir,
       sourceMap: source.sourceMap,
       configRelFile: pkg.configFile,
-      docType: doc.type,
+      docType: documentKind(doc),
     });
 
-    if (doc.type === 'manual-usuario') {
+    if (isUserManual(doc)) {
       const chapters = analyzeMandatoryChapters(parsed, pkg.config);
       io.log(`  ${cli.statusChapters(chapters.present.length, chapters.required.length, parsed.counts.chapters)}`);
     }
@@ -2508,7 +2623,7 @@ export async function runCheck(args: string[], deps: CliDeps = {}): Promise<numb
   // A document nobody has written says so in one line instead of listing every placeholder of its template.
   const unwritten = new Map(
     pkg.documents
-      .filter((d) => looksLikeTemplate(d.dir, d.custom ? 'personalizado' : d.type))
+      .filter((d) => looksLikeTemplate(d.dir, documentKind(d)))
       .map((d) => [d.type as string, d.relDir]),
   );
   const isHole = (i: CheckIssue) => i.code === 'template-placeholder' && i.level === 'warning' && unwritten.has(i.area);
@@ -3025,6 +3140,8 @@ export async function runCli(argv: string[], deps: CliDeps = {}): Promise<number
         return await runDoctor(rest, deps);
       case 'new':
         return await runNew(rest, deps);
+      case 'manual':
+        return await runManual(rest, deps);
       case 'exclude':
       case 'include':
         return await runInclusion(command, rest, deps);
