@@ -4,6 +4,8 @@ description: Screenshot recipes for handover recapture - web and Android syntax 
 
 # Capture recipes (handover recapture)
 
+Before taking a screenshot, look for an existing one in the package and reuse it. A figure of any document can point at another document's screenshot (`../manual-usuario/assets/login.png`): nothing is copied, the recipe stays with its owner, and recapturing it once marks every document that shows it as stale.
+
 **Write the recipe right away** in `captures/<area>.capture.mjs`, then check it with `handover recapture --only <nombre>`. A screenshot whose recipe does not reproduce it is not finished. Shape (see `captures/ejemplo.capture.mjs.example`):
 
 ```js
@@ -20,6 +22,7 @@ export default {
 };
 ```
 
+- `mark: '<locator>'` records where to press (for visual flows); nothing is drawn on the screenshot.
 - `clip` only accepts `{ locator, padding? }`. It never takes coordinates or a plain string.
 - `timeout` (ms) on a shot or recipe raises the wait for slow screens; `maskColor` sets the color of the `mask` boxes.
 - **SPAs without routes:** use `path: '/'` and navigate inside `before` with shared helpers in `captures/_app.mjs` (`irA`, `abrir`…). Files in `captures/` not ending in `.capture.mjs` are helpers, not recipes, and recipes can import them. Iterate on one recipe with `handover recapture --only <nombre>`.

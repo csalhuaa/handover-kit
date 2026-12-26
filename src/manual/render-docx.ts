@@ -155,6 +155,8 @@ export interface RenderDocxOptions {
   configDir: string;
   /** Insert a page break before each `##` chapter (except the first). Defaults to true. */
   chapterPageBreak?: boolean;
+  /** Landscape A4 pages, whatever the reference document says (flows use their wide image). */
+  landscape?: boolean;
 }
 
 const MAX_BOOKMARK_LEN = 40;
@@ -191,7 +193,7 @@ export function findMissingImages(options: RenderDocxOptions): MissingImage[] {
   for (const block of manual.blocks) {
     if (block.type === 'figure') {
       for (const img of block.images) {
-        const resolved = resolveFigureImagePath(manualDir, img.path);
+        const resolved = resolveFigureImagePath(manualDir, img.path, options.landscape ? 'wide' : 'portrait');
         if (!fs.existsSync(resolved)) {
           missing.push({
             path: img.path,
@@ -505,6 +507,20 @@ function defaultPageProps(): ParsedPageProps {
   };
 }
 
+/** Same paper and margins, turned. `docx` itself swaps width and height for landscape. */
+function toLandscape(page: ParsedPageProps): ParsedPageProps {
+  if (page.size.orientation === PageOrientation.LANDSCAPE) return page;
+  const width = Number(page.size.width);
+  const height = Number(page.size.height);
+  const [short, long] = width < height ? [width, height] : [height, width];
+  const margins = Number(page.margin.left) + Number(page.margin.right);
+  return {
+    size: { width: short, height: long, orientation: PageOrientation.LANDSCAPE },
+    margin: page.margin,
+    usableWidthCm: (long - margins) / cmToTwips(1),
+  };
+}
+
 function parseReferencePageProps(documentXml: string): ParsedPageProps {
   const base = defaultPageProps();
   const sectMatches = [...documentXml.matchAll(/<w:sectPr\b[\s\S]*?<\/w:sectPr>/g)];
@@ -739,6 +755,18 @@ function computeFigureSizeCm(
   return { widthCm, heightCm };
 }
 
+/** A flow image fills the text width; its height is limited so that heading and caption share its page. */
+function computeFlowSizeCm(w: number, h: number, usableWidthCm: number): { widthCm: number; heightCm: number } {
+  let widthCm = usableWidthCm - 0.5;
+  let heightCm = (widthCm * h) / w;
+  const maxHeightCm = usableWidthCm > 20 ? 13.4 : 21;
+  if (heightCm > maxHeightCm) {
+    widthCm = (widthCm * maxHeightCm) / heightCm;
+    heightCm = maxHeightCm;
+  }
+  return { widthCm, heightCm };
+}
+
 function computeRowSlotSizeCm(
   w: number,
   h: number,
@@ -779,7 +807,9 @@ function computeCompositeSlotSizeCm(
 const COVER_LONG_TITLE = 34;
 
 /** Cover of the kit when there is no corporate template: left aligned, title over a rule, control data at the foot. */
-function buildOwnCover(manual: ParsedManual, config: HandoverConfig, configDir: string, primaryHex: string): FileChild[] {
+function buildOwnCover(manual: ParsedManual, config: HandoverConfig, configDir: string, primaryHex: string, landscape = false): FileChild[] {
+  // A landscape page is shorter: less air, so that the cover stays on one page.
+  const [titleGapCm, metaGapCm] = landscape ? [2.5, 1.5] : [6, 5];
   const children: FileChild[] = [];
   const logoPath = config.brand.logo ? path.resolve(configDir, config.brand.logo) : undefined;
   let logoHeightCm = 0;
@@ -797,7 +827,7 @@ function buildOwnCover(manual: ParsedManual, config: HandoverConfig, configDir: 
       children: [new TextRun({ text: config.organization, bold: true, size: ptToHalfPt(12), color: DARK_HEX })],
     }),
     new Paragraph({
-      spacing: { before: cmToTwips(Math.max(3, 6 - logoHeightCm)), after: ptToTwips(6), line: 240, lineRule: LineRuleType.AUTO },
+      spacing: { before: cmToTwips(Math.max(titleGapCm / 2, titleGapCm - logoHeightCm)), after: ptToTwips(6), line: 240, lineRule: LineRuleType.AUTO },
       children: [
         new TextRun({
           text: manual.cover.title,
@@ -808,7 +838,7 @@ function buildOwnCover(manual: ParsedManual, config: HandoverConfig, configDir: 
       ],
     }),
     new Paragraph({
-      spacing: { after: cmToTwips(5) },
+      spacing: { after: cmToTwips(metaGapCm) },
       border: { bottom: { style: BorderStyle.SINGLE, size: 24, color: primaryHex, space: 14 } },
       children: [new TextRun({ text: manual.cover.subtitle ?? '', size: ptToHalfPt(18), color: DARK_HEX })],
     }),
@@ -853,8 +883,9 @@ function buildCoverChildren(
   configDir: string,
   primaryHex: string,
   reference?: LoadedReferenceDoc,
+  landscape = false,
 ): FileChild[] {
-  if (!reference) return buildOwnCover(manual, config, configDir, primaryHex);
+  if (!reference) return buildOwnCover(manual, config, configDir, primaryHex, landscape);
   const children: FileChild[] = [];
 
   for (let k = 0; k < 3; k++) {
@@ -1419,7 +1450,9 @@ export async function renderDocx(options: RenderDocxOptions): Promise<Buffer> {
     ? loadReferenceDoc(config.brand.referenceDoc, configDir, config.locale)
     : undefined;
 
-  const resolvedPage = reference ? reference.pageProps : defaultPageProps();
+  const basePage = reference ? reference.pageProps : defaultPageProps();
+  const resolvedPage = options.landscape ? toLandscape(basePage) : basePage;
+  const variant = options.landscape ? ('wide' as const) : ('portrait' as const);
   const pageProps = {
     size: resolvedPage.size,
     margin: resolvedPage.margin,
@@ -1440,7 +1473,7 @@ export async function renderDocx(options: RenderDocxOptions): Promise<Buffer> {
       : undefined,
   );
 
-  const coverChildren = buildCoverChildren(manual, config, configDir, primaryHex, reference);
+  const coverChildren = buildCoverChildren(manual, config, configDir, primaryHex, reference, options.landscape);
   const bodyChildren: FileChild[] = [];
 
   // A long front matter is set tighter, so that its last line or two do not take a page of their own.
@@ -1608,7 +1641,7 @@ export async function renderDocx(options: RenderDocxOptions): Promise<Buffer> {
           const noBorder = { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' };
           const cells = row.map((fig) => {
             const imgRun = createImageRun(
-              resolveFigureImagePath(manualDir, fig.images[0].path),
+              resolveFigureImagePath(manualDir, fig.images[0].path, variant),
               (w, h) => computeRowSlotSizeCm(w, h, row.length, usableWidthCm),
               { crop: fig.images[0].crop, altDescription: fig.caption },
             );
@@ -1653,11 +1686,13 @@ export async function renderDocx(options: RenderDocxOptions): Promise<Buffer> {
           if (idx > 0) {
             imageChildren.push(new TextRun({ text: '  ' }));
           }
-          const imgPath = resolveFigureImagePath(manualDir, img.path);
+          const imgPath = resolveFigureImagePath(manualDir, img.path, variant);
           const imgRun = createImageRun(
             imgPath,
             count > 1
               ? (w, h) => computeCompositeSlotSizeCm(w, h, count, usableWidthCm)
+              : img.path.toLowerCase().endsWith('.flujo.yaml')
+              ? (w, h) => computeFlowSizeCm(w, h, usableWidthCm)
               : (w, h) => computeFigureSizeCm(w, h, usableWidthCm),
             {
               crop: img.crop,

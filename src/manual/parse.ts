@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { diagramPngPath, isDiagramSource } from '../diagrams/paths.js';
+import { diagramPngPath, isDiagramSource, type FlowVariant } from '../diagrams/paths.js';
 import { parseCalloutKeyword, type CalloutKind } from '../i18n.js';
 
 export type InlineNode =
@@ -76,6 +76,8 @@ export type BlockNode =
       captionLine?: number;
       headers: TableCellNode[];
       rows: TableCellNode[][];
+      /** Flow file whose steps this table lists (`[[FLUJO]]`). */
+      flow?: string;
       /** 1-based source line number for each body row (undefined for generated data-block tables). */
       rowLines?: number[];
       rowHeightCm?: number;
@@ -373,9 +375,9 @@ function parseFigureImages(
 }
 
 /** Resolves the file embedded for a figure; diagram sources (.mmd/.drawio) resolve to their rendered PNG. */
-export function resolveFigureImagePath(manualDir: string, imagePath: string): string {
+export function resolveFigureImagePath(manualDir: string, imagePath: string, variant: FlowVariant = 'portrait'): string {
   const source = resolveFigureSourcePath(manualDir, imagePath);
-  return isDiagramSource(source) ? diagramPngPath(source) : source;
+  return isDiagramSource(source) ? diagramPngPath(source, variant) : source;
 }
 
 /** Resolves the file written in the Markdown (the diagram source itself, not its PNG). */

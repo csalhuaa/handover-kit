@@ -189,7 +189,7 @@ export const PART_DOCUMENTS: Record<PlanPart, string[]> = {
   temporary: ['manual-despliegue', 'pruebas-aceptacion', 'acta-entrega'],
   handover: ['acta-entrega', 'manual-despliegue'],
   accounts: ['manual-despliegue', 'acta-entrega'],
-  support: ['acta-entrega', 'manual-usuario', 'guias-rapidas'],
+  support: ['acta-entrega', 'manual-usuario', 'guias-rapidas', 'guia-visual'],
   acceptance: ['pruebas-aceptacion'],
 };
 

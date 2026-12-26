@@ -553,6 +553,45 @@ export function processAndroidScreenshot(
   return PNG.sync.write(png);
 }
 
+/** Box of `mark` in percent of the image that `crop` leaves. */
+export function androidMark(
+  pngBuffer: Buffer,
+  mark: AndroidMaskEntry,
+  crop: AndroidShotCrop | undefined,
+  nodes: UiNode[],
+): { x: number; y: number; width: number; height: number } {
+  const png = PNG.sync.read(pngBuffer);
+  let target: AndroidCropRect;
+  if (typeof mark !== 'string') target = mark;
+  else {
+    const bounds = parseBounds(mark) ?? findUiNode(nodes, mark)?.bounds;
+    if (!bounds) throw new Error(`Mark target "${mark}" was not found in the current Android UI dump.`);
+    target = boundsToRect(bounds);
+  }
+  let area: AndroidCropRect = { x: 0, y: 0, width: png.width, height: png.height };
+  if (crop) {
+    let raw: AndroidCropRect;
+    if ('text' in crop) {
+      const node = findUiNode(nodes, crop.text);
+      if (!node) throw new Error(`Crop target "${crop.text}" was not found in the current Android UI dump.`);
+      raw = boundsToRect(crop.container ? tapBounds(node) : node.bounds, crop.padding ?? 0);
+    } else raw = crop;
+    area = clampRect(raw, png.width, png.height) ?? area;
+  }
+  const inside = clampRect(target, area.x + area.width, area.y + area.height);
+  const x1 = inside ? Math.max(inside.x, area.x) : 0;
+  const y1 = inside ? Math.max(inside.y, area.y) : 0;
+  const w = inside ? inside.x + inside.width - x1 : 0;
+  const h = inside ? inside.y + inside.height - y1 : 0;
+  if (w < 1 || h < 1) throw new Error('The marked place is outside the captured area.');
+  return {
+    x: ((x1 - area.x) / area.width) * 100,
+    y: ((y1 - area.y) / area.height) * 100,
+    width: (w / area.width) * 100,
+    height: (h / area.height) * 100,
+  };
+}
+
 export interface AndroidSession {
   device: AndroidDevice;
   /** Checks the device and wakes/unlocks the screen, without touching demo mode or ports. */

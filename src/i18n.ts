@@ -22,6 +22,9 @@ export interface LintStrings {
     invalidConfig: (details: string) => string;
     missingImage: (imgPath: string) => string;
   diagramTooDense: (file: string, kind: 'flowchart' | 'er', count: number, max: number) => string;
+  flowWithoutText: (file: string) => string;
+  imageOutsidePackage: (file: string) => string;
+  flowMarkOutdated: (capture: string) => string;
     missingLogo: (logoPath: string, configFile?: string) => string;
     tableMissingCaption: () => string;
     procedureMissingBlocks: (heading: string, missing: string[]) => string;
@@ -395,6 +398,7 @@ export interface CheckStrings {
   blockerFindingOpen: (id: string, title: string) => string;
   planUndecided: (part: string, documents: string[]) => string;
   deliveryUndecided: (name: string, key: string) => string;
+  copyOutdated: (document: string, copies: string) => string;
   findingNotCited: (id: string, document: string) => string;
   agreementPending: (undecided: number, undated: number, documents: string) => string;
   deliveryMissing: (data: number, documents: number) => string;
@@ -424,6 +428,7 @@ export interface CheckStrings {
 }
 
 export interface CliStrings {
+  flowImages: (count: number, dir: string) => string;
   errorsHeading: string;
   warningsHeading: string;
   refsHeading: string;
@@ -1315,6 +1320,7 @@ const STRINGS: Record<Locale, I18nStrings> = {
         `La tabla de manejo acordado del acta no dice qué se hará con ${ids.join(', ')}, que sigue(n) abierto(s) en findings.yaml. Añada su manejo, responsable y plazo.`,
       planUndecided: (part, documents) => `Sin decidir: ${part}. Se imprime como pregunta en ${documents.join(', ')}. Decídelo en «Decisiones» de handover ui (delivery.plan en handover.yaml).`,
       deliveryUndecided: (name, key) => `Falta decidir ${name} (delivery.${key}): un documento lo cita y no está escrito ni marcado como «No aplica».`,
+      copyOutdated: (document, copies) => `«${document}» tiene una copia desactualizada de capturas de otro documento (${copies}). Apunte la figura al original y borre la copia.`,
       findingNotCited: (id, document) => `El hallazgo ${id} dice que afecta a «${document}», y ese documento no lo cita.`,
       agreementPending: (undecided, undated, documents) => `Hallazgos abiertos sin manejo acordado: ${undecided}; decididos sin fecha prevista: ${undated}. Se imprime como pregunta en ${documents}. Decídalo en «Hallazgos» de handover ui.`,
       deliveryMissing: (data, documents) => `${data} datos de la entrega sin completar, citados en ${documents} ${documents === 1 ? 'documento' : 'documentos'}. Complételos en handover.yaml o en «Datos de la entrega» (use --verbose para verlos).`,
@@ -1438,6 +1444,11 @@ const STRINGS: Record<Locale, I18nStrings> = {
           `Imagen referenciada no existe: "${imgPath}". Verifique la ruta o ejecute "handover recapture".`,
         diagramTooDense: (file, kind, count, max) =>
           `El diagrama ${file} tiene ${count} ${kind === 'er' ? 'entidades' : 'nodos'} (máximo recomendado ${max}): no se lee en A4 vertical. Divídalo en varios diagramas (apunte a 5 o 6 nodos, nunca más de ${max}).`,
+        flowWithoutText: (file) =>
+          `El flujo ${file} no tiene sus pasos en texto en el mismo apartado: agregue "[[FLUJO ${file}]]" o el procedimiento con esos pasos.`,
+        imageOutsidePackage: (file) => `La imagen «${file}» está fuera del paquete de entrega. Cópiela a assets/ o use la de otro documento del paquete.`,
+        flowMarkOutdated: (capture) =>
+          `La marca de "${capture}" corresponde a otra imagen y no se dibuja: vuelva a capturarla con "handover recapture".`,
         missingLogo: (logoPath, configFile = 'handover.config.yaml') =>
           `El logo configurado no existe: "${logoPath}". Verifique brand.logo en ${configFile}.`,
         tableMissingCaption: () =>
@@ -1534,7 +1545,7 @@ const STRINGS: Record<Locale, I18nStrings> = {
       buildFailed: (count) => `Compilación abortada: ${count} diagrama(s) sin imagen.`,
       rendered: (name) => `generado  ${name}`,
       cached: (name) => `vigente   ${name}`,
-      noDiagrams: 'No hay diagramas (.mmd/.drawio) en el paquete.',
+      noDiagrams: 'No hay diagramas (.mmd/.drawio/.flujo.yaml) en el paquete.',
       orphaned: (paths) =>
         `Diagramas ER huérfanos (ya no se generan y ningún documento los usa): ${paths.join(', ')}. Elimínelos o ejecute "handover diagrams --prune".`,
       pruned: (count) => `Eliminados ${count} diagrama(s) huérfano(s) (fuente, PNG y sidecar).`,
@@ -1781,6 +1792,7 @@ const STRINGS: Record<Locale, I18nStrings> = {
         `El documento "${type}" no está listado en handover.yaml. Disponibles: ${available.join(', ') || '(ninguno)'}.`,
       invalidDocType: (type, valid) =>
         `Tipo de documento desconocido: "${type}". Tipos válidos: ${valid.join(', ')}.`,
+      flowImages: (count, dir) => `Imágenes sueltas: ${count} en ${dir}`,
       buildSkipped: (file) => `Sin cambios: ${file} (use --force para compilarlo igual).`,
       buildSuccess: (outPath, { chapters, figures, tables, callouts }) =>
         `Generado ${outPath} (${chapters} capítulos, ${figures} figuras, ${tables} tablas, ${callouts} avisos)`,
@@ -1963,7 +1975,7 @@ Comandos:
   lint [<tipo>] [--dir docs/handover] [--refs] [--verbose]  Valida documento(s), variables, imágenes y estructura
   build [<tipo>] [--all [--force]] [--dir docs/handover] [--out <ruta>] [--no-pdf]
                                                             Compila documento(s) a Word (.docx) y PDF
-  diagrams [tipo] [--dir docs/handover] [--force] [--prune]   Genera las imágenes de los diagramas (.mmd/.drawio) desactualizados (de un solo documento si se indica el tipo)
+  diagrams [tipo] [--dir docs/handover] [--force] [--prune]   Genera las imágenes de los diagramas (.mmd/.drawio/.flujo.yaml) desactualizados (de un solo documento si se indica el tipo)
   recapture [<tipo>] [--dir docs/handover] [--only <glob>] [--role <id>] [--headed] [--dump]
                                                             Ejecuta las recetas de captura
   results import <nombre> <archivo> [--commit <sha>] [--dir docs/handover]
@@ -2470,6 +2482,7 @@ Comandos:
         `The agreed handling table of the certificate does not say what happens with ${ids.join(', ')}, still open in findings.yaml. Add the handling, owner and date.`,
       planUndecided: (part, documents) => `Undecided: ${part}. It is printed as a question in ${documents.join(', ')}. Decide it in "Decisiones" of handover ui (delivery.plan in handover.yaml).`,
       deliveryUndecided: (name, key) => `${name} (delivery.${key}) is undecided: a document cites it and it is neither written nor declared as not applying.`,
+      copyOutdated: (document, copies) => `"${document}" holds an outdated copy of screenshots of another document (${copies}). Point the figure at the original and delete the copy.`,
       findingNotCited: (id, document) => `Finding ${id} says it affects "${document}", and that document does not cite it.`,
       agreementPending: (undecided, undated, documents) => `Open findings without agreed handling: ${undecided}; decided without a target date: ${undated}. Printed as a question in ${documents}. Decide it in "Findings" of handover ui.`,
       deliveryMissing: (data, documents) => `${data} delivery data not filled in, cited in ${documents} ${documents === 1 ? 'document' : 'documents'}. Fill them in handover.yaml or in "Delivery data" (use --verbose to see them).`,
@@ -2593,6 +2606,11 @@ Comandos:
           `Referenced image does not exist: "${imgPath}". Check the path or run "handover recapture".`,
         diagramTooDense: (file, kind, count, max) =>
           `Diagram ${file} has ${count} ${kind === 'er' ? 'entities' : 'nodes'} (recommended maximum ${max}): it is unreadable on portrait A4. Split it into several diagrams (aim for 5 to 6 nodes, never more than ${max}).`,
+        flowWithoutText: (file) =>
+          `Flow ${file} has no written steps in the same section: add "[[FLOW ${file}]]" or the procedure with those steps.`,
+        imageOutsidePackage: (file) => `The image "${file}" is outside the handover package. Copy it into assets/ or use the one of another document of the package.`,
+        flowMarkOutdated: (capture) =>
+          `The mark of "${capture}" belongs to another image and is not drawn: take it again with "handover recapture".`,
         missingLogo: (logoPath, configFile = 'handover.config.yaml') =>
           `Configured logo does not exist: "${logoPath}". Check brand.logo in ${configFile}.`,
         tableMissingCaption: () =>
@@ -2689,7 +2707,7 @@ Comandos:
       buildFailed: (count) => `Build aborted: ${count} diagram(s) without an image.`,
       rendered: (name) => `rendered  ${name}`,
       cached: (name) => `current   ${name}`,
-      noDiagrams: 'There are no diagrams (.mmd/.drawio) in the package.',
+      noDiagrams: 'There are no diagrams (.mmd/.drawio/.flujo.yaml) in the package.',
       orphaned: (paths) =>
         `Orphaned ER diagrams (no longer generated and not used by any document): ${paths.join(', ')}. Delete them or run "handover diagrams --prune".`,
       pruned: (count) => `Deleted ${count} orphaned diagram(s) (source, PNG and sidecar).`,
@@ -2936,6 +2954,7 @@ Comandos:
         `Document "${type}" is not listed in handover.yaml. Available: ${available.join(', ') || '(none)'}.`,
       invalidDocType: (type, valid) =>
         `Unknown document type: "${type}". Valid types: ${valid.join(', ')}.`,
+      flowImages: (count, dir) => `Loose images: ${count} in ${dir}`,
       buildSkipped: (file) => `Up to date: ${file} (use --force to build it anyway).`,
       buildSuccess: (outPath, { chapters, figures, tables, callouts }) =>
         `Built ${outPath} (${chapters} chapters, ${figures} figures, ${tables} tables, ${callouts} callouts)`,
@@ -3118,7 +3137,7 @@ Commands:
   lint [<type>] [--dir docs/handover] [--refs] [--verbose]  Validate document(s), variables, images, and structure
   build [<type>] [--all [--force]] [--dir docs/handover] [--out <path>] [--no-pdf]
                                                             Compile document(s) to Word (.docx) and PDF
-  diagrams [type] [--dir docs/handover] [--force] [--prune]   Render the images of outdated diagrams (.mmd/.drawio) (one document only when a type is given)
+  diagrams [type] [--dir docs/handover] [--force] [--prune]   Render the images of outdated diagrams (.mmd/.drawio/.flujo.yaml) (one document only when a type is given)
   recapture [<type>] [--dir docs/handover] [--only <glob>] [--role <id>] [--headed] [--dump]
                                                             Run Playwright capture recipes
   results import <name> <file> [--commit <sha>] [--dir docs/handover]

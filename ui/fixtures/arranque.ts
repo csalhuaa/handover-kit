@@ -12,6 +12,7 @@ const CATALOGO: Array<[string, string, string, boolean]> = [
   ['diccionario-datos', 'Diccionario de datos', 'DD', false],
   ['dependencias-licencias', 'Inventario de dependencias y licencias', 'IL', false],
   ['guias-rapidas', 'Guías rápidas', 'GR', false],
+  ['guia-visual', 'Guía visual', 'GV', false],
 ];
 
 export const arranque = (hasPackage: boolean): SetupResponse => ({

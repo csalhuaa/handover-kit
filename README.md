@@ -289,7 +289,7 @@ Las salidas se llaman como en una entrega real: `dist/PROY-MU-001 Manual de usua
 
 | Núcleo | Recomendados |
 |---|---|
-| Manual de usuario · Manual de despliegue y operación · Informe de verificación funcional · Acta de entrega y conformidad | Pruebas de aceptación · Notas de versión · Manual técnico · Diccionario de datos · Dependencias y licencias · Guías rápidas |
+| Manual de usuario · Manual de despliegue y operación · Informe de verificación funcional · Acta de entrega y conformidad | Pruebas de aceptación · Notas de versión · Manual técnico · Diccionario de datos · Dependencias y licencias · Guías rápidas · Guía visual |
 
 Las estructuras toman como base ISO/IEC/IEEE 26514 y los productos de trabajo de ISO/IEC 29110; el informe de verificación y las pruebas de aceptación se basan en ISO/IEC/IEEE 29119-3. El kit no certifica cumplimiento.
 
@@ -373,6 +373,12 @@ undocumented:
 ```
 
 `groups` fija el orden de las tablas y los diagramas por área; `tables.<tabla>.columns.<columna>` y `description` explican el significado; lo no listado queda como "Sin descripción" salvo que figure en `undocumented`.
+
+## Flujos visuales
+
+Para quien nunca vio el sistema: un archivo `diagramas/<nombre>.flujo.yaml` dibuja, sin notación técnica, «quién hace qué» (`tipo: roles`, un carril por rol, de 3 a 8 pasos) o «por qué pantallas paso» (`tipo: recorrido`, de 3 a 6 capturas reales con el lugar donde pulsar resaltado, que sale de `mark` en la receta de captura). Se usa como cualquier figura (`![Cómo se atiende un pedido](diagramas/pedido.flujo.yaml)`), se dibuja con `handover diagrams` y `[[FLUJO diagramas/pedido.flujo.yaml]]` imprime los mismos pasos en una tabla, desde la misma fuente. Formato, cuándo usarlos y la prueba de los 5 segundos: `handover guide user-flows`. Los carriles se inspiran en BPMN (ISO/IEC 19510) y en los *wireflows*; el kit no afirma conformidad con ninguno.
+
+El documento opcional **Guía visual** (`guia-visual`) reúne estos dibujos en A4 apaisado, casi sin texto. Reutiliza los flujos y capturas del manual de usuario por ruta relativa (`../manual-usuario/diagramas/...`), y `handover build guia-visual` escribe además cada dibujo como imagen suelta en `dist/imagenes/`, con título, producto y versión, para diapositivas o chat.
 
 ## Capturas (recapture)
 
@@ -475,6 +481,7 @@ Otras opciones del formato Markdown: un procedimiento de solo lectura se marca c
 | `pruebas-aceptacion` | Deriva el plan y los casos de aceptación del manual de usuario; el cliente los ejecuta y firma. |
 | `notas-version` | Redacta las notas de versión para el cliente desde el historial de Git, los PR y los hallazgos. |
 | `guias-rapidas` | Condensa el manual de usuario en guías de una o dos páginas por rol, con sus mismas capturas. |
+| `guia-visual` | Guía apaisada casi sin texto: quién hace qué y por qué pantallas pasa cada rol, con imágenes sueltas. |
 
 ### Guías para agentes (`handover guide`)
 

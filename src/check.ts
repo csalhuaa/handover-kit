@@ -85,9 +85,13 @@ import {
   collectReferencedDiagrams,
   diagramMetaPath,
   diagramState,
+  variantOf,
   generatedDiagramState,
   isDiagramSource,
 } from './diagrams/index.js';
+import { flowInputs } from './diagrams/flow/document.js';
+import { readStaticAllowlist } from './manual/lint.js';
+import { listRecipeShots } from './recapture/run.js';
 import { resolveFigureImagePath, resolveFigureSourcePath, type ParsedManual } from './manual/parse.js';
 import { sameCodeTree } from './git.js';
 import { loadReviewFile, REVIEW_FILENAME } from './review.js';
@@ -576,6 +580,53 @@ function unusedSharedInputs(source: DocumentSource | null): Set<string> {
   return unused;
 }
 
+/**
+ * A screenshot copied from another document stays old after that one is recaptured: warns once per
+ * document holding images, without a recipe of their own, that differ from a same-named screenshot elsewhere.
+ */
+async function inspectCopiedScreenshots(pkg: LoadedPackage): Promise<CheckIssue[]> {
+  const all = [...pkg.documents, ...pkg.excluded];
+  const docs = await Promise.all(
+    all.map(async (doc) => {
+      const capturesDir = path.join(doc.dir, 'captures');
+      let shots = new Set<string>();
+      try {
+        shots = new Set((await listRecipeShots(doc.dir, pkg.config.locale)).map((s) => s.toLowerCase()));
+      } catch {
+        // An unreadable recipe is reported by lint.
+      }
+      const assets = listFilesRecursiveAbs(path.join(doc.dir, 'assets')).filter((f) => /\.(png|jpe?g|gif|webp)$/i.test(f));
+      const hasRecipe = (file: string) => shots.has(path.parse(file).name.toLowerCase()) || shots.has(path.basename(file).toLowerCase());
+      return { doc, assets, hasRecipe, allowed: readStaticAllowlist(capturesDir) };
+    }),
+  );
+  const issues: CheckIssue[] = [];
+  for (const mine of docs.filter((d) => pkg.documents.includes(d.doc))) {
+    const copies: string[] = [];
+    for (const file of mine.assets.filter((f) => !mine.hasRecipe(f))) {
+      const name = path.basename(file).toLowerCase();
+      const originals = docs
+        .filter((d) => d !== mine)
+        .flatMap((d) => d.assets.filter((f) => path.basename(f).toLowerCase() === name && (d.hasRecipe(f) || d.allowed.has(name))));
+      if (!originals.length) continue;
+      const bytes = fs.readFileSync(file);
+      if (originals.some((f) => fs.readFileSync(f).equals(bytes))) continue;
+      const from = (f: string) => path.relative(mine.doc.dir, f).replace(/\\/g, '/');
+      copies.push(`${path.relative(mine.doc.dir, file).replace(/\\/g, '/')} -> ${from(originals[0])}`);
+    }
+    if (copies.length) {
+      issues.push({
+        code: 'copy-outdated',
+        level: 'warning',
+        area: mine.doc.type,
+        file: `${mine.doc.relDir}/assets`,
+        message: getStrings(pkg.config.locale).check.copyOutdated(mine.doc.type, copies.join(', ')),
+      });
+    }
+  }
+  return issues;
+}
+
 export function collectDocumentInputs(
   pkg: LoadedPackage,
   doc: ResolvedDocument,
@@ -602,15 +653,16 @@ export function collectDocumentInputs(
     for (const block of parsed.blocks) {
       if (block.type === 'figure') {
         for (const img of block.images) {
-          addFile(resolveFigureImagePath(doc.dir, img.path));
+          addFile(resolveFigureImagePath(doc.dir, img.path, variantOf(doc)));
           const figSource = resolveFigureSourcePath(doc.dir, img.path);
           if (isDiagramSource(figSource)) {
             addFile(figSource);
-            addFile(diagramMetaPath(figSource));
+            addFile(diagramMetaPath(figSource, variantOf(doc)));
           }
         }
       }
     }
+    flowInputs(doc.dir, parsed).forEach(addFile);
   }
   addFile(pkg.configPath);
   const unused = unusedSharedInputs(source);
@@ -829,7 +881,7 @@ function detectStaleOutput(
       if (block.type === 'figure') {
         for (const img of block.images) {
           for (const abs of [
-            resolveFigureImagePath(doc.dir, img.path),
+            resolveFigureImagePath(doc.dir, img.path, variantOf(doc)),
             resolveFigureSourcePath(doc.dir, img.path),
           ]) {
             if (fs.existsSync(abs) && fs.statSync(abs).isFile()) {
@@ -840,6 +892,7 @@ function detectStaleOutput(
       }
     }
   }
+  if (parsed) figureAbsFiles.push(...flowInputs(doc.dir, parsed).filter((abs) => fs.existsSync(abs)));
   const newest = findNewestSource(pkg, sourceAbsFiles, path.join(doc.dir, 'assets'), figureAbsFiles);
   return newest && newest.mtimeMs > outMtime ? newest.relPath : null;
 }
@@ -1693,6 +1746,8 @@ export async function checkPackage(options: CheckPackageOptions): Promise<CheckR
   const undecidedPlaces = new Map<string, DataPlace[]>();
 
   // Rules 5, 6, 7 (documents), 9, 10
+  issues.push(...(await inspectCopiedScreenshots(pkg)));
+
   for (const doc of pkg.documents) {
     if (!fs.existsSync(doc.dir) || !fs.statSync(doc.dir).isDirectory()) {
       issues.push({
@@ -1809,7 +1864,7 @@ export async function checkPackage(options: CheckPackageOptions): Promise<CheckR
     for (const [abs] of generatedAbs) referenced.push(abs);
     for (const diagramSource of referenced) {
       const gen = generatedAbs.get(diagramSource);
-      const state = gen ? generatedDiagramState(doc.dir, gen.rel, gen.content) : diagramState(diagramSource);
+      const state = gen ? generatedDiagramState(doc.dir, gen.rel, gen.content) : diagramState(diagramSource, variantOf(doc));
       if (state === 'fresh') continue;
       const rel = path.relative(pkg.dir, diagramSource).replace(/\\/g, '/');
       issues.push({

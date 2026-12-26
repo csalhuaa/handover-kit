@@ -51,6 +51,10 @@ function fakeRenderers(calls: string[], fail?: Error): DiagramRenderers {
       calls.push('drawio');
       await write(src, out);
     },
+    flow: async (src, out) => {
+      calls.push('flow');
+      await write(src, out);
+    },
   };
 }
 

@@ -5,9 +5,9 @@ description: Crea o actualiza el manual de usuario profesional de una aplicació
 
 # Manual de usuario
 
-Produces a user manual for the end users of a web application, with real screenshots and one procedure per task, by role (`.docx`, PDF). Each screenshot keeps a recipe, refreshable with `handover recapture`.
+A manual for end users of a web application: real screenshots and one procedure per task, by role (`.docx`, PDF). Each screenshot keeps a recipe (`handover recapture`).
 
-The person asking reviews and approves. You explore, capture, write, build and check, in the `locale` language (examples are in Spanish).
+The person asking approves. You explore, capture, write, build and check in the `locale` language.
 
 ## Requirements
 
@@ -18,15 +18,15 @@ The person asking reviews and approves. You explore, capture, write, build and c
 ## 1. Set up and interview
 
 1. If `docs/handover/handover.yaml` does not exist, follow the `entrega` skill first (for this document alone: `handover init --docs manual-usuario`). If there is no user manual, run `handover new manual-usuario`; it never overwrites files.
-2. Ask only what the code cannot tell you, in a single round: client and author; Who are the readers, and what is their technical level; URL and roles with test accounts; test data; what the manual does not cover; What document code and version should it carry, and who approves it. **Clients:** web, mobile app or both; if a delivered app is not covered, 1.2 says so.
+2. Ask once, only what the code cannot tell: client and author; Who are the readers, and what is their technical level; URL and roles with test accounts; test data; what the manual does not cover; What document code and version should it carry, and who approves it. **Clients:** web, mobile app or both; if a delivered app is not covered, 1.2 says so.
 3. Fill in the cover of `manual.md` (replace every `<...>`) and `handover.yaml` (`delivery:`, `brand`, `app.baseUrl`, `app.roles`).
 4. Tell the user which environment variables to set per role; never ask them to paste passwords into the chat.
 
 ## 2. Inventory and plan (approval required)
 
-Read routes, menus, role guards, forms and validations; list features per role, exact labels and messages, rules, permission matrix. Map each task to the template chapters (3 common, 4 core, 5 per role): `handover guide manual-plan`.
+Read routes, menus, guards, forms; list features per role, exact labels, messages, rules, permissions. Map each task to the template chapters (3 common, 4 core, 5 per role): `handover guide manual-plan`. Plan the flows: «who does what» per process crossing roles (2.2), a screen walkthrough per role's main goal (opens its part of 5).
 
-Show the plan as a table. Wait for approval before writing. When autonomous and unable to wait, write the plan in your summary and write each open decision as a question (`[por confirmar: ¿…?]`) instead of stopping.
+Show the plan, flows included, as a table. Wait for approval before writing. If you cannot wait, put the plan in your summary and each open decision as a question (`[por confirmar: ¿…?]`) instead of stopping.
 
 ## 3. Explore and capture, for each task in the plan
 
@@ -35,7 +35,8 @@ Show the plan as a table. Wait for approval before writing. When autonomous and 
 3. Capture each screen the reader needs: `playwright-cli screenshot --filename docs/handover/documents/manual-usuario/assets/<area>-<pantalla>.png` (names like `comun-login.png`); crop to an element (`screenshot <target>`) for dropdowns or dialogs.
 4. **Write the recipe right away** in `captures/<area>.capture.mjs`, then check it with `handover recapture --only <nombre>`. A screenshot whose recipe does not reproduce it is not finished. Syntax (web, Android, SPAs, one-shot state, login, `captures/static.txt`): `handover guide recapture`.
 5. **Defects of the product:** if something does not work as the code or interface promises, do not document it as correct. Record it in `docs/handover/findings.yaml` (format: `handover guide findings`) and tell the user. Never copy findings into the text by hand: use `[[HALLAZGOS]]`.
-6. **Data in screenshots:** fictitious only; cover sensitive data (IDs, emails, tokens) with `mask`. Say in 1.5 that screenshot numbers are sample data.
+6. **Flows:** `handover guide user-flows` (`diagramas/*.flujo.yaml`, `mark` in recipes, same steps in text, 5-second test).
+7. **Data in screenshots:** fictitious only; cover sensitive data (IDs, emails, tokens) with `mask`. Say in 1.5 that screenshot numbers are sample data.
 
 ## 4. Writing
 

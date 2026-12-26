@@ -23,6 +23,8 @@ export interface ToolFacts {
   documents: number;
   mermaid: number;
   drawio: number;
+  /** Visual flows (.flujo.yaml). */
+  flows?: number;
   webShots: number;
   androidShots: number;
   androidApp: boolean;
@@ -50,6 +52,7 @@ export function toolNeed(id: Exclude<ToolStatus['id'], 'kit'>, f: ToolFacts): { 
     case 'chromium': {
       const parts = join([
         f.mermaid ? count(f.mermaid, 'diagrama Mermaid', 'diagramas Mermaid') : '',
+        f.flows ? count(f.flows, 'flujo visual', 'flujos visuales') : '',
         f.webShots ? count(f.webShots, 'captura', 'capturas') : '',
       ]);
       return parts ? need('required', `La entrega tiene ${parts}.`) : need('unused', 'No hay diagramas Mermaid ni capturas web que generar.');
@@ -75,11 +78,14 @@ export function toolNeed(id: Exclude<ToolStatus['id'], 'kit'>, f: ToolFacts): { 
 export async function collectToolFacts(pkg: LoadedPackage): Promise<ToolFacts> {
   let mermaid = 0;
   let drawio = 0;
+  let flows = 0;
   let webShots = 0;
   let androidShots = 0;
   for (const doc of pkg.documents) {
     for (const source of listDiagramSourcesInDir(doc.dir)) {
-      if (diagramKind(source) === 'drawio') drawio++;
+      const kind = diagramKind(source);
+      if (kind === 'drawio') drawio++;
+      else if (kind === 'flow') flows++;
       else mermaid++;
     }
     const shots = await countRecipeShots(doc.dir, pkg.config.locale);
@@ -92,6 +98,7 @@ export async function collectToolFacts(pkg: LoadedPackage): Promise<ToolFacts> {
     documents: pkg.documents.length,
     mermaid,
     drawio,
+    flows,
     webShots,
     androidShots,
     androidApp: Boolean(pkg.config.app?.android),

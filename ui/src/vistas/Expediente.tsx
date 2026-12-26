@@ -5,6 +5,7 @@ import { findBracketedMarkers, sameQuestion } from '../../../src/markers';
 import { bloqueEnLinea, contextoDe, leerMarca, NOMBRE_BANDERA, respuestaDe, reunirBanderas, textoDeOrigen, type Bandera, type Marca } from '../banderas';
 import { leerOrigen, MAX_CITA, origenDe, recortar, type Ancla, type Seleccion } from '../anclas';
 import { ApiFailure, descarga, getDocument, getEvidence, patchReview, postReview } from '../api';
+import { Imagenes } from '../imagenes';
 import { mostrar, resaltarBorrador, useResaltes, useSeleccion } from '../comentarios';
 import { BotonAccion } from '../consola';
 import { useDatos } from '../datos';
@@ -464,6 +465,7 @@ export function Expediente() {
               <BotonAccion accion={compilar(doc.type, doc.title)} clase={doc.build === 'fresh' ? 'boton sec' : 'boton'} icono="compilar" texto="Compilar" />
               {doc.docxUrl && <a class="boton plano" href={descarga(doc.docxUrl)} download aria-label="Descargar en Word"><Icono n="bajar" />Word</a>}
               {doc.pdfUrl && <a class="boton plano" href={descarga(doc.pdfUrl)} download aria-label="Descargar en PDF"><Icono n="bajar" />PDF</a>}
+              <Imagenes imagenes={doc.images} />
               <DejarFuera key={doc.type} tipo={doc.type} titulo={doc.title} escrito={folio?.content !== 'template'} alSalir={() => irA('mesa')} />
               {!verPdf && <button class="solo-icono" type="button" aria-pressed={conPanel} aria-label="Índice, notas y avisos" title="Índice, notas y avisos" onClick={() => cambiarPanel(!conPanel)}><Icono n="panelDer" /></button>}
             </div>

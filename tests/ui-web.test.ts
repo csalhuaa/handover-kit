@@ -259,7 +259,7 @@ describe('interfaz web: arranque sin paquete', () => {
     const page = await abrir('?vacio#/');
     await page.getByRole('button', { name: 'Marcar todos' }).click();
     expect(await page.getByRole('checkbox', { checked: false }).count()).toBe(0);
-    await page.getByRole('button', { name: /^Crear el paquete con 10 documentos/ }).waitFor();
+    await page.getByRole('button', { name: /^Crear el paquete con 11 documentos/ }).waitFor();
     await page.getByRole('button', { name: 'Solo los habituales' }).click();
     await page.getByRole('button', { name: /^Crear el paquete con 6 documentos/ }).waitFor();
     await page.getByText(/con el encargo que te dará la siguiente pantalla/).waitFor();

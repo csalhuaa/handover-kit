@@ -5,6 +5,7 @@ import { pathToFileURL } from 'node:url';
 import type { BrowserContext, Page } from 'playwright';
 import { z } from 'zod';
 import type { Locale } from '../config.js';
+import { writeMark, type MarkBox } from '../diagrams/flow/sources.js';
 import { getStrings } from '../i18n.js';
 import {
   createAndroidSession,
@@ -14,6 +15,7 @@ import {
   getAdbOrThrow,
   parseBounds,
   processAndroidScreenshot,
+  androidMark,
   sanitizeSecrets,
 } from './android.js';
 import type {
@@ -41,9 +43,9 @@ const DEFAULT_WAIT_MS = 300;
 const DEFAULT_MASK_COLOR = '#9ca3af';
 const APP_SETTLE_MS = 1000;
 const EXPECTED_RECIPE_SHAPE =
-  '{ platform?: "web", role?: string, timeout?: number, maskColor?: string, shots: Array<{ name: string, path: string, before?: (page) => Promise<void>, clip?: { locator: string, padding?: number }, mask?: string[], fullPage?: boolean, waitMs?: number }> }';
+  '{ platform?: "web", role?: string, timeout?: number, maskColor?: string, shots: Array<{ name: string, path: string, before?: (page) => Promise<void>, clip?: { locator: string, padding?: number }, mask?: string[], mark?: string, fullPage?: boolean, waitMs?: number }> }';
 const EXPECTED_ANDROID_RECIPE_SHAPE =
-  '{ platform: "android", role?: string, timeout?: number, maskColor?: string, fresh?: boolean, shots: Array<{ name: string, steps?: (device) => Promise<void>, waitMs?: number, crop?: { x, y, width, height } | { text, padding?, container? }, mask?: Array<string | { x, y, width, height }>, timeout?: number }> }';
+  '{ platform: "android", role?: string, timeout?: number, maskColor?: string, fresh?: boolean, shots: Array<{ name: string, steps?: (device) => Promise<void>, waitMs?: number, crop?: { x, y, width, height } | { text, padding?, container? }, mask?: Array<string | { x, y, width, height }>, mark?: string | { x, y, width, height }, timeout?: number }> }';
 
 const shotNameSchema = z
   .string()
@@ -71,6 +73,7 @@ const captureShotSchema = z
       .optional(),
     clip: shotClipSchema.optional(),
     mask: z.array(z.string().min(1)).optional(),
+    mark: z.string().min(1).optional(),
     fullPage: z.boolean().optional(),
     waitMs: z.number().finite().nonnegative().optional(),
   })
@@ -114,6 +117,7 @@ const androidShotSchema = z
     waitMs: z.number().finite().nonnegative().optional(),
     crop: z.union([androidCropRectSchema, androidCropTextSchema]).optional(),
     mask: z.array(z.union([z.string().min(1), androidCropRectSchema])).optional(),
+    mark: z.union([z.string().min(1), androidCropRectSchema]).optional(),
     timeout: z.number().finite().positive().optional(),
   })
   .strict();
@@ -441,6 +445,28 @@ async function captureSingleShot(
       clip = { x, y, width, height };
     }
 
+    // Measured before the shot, in the same coordinates the image will have.
+    let mark: MarkBox | null = null;
+    if (shot.mark) {
+      const target = page.locator(shot.mark).first();
+      await target.waitFor({ state: 'visible', timeout: LOCATOR_TIMEOUT_MS });
+      const box = await target.boundingBox();
+      if (!box) throw new Error(`Mark locator "${shot.mark}" has no visible bounding box.`);
+      const view = await page.evaluate(() => ({
+        scrollX: window.scrollX,
+        scrollY: window.scrollY,
+        width: Math.max(document.documentElement.scrollWidth, window.innerWidth),
+        height: Math.max(document.documentElement.scrollHeight, window.innerHeight),
+      }));
+      const size = page.viewportSize() ?? viewport;
+      const image = clip ?? { x: 0, y: 0, ...(fullPage ? { width: view.width, height: view.height } : size) };
+      mark = relativeMark(
+        { x: box.x + (fullPage ? view.scrollX : 0), y: box.y + (fullPage ? view.scrollY : 0), width: box.width, height: box.height },
+        image,
+        shot.mark,
+      );
+    }
+
     await page.screenshot({
       path: outputPath,
       fullPage,
@@ -449,17 +475,38 @@ async function captureSingleShot(
       clip,
       animations: 'disabled',
     });
+    writeMark(outputPath, mark);
   } finally {
     await page.close();
   }
+}
+
+/** `box` as percentages of the screenshot that covers `image`; fails when it is not in the picture. */
+export function relativeMark(
+  box: { x: number; y: number; width: number; height: number },
+  image: { x: number; y: number; width: number; height: number },
+  name: string,
+): MarkBox {
+  const x1 = Math.max(box.x, image.x);
+  const y1 = Math.max(box.y, image.y);
+  const x2 = Math.min(box.x + box.width, image.x + image.width);
+  const y2 = Math.min(box.y + box.height, image.y + image.height);
+  if (x2 - x1 < 1 || y2 - y1 < 1) throw new Error(`Mark "${name}" is outside the captured area.`);
+  return {
+    x: ((x1 - image.x) / image.width) * 100,
+    y: ((y1 - image.y) / image.height) * 100,
+    width: ((x2 - x1) / image.width) * 100,
+    height: ((y2 - y1) / image.height) * 100,
+  };
 }
 
 function shotNeedsUiDump(shot: RunnableAndroidShot): boolean {
   if (shot.crop && 'text' in shot.crop) {
     return true;
   }
-  if (shot.mask) {
-    for (const entry of shot.mask) {
+  const targets = [...(shot.mask ?? []), ...(shot.mark ? [shot.mark] : [])];
+  if (targets.length > 0) {
+    for (const entry of targets) {
       if (typeof entry === 'string' && !parseBounds(entry)) {
         return true;
       }
@@ -793,7 +840,9 @@ export async function runRecapture(options: RecaptureOptions): Promise<Recapture
                 nodes,
               });
               const outputPath = path.join(assetsDir, `${shot.name}.png`);
+              const mark = shot.mark ? androidMark(rawPng, shot.mark, shot.crop, nodes ?? []) : null;
               await fs.writeFile(outputPath, finalPng);
+              writeMark(outputPath, mark);
               captured.push(shot.name);
             } catch (err: unknown) {
               failed.push({ name: shot.name, error: sanitizeSecrets(formatError(err), secrets) });

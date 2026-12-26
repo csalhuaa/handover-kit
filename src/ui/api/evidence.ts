@@ -4,9 +4,11 @@ import { imageSize } from 'image-size';
 import {
   diagramPngPath,
   diagramState,
+  variantOf,
   isDiagramSource,
   listDiagramSourcesInDir,
 } from '../../diagrams/index.js';
+import { flowCaptures } from '../../diagrams/flow/sources.js';
 import { buildVariableContext, loadDocumentSource, resolveVariables, type DocumentSource } from '../../document.js';
 import { FINDINGS_FILENAME, loadFindings, type Finding } from '../../findings.js';
 import type { LoadedPackage, ResolvedDocument } from '../../manifest.js';
@@ -149,13 +151,18 @@ export async function buildEvidenceResponse(pkg: LoadedPackage): Promise<Evidenc
         const usage: Usage = { document: doc.type, file: loc.file, line: loc.line ?? block.line ?? 1, caption };
         addUsage(resolvedImg, usage);
         if (normalizeFsPath(resolvedSrc) !== normalizeFsPath(resolvedImg)) addUsage(resolvedSrc, usage);
+        for (const capture of flowCaptures(resolvedSrc)) {
+          referencedPaths.add(normalizeFsPath(capture));
+          addUsage(capture, usage);
+        }
       }
     }
   }
 
   const items: EvidenceItem[] = [];
 
-  for (const doc of pkg.documents) {
+  // A document left out of the delivery still owns the screenshots that the others show.
+  for (const doc of [...pkg.documents, ...pkg.excluded]) {
     const assetsDir = path.join(doc.dir, 'assets');
     const capturesDir = path.join(doc.dir, 'captures');
     const hasCapturesDir = fs.existsSync(capturesDir) && fs.statSync(capturesDir).isDirectory();
@@ -293,8 +300,8 @@ export async function buildEvidenceResponse(pkg: LoadedPackage): Promise<Evidenc
 
     // Diagrams under documents/<doc>/diagramas/*.{mmd,drawio}
     for (const absSource of listDiagramSourcesInDir(doc.dir)) {
-      const pngAbs = diagramPngPath(absSource);
-      const state = diagramState(absSource);
+      const pngAbs = diagramPngPath(absSource, variantOf(doc));
+      const state = diagramState(absSource, variantOf(doc));
       const pkgRel = path.relative(pkg.dir, pngAbs).replace(/\\/g, '/');
       const sourceRel = path.relative(pkg.dir, absSource).replace(/\\/g, '/');
       const orphan =
@@ -324,7 +331,7 @@ export async function buildEvidenceResponse(pkg: LoadedPackage): Promise<Evidenc
       if (a.kind !== b.kind) return a.kind < b.kind ? -1 : 1;
       return a.file < b.file ? -1 : a.file > b.file ? 1 : 0;
     });
-    items.push(...docItems);
+    items.push(...(pkg.documents.includes(doc) ? docItems : docItems.filter((item) => item.usedIn.length > 0)));
   }
 
   return { items };

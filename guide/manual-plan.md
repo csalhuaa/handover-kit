@@ -12,7 +12,7 @@ Read routes, menus, role and permission guards, forms and validations. Write dow
 
 Map every task to the template chapters (`docs/handover/documents/manual-usuario/manual.md`): chapter 3 = tasks common to everyone, written once; chapter 4 = the core business workflow; chapter 5 = tasks specific to each role. Do not repeat what chapters 3 and 4 already cover; reference them.
 
-Show the plan as a table (chapter, task, roles, main screen). Wait for approval before writing. When you run autonomously and cannot wait, write the plan in your summary and mark each open decision as a question (`[por confirmar: ¿…?]`) instead of stopping. Also plan the recommended chapters the template offers as optional sections.
+Show the plan as a table (chapter, task, roles, main screen), plus the flows to draw (title, kind, role, steps; `handover guide user-flows`). Wait for approval before writing. When you run autonomously and cannot wait, write the plan in your summary and mark each open decision as a question (`[por confirmar: ¿…?]`) instead of stopping. Also plan the recommended chapters the template offers as optional sections.
 
 ## Optional sections and closing chapters
 

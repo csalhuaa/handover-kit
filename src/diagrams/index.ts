@@ -15,6 +15,7 @@ import {
   readDiagramMeta,
   isDiagramSource,
   type DiagramState,
+  type FlowVariant,
 } from './paths.js';
 import {
   createDefaultRenderers,
@@ -22,11 +23,19 @@ import {
   tempPngPath,
   type DiagramRenderers,
 } from './render.js';
+import { FlowTooTallError } from './flow/layout.js';
+import { FlowError } from './flow/schema.js';
+import { flowStrings } from './flow/strings.js';
 import { checkXmlWellFormed, DiagramProblemError, isBlankPng } from './validate.js';
 
 export * from './paths.js';
 export { DiagramToolMissingError, findDrawioBinary, createDefaultRenderers } from './render.js';
 export type { DiagramRenderers } from './render.js';
+
+/** Which drawing of a flow a document prints. */
+export function variantOf(doc: { landscape?: boolean }): FlowVariant {
+  return doc.landscape ? 'wide' : 'portrait';
+}
 
 /** Diagram sources (absolute paths) referenced by the figures of a parsed document. */
 export function collectReferencedDiagrams(manualDir: string, parsed: ParsedManual): string[] {
@@ -77,6 +86,8 @@ export interface EnsureDiagramsOptions {
   font?: string;
   /** Re-render even when the cached PNG matches the source. */
   force?: boolean;
+  /** `wide` draws flows for landscape pages (their own PNG). */
+  variant?: FlowVariant;
   /** Display name of a source in messages (default: its file name). */
   display?: (absSource: string) => string;
   renderers?: DiagramRenderers;
@@ -98,12 +109,13 @@ export async function ensureDiagrams(
   try {
     for (const source of sources) {
       const name = options.display ? options.display(source) : path.basename(source);
-      const state = diagramState(source);
+      const variant = diagramKind(source) === 'flow' ? (options.variant ?? 'portrait') : 'portrait';
+      const state = diagramState(source, variant);
       if (state === 'fresh' && !options.force) {
         outcomes.push({ source, status: 'cached' });
         continue;
       }
-      const png = diagramPngPath(source);
+      const png = diagramPngPath(source, variant);
       const tmp = tempPngPath(png);
       try {
         const kind = diagramKind(source);
@@ -114,6 +126,13 @@ export async function ensureDiagrams(
             primaryColor: options.primaryColor ?? '#1F3A5F',
             font: options.font ?? 'Calibri',
           });
+        } else if (kind === 'flow') {
+          await renderers.flow(source, tmp, {
+            locale: options.locale,
+            primaryColor: options.primaryColor ?? '#1F3A5F',
+            font: options.font ?? 'Calibri',
+            variant,
+          });
         } else {
           // A malformed .drawio (for example an unescaped "<br>" inside value="...") renders an almost empty image.
           const xml = checkXmlWellFormed(fs.readFileSync(source, 'utf8'), options.locale);
@@ -123,9 +142,9 @@ export async function ensureDiagrams(
         if (isBlankPng(tmp)) throw new DiagramProblemError(d.blankImage(name));
         fs.renameSync(tmp, png);
         fs.writeFileSync(
-          diagramMetaPath(source),
+          diagramMetaPath(source, variant),
           `${JSON.stringify(
-            { sourceSha256: hash, renderer: kind === 'mermaid' ? 'mermaid' : 'drawio-desktop', scale: DIAGRAM_SCALE },
+            { sourceSha256: hash, renderer: kind === 'mermaid' ? 'mermaid' : kind === 'flow' ? 'handover-flow' : 'drawio-desktop', scale: DIAGRAM_SCALE },
             null,
             2,
           )}\n`,
@@ -134,11 +153,13 @@ export async function ensureDiagrams(
         outcomes.push({ source, status: 'rendered' });
       } catch (err) {
         fs.rmSync(tmp, { force: true });
-        const detail = describeRenderError(err, name, source, d);
+        const detail = describeRenderError(err, name, source, options.locale);
+        // A flow that is wrong now must not be delivered with its previous drawing.
+        const keep = state === 'stale' && !(err instanceof FlowError || err instanceof FlowTooTallError);
         outcomes.push({
           source,
-          status: state === 'stale' ? 'stale-used' : 'failed',
-          message: state === 'stale' ? d.staleUsed(name, detail) : detail,
+          status: keep ? 'stale-used' : 'failed',
+          message: keep ? d.staleUsed(name, detail) : detail,
         });
       }
     }
@@ -152,14 +173,18 @@ function describeRenderError(
   err: unknown,
   name: string,
   source: string,
-  d: ReturnType<typeof getStrings>['diagrams'],
+  locale: Locale,
 ): string {
+  const d = getStrings(locale).diagrams;
+  const f = flowStrings(locale).errors;
+  if (err instanceof FlowError) return `${f.heading(name)}\n${err.message}`;
+  if (err instanceof FlowTooTallError) return `${f.heading(name)}\n  - ${f.tooTall(err.message)}`;
   if (err instanceof DiagramProblemError) return err.message;
   if (err instanceof DiagramToolMissingError) {
     return err.tool === 'drawio' ? d.drawioMissing(name) : d.chromiumMissing(name);
   }
   const text = err instanceof Error ? err.message : String(err);
-  return d.renderFailed(name, diagramKind(source) === 'mermaid' ? 'Mermaid' : 'draw.io', text.trim().split('\n').slice(0, 6).join('\n'));
+  return d.renderFailed(name, diagramKind(source) === 'mermaid' ? 'Mermaid' : diagramKind(source) === 'flow' ? 'Chromium' : 'draw.io', text.trim().split('\n').slice(0, 6).join('\n'));
 }
 
 export function diagramStateOf(source: string): DiagramState {

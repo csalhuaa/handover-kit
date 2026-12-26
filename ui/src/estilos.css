@@ -275,6 +275,8 @@ kbd { font: 500 12px var(--sans); color: var(--gris); }
 .tapa-blanca small { font-size: 13px; font-weight: 500; color: #555E6B; }
 .tapa-pdf { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: top; opacity: 0; transition: opacity 160ms ease; }
 .tapa-pdf.lista { opacity: 1; }
+/* Una portada apaisada se ve entera, no recortada a lo alto de la ficha. */
+.tapa-pdf.apaisada { object-fit: contain; object-position: center; background: #EDEFF2; }
 @media (hover: hover) { .tapa:hover { transform: translateY(-3px); box-shadow: var(--sombra-2); } }
 .ficha-texto { flex: 1; margin-top: 12px; line-height: 1.4; }
 .ficha-texto h3 { font-size: 15px; }
@@ -287,6 +289,11 @@ kbd { font: 500 12px var(--sans); color: var(--gris); }
 .ficha-acciones { display: flex; flex-wrap: wrap; gap: 2px; margin: 8px 0 0 -8px; }
 .ficha-acciones .boton { min-height: 30px; padding-inline: 7px; gap: 5px; font-size: 13px; }
 .ficha-acciones .boton.sec { margin-left: 8px; padding-inline: 9px; }
+.imagenes-sueltas summary { list-style: none; cursor: pointer; }
+.imagenes-sueltas summary::-webkit-details-marker { display: none; }
+.imagenes-sueltas ul { list-style: none; margin: 4px 0; padding: 6px 10px; border: 1px solid var(--borde); border-radius: 6px; background: var(--hoja); font-size: 13px; max-width: 320px; }
+.imagenes-sueltas li { padding: 3px 0; overflow-wrap: anywhere; }
+.imagenes-sueltas[open] { flex-basis: 100%; }
 .menu { position: relative; }
 .menu summary { list-style: none; }
 .menu summary::-webkit-details-marker { display: none; }

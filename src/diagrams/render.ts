@@ -3,6 +3,8 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import type { Browser } from 'playwright';
 import { homeDir, resolveToolOverride, type ToolLocation } from '../tools.js';
+import { tint } from './color.js';
+import { renderFlow, type FlowRenderOptions } from './flow/render.js';
 import { DIAGRAM_SCALE } from './paths.js';
 import { runTracked } from '../proc.js';
 
@@ -22,6 +24,8 @@ export class DiagramToolMissingError extends Error {
   }
 }
 
+export { tint };
+
 export interface MermaidOptions {
   /** Brand colour (#RRGGBB) used as the accent of the theme. */
   primaryColor: string;
@@ -31,20 +35,9 @@ export interface MermaidOptions {
 export interface DiagramRenderers {
   mermaid(source: string, outPng: string, options: MermaidOptions): Promise<void>;
   drawio(sourcePath: string, outPng: string): Promise<void>;
+  flow(sourcePath: string, outPng: string, options: FlowRenderOptions): Promise<void>;
   /** Releases shared resources (browser). */
   close?(): Promise<void>;
-}
-
-function hexToRgb(hex: string): [number, number, number] {
-  const m = /^#?([0-9a-f]{6})$/i.exec(hex);
-  const v = m ? m[1] : '1F3A5F';
-  return [0, 2, 4].map((i) => Number.parseInt(v.slice(i, i + 2), 16)) as [number, number, number];
-}
-
-/** Mixes `hex` with white; `amount` 0 = white, 1 = the colour itself. */
-export function tint(hex: string, amount: number): string {
-  const rgb = hexToRgb(hex).map((c) => Math.round(255 - (255 - c) * amount));
-  return `#${rgb.map((c) => c.toString(16).padStart(2, '0')).join('')}`;
 }
 
 export function mermaidThemeVariables(opts: MermaidOptions): Record<string, string> {
@@ -94,7 +87,7 @@ function resolveMermaidBundle(): string {
   }
 }
 
-/** Renders a Mermaid source to a PNG with the Playwright Chromium and the local `mermaid` bundle (no network). */
+/** Mermaid and flow sources are drawn with the Playwright Chromium and local files only (no network). */
 export function createDefaultRenderers(): DiagramRenderers {
   let browser: Browser | null = null;
 
@@ -163,6 +156,10 @@ export function createDefaultRenderers(): DiagramRenderers {
       } finally {
         await context.close();
       }
+    },
+
+    async flow(sourcePath, outPng, options) {
+      await renderFlow(await getBrowser(), sourcePath, outPng, options);
     },
 
     async drawio(sourcePath, outPng) {

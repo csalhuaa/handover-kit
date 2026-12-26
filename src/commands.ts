@@ -82,6 +82,8 @@ import { convertDocxToPdf, type PdfConvertResult } from './pdf/convert.js';
 import {
   collectReferencedDiagrams,
   ensureDiagrams,
+  createDefaultRenderers,
+  variantOf,
   listDiagramSourcesInDir,
   writeGeneratedDiagrams,
   findOrphanedGeneratedDiagrams,
@@ -89,6 +91,8 @@ import {
   type DiagramOutcome,
   type DiagramRenderers,
 } from './diagrams/index.js';
+import { flowFigures, isFlowSource } from './diagrams/flow/document.js';
+import { exportFlowImages, FLOW_IMAGES_DIR, listFlowImages } from './diagrams/flow/export.js';
 import { formatUiNodes } from './recapture/android.js';
 import { dumpAndroidScreen, listRecipeShots, runRecapture, type DumpAndroidOptions } from './recapture/run.js';
 import type { RecaptureOptions, RecaptureResult, UiNode } from './recapture/types.js';
@@ -107,6 +111,8 @@ export interface CliIo {
   warn: (msg: string) => void;
   error: (msg: string) => void;
 }
+
+const VISUAL_GUIDE_TYPE = 'guia-visual';
 
 export interface CliDeps {
   io?: CliIo;
@@ -1323,7 +1329,10 @@ export async function runBuild(args: string[], deps: CliDeps = {}): Promise<numb
     const pdfPath = /\.docx$/i.test(outPath) ? outPath.replace(/\.docx$/i, '.pdf') : `${outPath}.pdf`;
 
     // `--all` leaves alone what is already up to date; asking for one document always builds it.
-    if (all && !force && (!wantsPdf || fs.existsSync(pdfPath)) && isOutputCurrent(pkg, doc, outPath, source, parsed, kitBuild)) {
+    // The visual guide also hands out each drawing as a loose image.
+    const looseImages = doc.type === VISUAL_GUIDE_TYPE ? [...new Set(flowFigures(doc.dir, parsed).map((f) => f.source))] : null;
+    const distDir = path.dirname(outPath);
+    if (all && !force && (looseImages === null || listFlowImages(distDir).length === looseImages.length) && (!wantsPdf || fs.existsSync(pdfPath)) && isOutputCurrent(pkg, doc, outPath, source, parsed, kitBuild)) {
       io.log(cli.buildSkipped(path.basename(outPath)));
       continue;
     }
@@ -1336,6 +1345,7 @@ export async function runBuild(args: string[], deps: CliDeps = {}): Promise<numb
         primaryColor: pkg.config.brand.primaryColor,
         font: pkg.config.brand.font,
         display: (abs) => path.relative(pkg.dir, abs).replace(/\\/g, '/'),
+        variant: variantOf(doc),
         renderers: deps.diagrams,
       });
       for (const o of outcomes) if (o.status === 'stale-used' && o.message) io.warn(o.message);
@@ -1355,10 +1365,27 @@ export async function runBuild(args: string[], deps: CliDeps = {}): Promise<numb
       manualDir: doc.dir,
       configDir,
       chapterPageBreak: doc.chapterPageBreak,
+      landscape: doc.landscape,
     });
 
     fs.mkdirSync(path.dirname(outPath), { recursive: true });
     fs.writeFileSync(outPath, buffer);
+    if (looseImages !== null) {
+      const renderers = deps.diagrams ?? createDefaultRenderers();
+      try {
+        const product = pkg.manifest?.delivery.product;
+        const written = await exportFlowImages(distDir, looseImages, {
+          locale: pkg.config.locale,
+          primaryColor: pkg.config.brand.primaryColor,
+          font: pkg.config.brand.font,
+          footer: product ? `${product.name} v${product.version}` : '',
+          renderers,
+        });
+        if (written.length > 0) io.log(cli.flowImages(written.length, path.join(distDir, FLOW_IMAGES_DIR)));
+      } finally {
+        if (!deps.diagrams) await renderers.close?.();
+      }
+    }
     writeBuildInputsManifest(outPath, pkg, doc, source, parsed, kitBuild);
 
     io.log(cli.buildSuccess(outPath, parsed.counts));
@@ -1428,6 +1455,13 @@ export async function runDiagrams(args: string[], deps: CliDeps = {}): Promise<n
   }
 
   const sources = new Set<string>();
+  // Flows have one image for portrait documents and another for landscape ones.
+  const wide = new Set<string>();
+  const portrait = new Set<string>();
+  const collect = (doc: (typeof pkg.documents)[number], source: string) => {
+    sources.add(source);
+    (variantOf(doc) === 'wide' ? wide : portrait).add(source);
+  };
   const orphans: string[] = [];
   for (const doc of pkg.documents) {
     if (onlyType !== undefined && doc.type !== onlyType) continue;
@@ -1437,12 +1471,12 @@ export async function runDiagrams(args: string[], deps: CliDeps = {}): Promise<n
       const { parsed, generatedDiagrams } = prepareDocument(pkg, doc, source, pkgData);
       writeGeneratedDiagrams(doc.dir, generatedDiagrams);
       const referenced = collectReferencedDiagrams(doc.dir, parsed);
-      referenced.forEach((s) => sources.add(s));
+      referenced.forEach((s) => collect(doc, s));
       orphans.push(...findOrphanedGeneratedDiagrams(doc.dir, generatedDiagrams, referenced));
     } catch (err) {
       io.error(err instanceof Error ? err.message : String(err));
     }
-    listDiagramSourcesInDir(doc.dir).forEach((s) => sources.add(s));
+    listDiagramSourcesInDir(doc.dir).forEach((s) => collect(doc, s));
   }
   if (orphans.length > 0) {
     orphans.forEach((o) => sources.delete(o));
@@ -1458,14 +1492,25 @@ export async function runDiagrams(args: string[], deps: CliDeps = {}): Promise<n
     return 0;
   }
 
-  const outcomes: DiagramOutcome[] = await ensureDiagrams([...sources].sort(), {
-    locale: pkg.config.locale,
-    primaryColor: pkg.config.brand.primaryColor,
-    font: pkg.config.brand.font,
-    force,
-    display,
-    renderers: deps.diagrams,
-  });
+  const outcomes: DiagramOutcome[] = [];
+  const ordered = [...sources].sort();
+  for (const variant of ['portrait', 'wide'] as const) {
+    const wanted = ordered.filter((s) =>
+      variant === 'wide' ? wide.has(s) && isFlowSource(s) : portrait.has(s) || !isFlowSource(s),
+    );
+    if (wanted.length === 0) continue;
+    outcomes.push(
+      ...(await ensureDiagrams(wanted, {
+        locale: pkg.config.locale,
+        primaryColor: pkg.config.brand.primaryColor,
+        font: pkg.config.brand.font,
+        force,
+        display,
+        variant,
+        renderers: deps.diagrams,
+      })),
+    );
+  }
   let rendered = 0;
   let cached = 0;
   let problems = 0;

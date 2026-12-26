@@ -126,7 +126,7 @@ afterEach(() => {
 });
 
 describe('manifest & catalog', () => {
-  it('validates a full manifest including <...> placeholders and computes codes for all 10 catalog types', () => {
+  it('validates a full manifest including <...> placeholders and computes codes for all 11 catalog types', () => {
     const dir = makeTempDir();
     const manifestPath = path.join(dir, 'handover.yaml');
     fs.writeFileSync(manifestPath, VALID_MANIFEST_YAML, 'utf8');
@@ -149,8 +149,9 @@ describe('manifest & catalog', () => {
       'diccionario-datos': 'DD',
       'dependencias-licencias': 'IL',
       'guias-rapidas': 'GR',
+      'guia-visual': 'GV',
     };
-    expect(DOCUMENT_TYPES).toHaveLength(10);
+    expect(DOCUMENT_TYPES).toHaveLength(11);
     for (const type of DOCUMENT_TYPES) {
       expect(DOCUMENT_CATALOG[type].sigla).toBe(expectedSiglas[type]);
       expect(documentCode('GRUTA', type)).toBe(`GRUTA-${expectedSiglas[type]}-001`);

@@ -4,6 +4,8 @@ description: Diagrams in documents: Mermaid (.mmd) and draw.io (.drawio) sources
 
 # Diagrams
 
+How users work with the system (who does what, which screens) is not Mermaid: use visual flows (`handover guide user-flows`).
+
 Prefer `flowchart LR` and aim for 5 to 6 nodes per diagram, never more than 8 (more is unreadable on portrait A4); a tall `flowchart TD` takes a full page. Split bigger flows into several diagrams. `handover lint` warns (`diagram-too-dense`) when a flowchart has more than 8 nodes or an ER diagram more than 6 entities.
 
 For the deployment manual: a deployment diagram (hosts, containers, ports, networks, external services) belongs in draw.io; the release and rollback procedure, the startup order and the backup flow belong in Mermaid.

@@ -30,6 +30,8 @@ Convenciones utilizadas:
 
 ## 2. <Rol 1: nombre del rol> {#rol-1}
 
+<!-- guía: si el manual de usuario tiene el recorrido de este rol, puede reutilizarlo sin copiarlo: ![Recorrido del rol](../manual-usuario/diagramas/recorrido-rol.flujo.yaml) -->
+
 <!-- guía: Mantenga esta guía entre 1 y 2 páginas. Incluya únicamente las 5 a 8 tareas más frecuentes de este rol en pasos cortos numerados, con una figura real por tarea (descomente las líneas de imagen cuando existan en assets/ y agregue [[FIGURAS]] tras [[TOC]] si desea índice de figuras). Para «Dónde encontrar más», cite {{docs.manual-usuario.code}} por título y ancla del manual, nunca por número de página. -->
 
 ### 2.1 Qué hace este rol

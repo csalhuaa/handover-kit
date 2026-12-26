@@ -5,7 +5,13 @@ import { ConfigError, handoverConfigSchema, loadConfig, type HandoverConfig, typ
 import type { SourceLocation } from '../document.js';
 import { getStrings, type MandatoryChapterDef, type ProcedureBlockKey } from '../i18n.js';
 import { listRecipeShots } from '../recapture/run.js';
+import { countFlowSteps, flowFigures, isFlowSource, sectionBlocks } from '../diagrams/flow/document.js';
+import { FlowError } from '../diagrams/flow/schema.js';
+import { flowCaptures, isInside, loadFlow } from '../diagrams/flow/sources.js';
+import { flowStrings } from '../diagrams/flow/strings.js';
+import { listDiagramSourcesInDir } from '../diagrams/index.js';
 import { isDiagramSource } from '../diagrams/paths.js';
+import { assetOwnerDir, imagesUsedBySiblings, normalizeImagePath } from '../shared-images.js';
 import { resolveFigureImagePath, resolveFigureSourcePath, type BlockNode, type ParsedManual } from './parse.js';
 
 export interface Issue {
@@ -234,7 +240,7 @@ function listFilesRecursive(rootDir: string, relPrefix = ''): string[] {
   return files;
 }
 
-function readStaticAllowlist(capturesDir: string): Set<string> {
+export function readStaticAllowlist(capturesDir: string): Set<string> {
   const staticPath = path.join(capturesDir, 'static.txt');
   const allowed = new Set<string>();
   if (!fs.existsSync(staticPath)) {
@@ -593,6 +599,10 @@ export async function lintManual(options: LintManualOptions): Promise<LintResult
       // A diagram source whose PNG is not rendered yet is not a lint error: `check` reports
       // diagram-stale and `build`/`handover diagrams` render it. Only a missing source is an error.
       const figSource = resolveFigureSourcePath(manualDir, img.path);
+      if (isFlowSource(figSource) && !fs.existsSync(figSource)) {
+        errors.push({ code: 'missing-image', ...loc(fig.line), message: lintStrings.messages.missingImage(img.path) });
+        continue;
+      }
       if (isDiagramSource(figSource) && (fig.generated || fs.existsSync(figSource))) {
         if (!fig.generated && figSource.toLowerCase().endsWith('.mmd') && !densityChecked.has(figSource)) {
           densityChecked.add(figSource);
@@ -607,6 +617,9 @@ export async function lintManual(options: LintManualOptions): Promise<LintResult
         }
         continue;
       }
+      if (fs.existsSync(resolved) && !isInside(configDir, resolved)) {
+        warnings.push({ code: 'image-outside-package', ...loc(fig.line), message: lintStrings.messages.imageOutsidePackage(img.path) });
+      }
       if (!fs.existsSync(resolved)) {
         errors.push({
           code: 'missing-image',
@@ -616,6 +629,43 @@ export async function lintManual(options: LintManualOptions): Promise<LintResult
       }
     }
   }
+
+  // Flows: the file and its screenshots must be right, and the same steps must also be written.
+  const flowErrors = flowStrings(locale).errors;
+  const captures = new Set<string>();
+  for (const source of listDiagramSourcesInDir(manualDir).filter(isFlowSource)) flowCaptures(source).forEach((c) => captures.add(c));
+  for (const figure of flowFigures(manualDir, ast)) {
+    if (!fs.existsSync(figure.source)) continue;
+    flowCaptures(figure.source).forEach((c) => captures.add(c));
+    if (!isInside(configDir, figure.source)) {
+      errors.push({ code: 'flow-invalid', ...loc(figure.line), message: flowErrors.outsidePackage(figure.path) });
+      continue;
+    }
+    try {
+      for (const screen of loadFlow(figure.source, locale).screens) {
+        if (screen.markOutdated) {
+          warnings.push({ code: 'flow-mark-outdated', ...loc(figure.line), message: lintStrings.messages.flowMarkOutdated(screen.captura) });
+        }
+      }
+    } catch (err) {
+      if (!(err instanceof FlowError)) throw err;
+      errors.push({ code: 'flow-invalid', ...loc(figure.line), message: `${flowErrors.heading(figure.path)}\n${err.message}` });
+      continue;
+    }
+    const steps = countFlowSteps(figure.source, locale) ?? 0;
+    const at = ast.blocks.findIndex((b) => b.type === 'figure' && b.line === figure.line);
+    const nearby = sectionBlocks(ast.blocks, at);
+    // The visual guide lists every flow in one annex, so there the table may be anywhere.
+    const listed = (docType === 'guia-visual' ? ast.blocks : nearby).some((b) => b.type === 'table' && b.flow === figure.source);
+    const written =
+      listed ||
+      nearby.some((b) => b.type === 'table' && b.rows.length >= steps) ||
+      nearby.filter((b) => b.type === 'list_item' && b.ordered).length >= steps;
+    if (!written) {
+      warnings.push({ code: 'flow-without-text', ...loc(figure.line), message: lintStrings.messages.flowWithoutText(figure.path) });
+    }
+  }
+  for (const capture of captures) referencedPaths.add(normalizeFsPath(capture));
 
   for (const n of ast.notices ?? []) {
     warnings.push({ code: n.code, ...loc(n.line), message: n.message });
@@ -670,9 +720,12 @@ export async function lintManual(options: LintManualOptions): Promise<LintResult
   // 5. Orphan images in assets/
   const assetsDir = path.join(manualDir, 'assets');
   const assetFiles = listFilesRecursive(assetsDir);
+  const usedElsewhere = assetFiles.length > 0 ? imagesUsedBySiblings(manualDir) : new Set<string>();
   for (const relAsset of assetFiles) {
+    // Sidecars written by recapture, not images.
+    if (relAsset.endsWith('.mark.json')) continue;
     const absAsset = path.resolve(assetsDir, relAsset);
-    if (!referencedPaths.has(normalizeFsPath(absAsset))) {
+    if (!referencedPaths.has(normalizeFsPath(absAsset)) && !usedElsewhere.has(normalizeImagePath(absAsset))) {
       warnings.push({
         code: 'orphan-image',
         file: `${docRelDir}/assets/${relAsset}`,
@@ -681,41 +734,64 @@ export async function lintManual(options: LintManualOptions): Promise<LintResult
     }
   }
 
-  // 6. Referenced images without capture recipe or static.txt entry (only if captures/ exists)
-  const capturesDir = path.join(manualDir, 'captures');
-  if (fs.existsSync(capturesDir) && fs.statSync(capturesDir).isDirectory()) {
-    let recipeShotNames: Set<string> | null = null;
-    try {
-      const shots = await listRecipeShots(manualDir, locale);
-      recipeShotNames = new Set(shots.map((s) => s.toLowerCase()));
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      warnings.push({
-        code: 'invalid-capture-recipe',
-        file: `${docRelDir}/captures`,
-        message: lintStrings.messages.invalidCaptureRecipe(msg),
-      });
-    }
-
-    if (recipeShotNames !== null) {
-      const staticAllowlist = readStaticAllowlist(capturesDir);
-      for (const fig of figureBlocks) {
-        for (const img of fig.images) {
-          const normalizedPath = img.path.replace(/\\/g, '/').toLowerCase();
-          // Diagram sources (.mmd/.drawio) are rendered from text, not captured: they have no recipe.
-          if (isDiagramSource(normalizedPath)) continue;
-          const base = path.posix.basename(normalizedPath);
-          const stem = path.posix.basename(normalizedPath, path.posix.extname(normalizedPath));
-          const hasRecipe = recipeShotNames.has(stem) || recipeShotNames.has(base);
-          const isStatic = staticAllowlist.has(base) || staticAllowlist.has(normalizedPath);
-          if (!hasRecipe && !isStatic) {
+  // 6. Referenced images without capture recipe or static.txt entry (only if captures/ exists).
+  // A screenshot of another document is checked against the recipes of that document, its owner.
+  const ownAssets = path.join(manualDir, 'assets');
+  // Screenshots drawn inside this document's flows need a recipe like any other figure.
+  const shown = [
+    ...figureBlocks,
+    ...flowFigures(manualDir, ast).map((figure) => ({
+      line: figure.line,
+      images: flowCaptures(figure.source)
+        .filter((c) => isInside(ownAssets, c))
+        .map((c) => ({ path: path.relative(manualDir, c).replace(/\\/g, '/') })),
+    })),
+  ];
+  const recipesByDir = new Map<string, { shots: Set<string>; allowed: Set<string> } | null>();
+  const recipesOf = async (dir: string) => {
+    if (!recipesByDir.has(dir)) {
+      const capturesDir = path.join(dir, 'captures');
+      let found: { shots: Set<string>; allowed: Set<string> } | null = null;
+      if (fs.existsSync(capturesDir) && fs.statSync(capturesDir).isDirectory()) {
+        try {
+          const shots = await listRecipeShots(dir, locale);
+          found = { shots: new Set(shots.map((s) => s.toLowerCase())), allowed: readStaticAllowlist(capturesDir) };
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          if (dir === manualDir) {
             warnings.push({
-              code: 'image-missing-recipe',
-              ...loc(fig.line),
-              message: lintStrings.messages.imageMissingRecipe(img.path),
+              code: 'invalid-capture-recipe',
+              file: `${docRelDir}/captures`,
+              message: lintStrings.messages.invalidCaptureRecipe(msg),
             });
           }
         }
+      }
+      recipesByDir.set(dir, found);
+    }
+    return recipesByDir.get(dir)!;
+  };
+  await recipesOf(manualDir);
+  for (const fig of shown) {
+    for (const img of fig.images) {
+      const normalizedPath = img.path.replace(/\\/g, '/').toLowerCase();
+      // Diagram sources (.mmd/.drawio/.flujo.yaml) are rendered from text, not captured: they have no recipe.
+      if (isDiagramSource(normalizedPath)) continue;
+      const abs = resolveFigureImagePath(manualDir, img.path);
+      const owner = isInside(manualDir, abs) || !fs.existsSync(abs) ? manualDir : (assetOwnerDir(abs) ?? manualDir);
+      const recipes = await recipesOf(owner);
+      if (!recipes) continue;
+      const base = path.posix.basename(normalizedPath);
+      const stem = path.posix.basename(normalizedPath, path.posix.extname(normalizedPath));
+      const hasRecipe = recipes.shots.has(stem) || recipes.shots.has(base);
+      const ownerRelative = path.relative(owner, abs).replace(/\\/g, '/').toLowerCase();
+      const isStatic = recipes.allowed.has(base) || recipes.allowed.has(normalizedPath) || recipes.allowed.has(ownerRelative);
+      if (!hasRecipe && !isStatic) {
+        warnings.push({
+          code: 'image-missing-recipe',
+          ...loc(fig.line),
+          message: lintStrings.messages.imageMissingRecipe(img.path),
+        });
       }
     }
   }

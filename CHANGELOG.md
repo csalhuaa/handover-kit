@@ -2,6 +2,22 @@
 
 Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). El proyecto sigue [versionado semántico](https://semver.org/lang/es/).
 
+## [2.16.0] - 2026-12-25
+
+### Añadido
+
+- Flujos visuales (`diagramas/<nombre>.flujo.yaml`): «quién hace qué» por carriles (2 a 5 roles, 3 a 8 pasos, preguntas con dos respuestas) y «por qué pantallas paso» (3 a 6 capturas reales numeradas). Validación con mensajes en español e inglés, caché y detección de imagen desactualizada como los demás diagramas, incluidas las capturas usadas.
+- `mark` en las recetas de captura: registra dónde pulsar junto a la captura, sin dibujar sobre ella.
+- `[[FLUJO archivo]]` (`[[FLOW ...]]`): los mismos pasos en una tabla, con el apartado real de cada `seccion`.
+- Documento opcional «Guía visual» (`guia-visual`, sigla GV): A4 apaisado, casi sin texto, con imágenes sueltas en `dist/imagenes/` descargables desde la interfaz. Skill `guia-visual`.
+- Guía `handover guide user-flows`.
+- Una figura puede usar la captura de otro documento del paquete (`../manual-usuario/assets/x.png`), sin copiarla: una sola recaptura deja desactualizados todos los documentos que la muestran, y lint y la vista de evidencia cuentan su uso entre documentos. `check` avisa con `copy-outdated` de las copias antiguas; una imagen fuera del paquete da el aviso `image-outside-package`.
+- Avisos de lint `flow-without-text` y `flow-mark-outdated`; error `flow-invalid`.
+
+### Cambiado
+
+- Las plantillas y skills del manual de usuario y de las guías rápidas explican cuándo dibujar un flujo.
+
 ## [2.15.0] - 2026-12-22
 
 ### Añadido

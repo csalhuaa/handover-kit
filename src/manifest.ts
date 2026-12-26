@@ -29,6 +29,7 @@ export const DOCUMENT_TYPES = [
   'diccionario-datos',
   'dependencias-licencias',
   'guias-rapidas',
+  'guia-visual',
 ] as const;
 
 export type DocumentType = (typeof DOCUMENT_TYPES)[number];
@@ -43,6 +44,8 @@ export interface DocumentCatalogEntry {
   sigla: string;
   level: DocumentLevel;
   chapterPageBreak: boolean;
+  /** Default page orientation of the type (portrait when omitted). */
+  orientation?: 'landscape';
   titles: Record<Locale, string>;
 }
 
@@ -110,6 +113,13 @@ export const DOCUMENT_CATALOG: Record<DocumentType, DocumentCatalogEntry> = {
     chapterPageBreak: true,
     titles: { es: 'Guías rápidas', en: 'Quick guides' },
   },
+  'guia-visual': {
+    sigla: 'GV',
+    level: 'recommended',
+    chapterPageBreak: true,
+    orientation: 'landscape',
+    titles: { es: 'Guía visual', en: 'Visual guide' },
+  },
 };
 
 export function isDocumentType(value: string): value is DocumentType {
@@ -131,6 +141,7 @@ export interface ResolvedDocumentEntry {
   sigla: string;
   level: DocumentLevel;
   chapterPageBreak: boolean;
+  landscape?: boolean;
   custom: boolean;
 }
 
@@ -154,6 +165,7 @@ export function resolveDocumentEntry(entry: DocumentEntry, locale: Locale): Reso
     sigla: cat.sigla,
     level: cat.level,
     chapterPageBreak: entry.chapterPageBreak ?? cat.chapterPageBreak,
+    ...(cat.orientation === 'landscape' ? { landscape: true } : {}),
     custom: false,
   };
 }
@@ -519,6 +531,8 @@ export interface ResolvedDocument {
   status: DocumentStatus;
   title: string;
   audience?: string;
+  /** Printed on landscape pages (flows use their wide drawing). */
+  landscape?: boolean;
   chapterPageBreak: boolean;
   dir: string;
   relDir: string;
@@ -609,6 +623,7 @@ export function loadPackage(dir: string): LoadedPackage {
         title: r.title,
         audience: doc.audience,
         chapterPageBreak: r.chapterPageBreak,
+        ...(r.landscape ? { landscape: true } : {}),
         dir: path.join(packageDir, 'documents', r.key),
         relDir: `documents/${r.key}`,
         included: doc.included !== false,

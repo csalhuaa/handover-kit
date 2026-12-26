@@ -139,7 +139,7 @@ export async function buildStateResponse(options: {
   });
 
   const folios: FolioInfo[] = pkg.documents.map((doc, idx) => {
-    const { docxPath: outPath, docxUrl, pdfUrl } = builtDocumentFiles(doc, pkg.mode);
+    const { docxPath: outPath, docxUrl, pdfUrl, images } = builtDocumentFiles(doc, pkg.mode);
     const docIssues = issuesByArea.get(doc.type) ?? [];
 
     let lastBuildAt: string | null = null;
@@ -178,6 +178,7 @@ export async function buildStateResponse(options: {
       sources: documentSources(doc),
       pdfUrl,
       docxUrl,
+      ...(images ? { images } : {}),
     };
   });
 

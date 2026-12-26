@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { FLOW_IMAGES_DIR, listFlowImages } from '../../diagrams/flow/export.js';
 import { getDocumentOutputFilename, type LoadedPackage, type ResolvedDocument } from '../../manifest.js';
 import { isDeniedSecretPath } from './file.js';
 
@@ -25,12 +26,21 @@ export function assetUrl(relPath: string): string {
 export function builtDocumentFiles(
   doc: ResolvedDocument,
   mode: LoadedPackage['mode'],
-): { docxPath: string; docxUrl: string | null; pdfUrl: string | null } {
+): { docxPath: string; docxUrl: string | null; pdfUrl: string | null; images?: Array<{ name: string; url: string }> } {
   const docxName = getDocumentOutputFilename(doc, mode);
   const pdfName = docxName.replace(/\.docx$/i, '.pdf');
   const urlOf = (name: string): string | null =>
     fs.existsSync(path.join(doc.dir, 'dist', name)) ? assetUrl(`${doc.relDir}/dist/${name}`) : null;
-  return { docxPath: path.join(doc.dir, 'dist', docxName), docxUrl: urlOf(docxName), pdfUrl: urlOf(pdfName) };
+  const images = listFlowImages(path.join(doc.dir, 'dist')).map((name) => ({
+    name,
+    url: assetUrl(`${doc.relDir}/dist/${FLOW_IMAGES_DIR}/${name}`),
+  }));
+  return {
+    docxPath: path.join(doc.dir, 'dist', docxName),
+    docxUrl: urlOf(docxName),
+    pdfUrl: urlOf(pdfName),
+    ...(images.length > 0 ? { images } : {}),
+  };
 }
 
 /** `Content-Disposition` for a download; the name is percent-encoded (RFC 5987), so it cannot inject headers. */

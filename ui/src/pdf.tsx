@@ -60,6 +60,7 @@ function pedirTapa(clave: string): Promise<HTMLCanvasElement> {
 export function Tapa({ url, version }: { url: string; version: string | null }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const [lista, setLista] = useState(false);
+  const [apaisada, setApaisada] = useState(false);
   const clave = conVersion(url, version);
   useEffect(() => {
     let vigente = true;
@@ -69,6 +70,7 @@ export function Tapa({ url, version }: { url: string; version: string | null }) 
         if (!vigente || !d) return;
         d.width = c.width;
         d.height = c.height;
+        setApaisada(c.width > c.height);
         d.getContext('2d')?.drawImage(c, 0, 0);
         setLista(true);
       })
@@ -77,7 +79,7 @@ export function Tapa({ url, version }: { url: string; version: string | null }) 
       vigente = false;
     };
   }, [clave]);
-  return <canvas ref={ref} class={`tapa-pdf ${lista ? 'lista' : ''}`} aria-hidden="true" />;
+  return <canvas ref={ref} class={`tapa-pdf ${lista ? 'lista' : ''} ${apaisada ? 'apaisada' : ''}`} aria-hidden="true" />;
 }
 
 function Pagina({ pdf, n, ancho, alto, raiz }: { pdf: PDFDocumentProxy; n: number; ancho: number; alto: number; raiz: { current: HTMLElement | null } }) {

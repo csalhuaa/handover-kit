@@ -272,7 +272,7 @@ documents:
     expect(aeText).toContain('Entorno temporal con datos ficticios');
   });
 
-  it('init + new for all 10 types produces 0 lint errors, each from its own template', async () => {
+  it('init + new for all 11 types produces 0 lint errors, each from its own template', async () => {
     const dir = makeTempDir();
     expect(await runCli(['init', '--dir', dir], { io: createCaptureIo().io })).toBe(0);
 
@@ -286,6 +286,7 @@ documents:
       'dependencias-licencias',
       'diccionario-datos',
       'guias-rapidas',
+      'guia-visual',
     ] as const;
 
     for (const type of withTemplateTypes) {

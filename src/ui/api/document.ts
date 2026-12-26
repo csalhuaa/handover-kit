@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { variantOf } from '../../diagrams/index.js';
 import { loadApiData, loadApiNotes } from '../../api.js';
 import { checkPackage, collectManifestPlaceholders } from '../../check.js';
 import { coverGaps, originOfWarning, type GapOrigin } from '../../delivery-gaps.js';
@@ -104,7 +105,7 @@ function isInsidePkg(pkgDir: string, absPath: string): boolean {
 }
 
 function figureAssetUrl(pkg: LoadedPackage, doc: ResolvedDocument, imgPath: string): string | null {
-  const abs = resolveFigureImagePath(doc.dir, imgPath);
+  const abs = resolveFigureImagePath(doc.dir, imgPath, variantOf(doc));
   if (!isInsidePkg(pkg.dir, abs)) return null;
   const rel = path.relative(pkg.dir, abs).replace(/\\/g, '/');
   if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return null;
@@ -141,7 +142,7 @@ function renderFigureInner(
     .map((img) => {
       const url = figureAssetUrl(pkg, doc, img.path);
       if (!url) return '';
-      return `<img src="${escapeHtml(url)}" alt="${escapeHtml(block.caption)}"${sizeAttrs(resolveFigureImagePath(doc.dir, img.path))} loading="lazy" />`;
+      return `<img src="${escapeHtml(url)}" alt="${escapeHtml(block.caption)}"${sizeAttrs(resolveFigureImagePath(doc.dir, img.path, variantOf(doc)))} loading="lazy" />`;
     })
     .filter(Boolean)
     .join('');
@@ -362,7 +363,7 @@ export async function getDocumentResponse(
     return { status: 404, body: { error: ui.documentNotFound(docType) } satisfies ApiError };
   }
 
-  const { docxPath: outPath, docxUrl, pdfUrl } = builtDocumentFiles(doc, pkg.mode);
+  const { docxPath: outPath, docxUrl, pdfUrl, images } = builtDocumentFiles(doc, pkg.mode);
 
   const source = loadDocumentSource(doc.dir, doc.relDir);
   if (!source) {
@@ -378,6 +379,7 @@ export async function getDocumentResponse(
       build: fs.existsSync(outPath) ? 'stale' : 'missing',
       pdfUrl,
       docxUrl,
+      ...(images ? { images } : {}),
     };
     return { status: 200, body: view };
   }
@@ -503,6 +505,7 @@ export async function getDocumentResponse(
     ...(staleByData ? { staleByData } : {}),
     pdfUrl,
     docxUrl,
+    ...(images ? { images } : {}),
   };
   return { status: 200, body: view };
 }

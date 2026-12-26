@@ -979,6 +979,7 @@ describe('turn 2 refinements: manifest vars, catalog titles, chapterPageBreak, o
       'manual-despliegue',
       'diccionario-datos',
       'guias-rapidas',
+      'guia-visual',
     ];
     for (const type of DOCUMENT_TYPES) {
       expect(DOCUMENT_CATALOG[type].chapterPageBreak).toBe(expectedTrue.includes(type));

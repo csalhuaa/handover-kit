@@ -54,6 +54,8 @@ export interface FolioInfo {
   /** GET /api/asset?path= of the built files; null when they do not exist. */
   pdfUrl: string | null;
   docxUrl: string | null;
+  /** Loose images of the drawings (visual guide), offered as downloads. */
+  images?: Array<{ name: string; url: string }>;
 }
 
 export interface StateResponse {
@@ -542,6 +544,8 @@ export interface DocumentView {
   /** GET /api/asset?path= of the PDF and the Word file, when built. */
   pdfUrl: string | null;
   docxUrl: string | null;
+  /** Loose images of the drawings (visual guide), offered as downloads. */
+  images?: Array<{ name: string; url: string }>;
 }
 
 // ---------------------------------------------------------------------------

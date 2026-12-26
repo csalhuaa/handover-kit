@@ -42,6 +42,8 @@ export interface CaptureShot {
   before?: (page: Page) => Promise<void> | void;
   clip?: ShotClip;
   mask?: string[];
+  /** Locator of the place to press: its box is recorded next to the screenshot, not drawn on it. */
+  mark?: string;
   fullPage?: boolean;
   waitMs?: number;
 }
@@ -134,6 +136,8 @@ export interface AndroidCaptureShot {
   waitMs?: number;
   crop?: AndroidShotCrop;
   mask?: AndroidMaskEntry[];
+  /** Text, bounds or rectangle of the place to tap, recorded next to the screenshot. */
+  mark?: AndroidMaskEntry;
   timeout?: number;
 }
 

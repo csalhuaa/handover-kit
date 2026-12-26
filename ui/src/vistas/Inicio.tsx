@@ -14,6 +14,7 @@ const PARA: Record<string, string> = {
   'diccionario-datos': 'Tablas, columnas y relaciones de la base',
   'dependencias-licencias': 'Paquetes de terceros y sus licencias',
   'guias-rapidas': 'Una o dos páginas por rol, para imprimir',
+  'guia-visual': 'El sistema en dibujos: quién hace qué y por qué pantallas pasa cada rol',
 };
 
 /** Primera vista cuando el repositorio todavía no tiene paquete de entrega. */

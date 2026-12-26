@@ -64,6 +64,13 @@ El manual parte de una visión general del sistema y las tareas comunes a todos 
 
 Describa brevemente el ciclo de trabajo que el sistema resuelve de principio a fin y cómo interactúan los distintos roles en cada etapa.
 
+<!-- guía: si el proceso pasa por más de un rol, dibuje «quién hace qué» y ponga debajo la misma lista en texto (formato del archivo: handover guide user-flows). Con un solo rol basta una lista corta de etapas o un recorrido.
+
+![Cómo se atiende un pedido, de principio a fin](diagramas/proceso-pedido.flujo.yaml)
+
+[[FLUJO diagramas/proceso-pedido.flujo.yaml]]
+-->
+
 ### 2.3 Roles del sistema
 
 Tabla: Roles y responsabilidades principales
@@ -124,6 +131,11 @@ Describa aquí los pasos del proceso principal del negocio que atraviesa varios 
 ### 5.1 Administrador
 
 Documente aquí las tareas exclusivas del rol Administrador, sin repetir las tareas comunes.
+
+<!-- guía: cada rol abre con el recorrido de su objetivo principal (pantallas reales, en orden) y sigue con sus procedimientos.
+
+![Recorrido del vendedor para registrar un pedido](diagramas/recorrido-vendedor.flujo.yaml)
+-->
 
 <!-- opcional: incluya este capítulo para documentar validaciones y reglas de negocio -->
 ## 6. Reglas del sistema
