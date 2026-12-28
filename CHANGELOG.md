@@ -2,6 +2,29 @@
 
 Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). El proyecto sigue [versionado semántico](https://semver.org/lang/es/).
 
+## [2.19.0] - 2026-12-28
+
+### Añadido
+
+- Entrega para el propio equipo en la interfaz: «¿Para quién es?» al crear el paquete, sin datos del cliente, garantía ni firmas. En el CLI, `handover init --internal`.
+- `handover stamp <documento>`: anota en `prueba-lectura.yaml` y `completitud.yaml` la huella de lo revisado, para saber si cambió después.
+- `handover skills install --force`, y avisos `completeness-invalid` y `reading-test-invalid`.
+- `docs/referencia.md`, con el detalle que antes ocupaba el README.
+- Prueba en CI de la instalación limpia del paquete npm, en Windows y Linux.
+
+### Cambiado
+
+- `handover skills install` ya no reemplaza una skill ajena con el mismo nombre ni escribe a través de enlaces: lo avisa. Con `--force` guarda antes una copia fuera de la carpeta de skills. Un agente mal escrito en `--target` es un error.
+- macOS deja de probarse en CI.
+
+### Corregido
+
+- Los avisos de prueba de lectura y de auditoría desactualizadas comparaban fechas de archivo, que cambian al clonar; además, `completeness-stale` nunca veía los cambios del texto.
+- Un registro de auditoría con YAML inválido o con huecos escritos de otra forma se ignoraba en silencio.
+- `handover --help` no mostraba `skills install` ni `diagrams --check`.
+- La guía visual creaba su propia carpeta `captures/` aunque el paquete tuviera manual de usuario.
+- La compilación fallaba si estaba abierta la copia `.ANTERIOR`, y no avisaba si no podía apartar la salida vieja.
+
 ## [2.18.1] - 2026-12-27
 
 ### Añadido

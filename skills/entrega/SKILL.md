@@ -78,7 +78,7 @@ No skill: follow the template and `handover guide facts`.
 
 Outputs: `documents/<tipo>/dist/`. Rebuild after the last change to `findings.yaml` or results, or `handover check` reports `doc-stale`.
 
-1. Run `handover sync`, `handover build --all`, `handover check` (`--brief` for routine). Fix every error (`→ <command>`). Run a fresh completeness audit (`handover guide completeness`).
+1. Run `handover sync`, `handover build --all`, `handover check` (`--brief` for routine). Fix every error (`→ <command>`). Run a fresh completeness audit (`handover guide completeness`, then `handover stamp <tipo>`).
 2. Run `handover check --layout`; inspect flagged pages, cover and TOC (`handover guide layout`).
 3. Summarize pages/status, open findings and questions.
 4. Once client fills data, set `status: final`; `handover check --final` must pass with 0 errors.

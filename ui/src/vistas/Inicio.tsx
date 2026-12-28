@@ -23,8 +23,12 @@ export function Inicio({ setup, alCrear }: { setup: SetupResponse; alCrear: () =
   const [nombre, setNombre] = useState(setup.suggested.name);
   const [version, setVersion] = useState(setup.suggested.version);
   const [cliente, setCliente] = useState('');
+  const [interna, setInterna] = useState(false);
   const [prefijo, setPrefijo] = useState(setup.suggested.prefix);
-  const habituales = setup.documents.filter((d) => d.recommended).map((d) => d.type);
+  // Sin cliente no hay acta que firmar ni aceptación: no se marcan solas, pero se pueden elegir.
+  const delCliente = ['acta-entrega', 'pruebas-aceptacion'];
+  const recomendados = setup.documents.filter((d) => d.recommended).map((d) => d.type);
+  const habituales = interna ? recomendados.filter((t) => !delCliente.includes(t)) : recomendados;
   const [elegidos, setElegidos] = useState<string[]>(habituales);
   const [creando, setCreando] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -51,7 +55,7 @@ export function Inicio({ setup, alCrear }: { setup: SetupResponse; alCrear: () =
     setCreando(true);
     setError(null);
     try {
-      await postSetup({ name: nombre.trim(), version: version.trim(), client: cliente.trim() || null, prefix: prefijo, documents: setup.documents.filter((d) => elegidos.includes(d.type)).map((d) => d.type), ...(conManual && vista !== 'computer' && (!separados || apps.web.si) ? { view: vista } : {}), ...(separados ? { manuals: manuales } : {}) });
+      await postSetup({ name: nombre.trim(), version: version.trim(), client: interna ? null : cliente.trim() || null, ...(interna ? { internal: true } : {}), prefix: prefijo, documents: setup.documents.filter((d) => elegidos.includes(d.type)).map((d) => d.type), ...(conManual && vista !== 'computer' && (!separados || apps.web.si) ? { view: vista } : {}), ...(separados ? { manuals: manuales } : {}) });
       window.location.hash = '#/mesa';
       alCrear();
     } catch (x) {
@@ -68,7 +72,7 @@ export function Inicio({ setup, alCrear }: { setup: SetupResponse; alCrear: () =
           <p>
             {setup.repo.isGit
               ? <>Se creará en <code>{setup.packageDir}</code>, dentro del repositorio {setup.repo.name}{setup.repo.branch ? <>, rama <code>{setup.repo.branch}</code></> : null}{setup.repo.commit ? <>, commit <code>{corto(setup.repo.commit)}</code></> : null}. No se toca nada más.</>
-              : <>Se creará en <code>{setup.packageDir}</code>. Esta carpeta no es un repositorio git: podrás escribir y compilar, pero para firmar hace falta un commit entregado.</>}
+              : <>Se creará en <code>{setup.packageDir}</code>. Esta carpeta no es un repositorio git: podrás escribir y compilar, pero para {interna ? 'entregar' : 'firmar'} hace falta un commit entregado.</>}
           </p>
         </header>
 
@@ -81,7 +85,19 @@ export function Inicio({ setup, alCrear }: { setup: SetupResponse; alCrear: () =
               <label>Siglas<input value={prefijo} required maxLength={6} autocomplete="off" aria-describedby="in-siglas" aria-invalid={prefijoMal} onInput={(e) => setPrefijo(e.currentTarget.value.toUpperCase())} /></label>
             </div>
             <p id="in-siglas" class={prefijoMal ? 'mal' : 'ayuda'}>{prefijoMal ? 'Usa de 2 a 6 letras o números, sin tildes.' : `Encabezan el código de cada documento, como ${prefijo || 'APP'}-MU-001.`}</p>
-            <label>Cliente (opcional)<input value={cliente} autocomplete="organization" onInput={(e) => setCliente(e.currentTarget.value)} /></label>
+            <fieldset class="opciones">
+              <legend>¿Para quién es?</legend>
+              {[[false, 'Un cliente', 'Con acta y firmas.'], [true, 'Mi propio equipo', 'Sin datos del cliente ni firmas.']].map(([v, texto, nota]) => (
+                <label key={String(v)} class={interna === v ? 'elegida' : ''}>
+                  <input type="radio" name="para-quien" checked={interna === v} onChange={() => {
+                    setInterna(v as boolean);
+                    setElegidos((x) => v ? x.filter((t) => !delCliente.includes(t)) : [...new Set([...x, ...recomendados.filter((t) => delCliente.includes(t))])]);
+                  }} />
+                  <span>{texto}<small class="ayuda">{nota}</small></span>
+                </label>
+              ))}
+            </fieldset>
+            {!interna && <label>Cliente (opcional)<input value={cliente} autocomplete="organization" onInput={(e) => setCliente(e.currentTarget.value)} /></label>}
           </section>
 
           <fieldset class="inicio-docs">
@@ -112,7 +128,7 @@ export function Inicio({ setup, alCrear }: { setup: SetupResponse; alCrear: () =
           <button class="boton grande" type="submit" disabled={!listo || creando}>{creando ? 'Creando…' : `Crear el paquete con ${plural(total, 'documento', 'documentos')}`}</button>
           <p class="ayuda">{setup.agent
             ? 'Después, toma las decisiones que sepas, vuelve al chat y escribe «listo»: tu agente escribe solo estos documentos.'
-            : 'Después, tu agente escribe los documentos con el encargo que te dará la siguiente pantalla. Tú respondes, revisas, compilas y firmas desde aquí.'}</p>
+            : 'Después, tu agente escribe los documentos con el encargo que te dará la siguiente pantalla. Tú respondes, revisas, compilas y ' + (interna ? 'entregas' : 'firmas') + ' desde aquí.'}</p>
         </footer>
       </form>
     </main>

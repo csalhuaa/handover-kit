@@ -19,6 +19,20 @@ export const NOMBRE_DESTINO: Record<DestinationType, string> = {
   mobile: 'Aplicación móvil (tienda o APK)',
 };
 
+/** En una entrega interna no hay cliente: cambian estos nombres y el resto se queda igual. */
+export const nombreParte = (p: PlanPart, interna?: boolean): string => (interna && p === 'support' ? 'Soporte' : NOMBRE_PARTE[p]);
+
+const DESTINO_INTERNO: Partial<Record<DestinationType, string>> = {
+  server: 'Servidor propio con Docker',
+  cloud: 'Servicio en la nube en nuestra cuenta',
+  provider: 'Lo opera un proveedor',
+};
+export const nombreDestino = (t: DestinationType, interna?: boolean): string => (interna && DESTINO_INTERNO[t]) || NOMBRE_DESTINO[t];
+
+/** Las pantallas y el paso «Probar» de la aceptación solo se quitan en una entrega interna sin su documento. */
+export const sinAceptacion = (state: { internal?: true; folios: Array<{ type: string }> } | null | undefined): boolean =>
+  !!state?.internal && !state.folios.some((f) => f.type === 'pruebas-aceptacion');
+
 export const estadoParte = (p: PlanPartInfo): string =>
   p.state === 'unknown' ? 'Todavía no lo sé' : p.state === 'pending' ? 'Sin responder' : p.state === 'partial' ? 'Incompleta' : 'Decidida';
 

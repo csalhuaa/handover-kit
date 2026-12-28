@@ -39,6 +39,9 @@ const OPTIONAL: ReadonlySet<DeliveryKey> = new Set([
   'dates.signature',
 ]);
 
+/** Data an internal delivery has no use for; whatever the file already says stays untouched. */
+const CLIENT_ONLY = /^(client\.|approver\.|dates\.signature$)/;
+
 export interface DeliveryHttpResult {
   status: number;
   etag?: string;
@@ -64,9 +67,10 @@ const declaredAbsent = (doc: YAML.Document): string[] => ((doc.toJS() as { deliv
 function responseOf(content: string, etag: string): DeliveryResponse {
   const doc = YAML.parseDocument(content);
   const notApplicable = declaredAbsent(doc);
+  const internal = doc.getIn(['delivery', 'internal']) === true;
   return {
     etag,
-    fields: DELIVERY_KEYS.map((key) => {
+    fields: DELIVERY_KEYS.filter((key) => !internal || !CLIENT_ONLY.test(key)).map((key) => {
       const raw = doc.getIn(pathOf(key));
       const text = raw === undefined || raw === null ? '' : String(raw);
       const no = !text && notApplicable.includes(key);

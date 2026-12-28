@@ -45,6 +45,8 @@ const setupSchema = z.object({
   version: oneLine(50).pipe(z.string().min(1)),
   client: oneLine(200).nullable(),
   prefix: z.string().regex(/^[A-Z0-9]{2,6}$/),
+  /** «¿Para quién es?» «Mi propio equipo». */
+  internal: z.boolean().optional(),
   documents: z.array(z.enum(DOCUMENT_TYPES)).min(1),
   view: z.enum(MANUAL_VIEWS).optional(),
   manuals: z
@@ -155,7 +157,7 @@ export function getSetupResponse(packageDir: string, repoDir: string, kit: KitIn
 }
 
 /** What the form of the interface says about the delivery; `handover init --docs` leaves it to the detection. */
-type Identity = Pick<z.infer<typeof setupSchema>, 'name' | 'version' | 'client' | 'prefix'>;
+type Identity = Pick<z.infer<typeof setupSchema>, 'name' | 'version' | 'client' | 'prefix' | 'internal'>;
 
 function buildManifest(
   types: DocumentType[],
@@ -176,7 +178,7 @@ function buildManifest(
     doc.setIn(['delivery', 'codePrefix'], identity.prefix);
     doc.setIn(['delivery', 'product', 'name'], identity.name);
     doc.setIn(['delivery', 'product', 'version'], identity.version);
-    if (identity.client) doc.setIn(['delivery', 'client', 'organization'], identity.client);
+    if (identity.client && !identity.internal) doc.setIn(['delivery', 'client', 'organization'], identity.client);
   }
   const repo = relativePosix(packageDir, repoDir) || '.';
   if (repo !== '../..') doc.setIn(['delivery', 'source', 'repo'], repo);
@@ -203,6 +205,14 @@ function buildManifest(
   const text = doc.toString({ lineWidth: 0 });
   createManifestSchema('es').parse(YAML.parse(text));
   return text;
+}
+
+/** The manifest of a delivery to the team itself: `internal: true`, with no client, approver or signature date. */
+export function internalManifest(text: string): string {
+  const doc = YAML.parseDocument(text.replace(/^  # internal: true.*$/m, '  internal: true'));
+  if (doc.getIn(['delivery', 'internal']) !== true) doc.setIn(['delivery', 'internal'], true);
+  for (const path of [['client'], ['approver'], ['dates', 'signature']]) doc.deleteIn(['delivery', ...path]);
+  return doc.toString({ lineWidth: 0 });
 }
 
 /** First path that must be a folder but is a file, so nothing gets half created. */
@@ -235,6 +245,7 @@ export function createPackage(options: {
   io?: ScaffoldLog;
   view?: ManualView;
   manuals?: Array<{ app: 'web' | 'mobile'; title: string }>;
+  internal?: boolean;
 }): { blocked: string } | ({ blocked?: undefined } & ScaffoldCounts) {
   const { packageDir, repoDir, identity, gitProbe, templatePath } = options;
   const io = options.io ?? { log: () => {}, warn: () => {} };
@@ -243,13 +254,14 @@ export function createPackage(options: {
   const blocked = blockedFolder(packageDir, types, manuals);
   if (blocked) return { blocked: relativePosix(repoDir, blocked) };
 
-  const manifest = buildManifest(types, packageDir, repoDir, identity, gitProbe, manuals);
+  const built = buildManifest(types, packageDir, repoDir, identity, gitProbe, manuals);
+  const manifest = options.internal ? internalManifest(built) : built;
   let created = 0;
   let skipped = 0;
   for (const type of types) {
     if (type !== 'manual-usuario') {
       const variant = type === 'manual-despliegue' ? detectDeploymentVariant(repoDir) : undefined;
-      const counts = scaffoldDocument({ configDir: packageDir, type, key: type, locale: 'es', io, variant });
+      const counts = scaffoldDocument({ configDir: packageDir, type, key: type, locale: 'es', io, variant, hasUserManual: types.includes('manual-usuario') });
       created += counts.created;
       skipped += counts.skipped;
     }
@@ -286,7 +298,7 @@ export function postSetupResponse(options: {
     const field = parsed.error.issues[0]?.path.join('.') || 'body';
     return { status: 400, body: { error: ui.setupInvalid(field) } };
   }
-  const created = createPackage({ packageDir, repoDir, types: parsed.data.documents, identity: parsed.data, view: parsed.data.view, manuals: parsed.data.manuals });
+  const created = createPackage({ packageDir, repoDir, types: parsed.data.documents, identity: parsed.data, view: parsed.data.view, manuals: parsed.data.manuals, internal: parsed.data.internal });
   if (created.blocked) return { status: 409, body: { error: ui.setupBlocked(created.blocked) } };
   return { status: 201, body: getSetupResponse(packageDir, repoDir, kit, agent) };
 }

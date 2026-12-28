@@ -121,7 +121,8 @@ const OPCIONES: Array<{ id: Opcion; nombre: string; explica: string; campo: stri
 
 /** «¿Qué hacemos con esto?»: cuatro salidas excluyentes. Lo escrito nunca se pierde si algo falla. */
 function Decision({ f, etag, alGuardar, alRecargar, alDecidir }: { f: FindingView; etag: string | null; alDecidir?: (resumen: string) => void } & Acciones) {
-  const { notas, decidido } = useDatos();
+  const { state, notas, decidido } = useDatos();
+  const interna = !!state?.internal;
   const actual = decisionDe(notas, f.id);
   const [elegida, setElegida] = useState<Opcion | null>(null);
   const [texto, setTexto] = useState<string | null>(null);
@@ -189,7 +190,7 @@ function Decision({ f, etag, alGuardar, alRecargar, alDecidir }: { f: FindingVie
           {OPCIONES.map((o) => (
             <label key={o.id} class={opcion === o.id ? 'elegida' : ''}>
               <input type="radio" name={nombre} value={o.id} checked={opcion === o.id} onChange={() => { setElegida(o.id); setTexto(null); setError(null); }} />
-              <span><strong>{o.nombre}</strong><span class="ayuda">{o.explica}</span></span>
+              <span><strong>{o.nombre}</strong><span class="ayuda">{interna ? o.explica.replace('El cliente lo verá', 'Se verá') : o.explica}</span></span>
             </label>
           ))}
         </fieldset>
@@ -208,7 +209,7 @@ function Decision({ f, etag, alGuardar, alRecargar, alDecidir }: { f: FindingVie
             </label>
             <label class="casilla">
               <input type="checkbox" checked={plazo === 'open'} onChange={(e) => setFecha(e.currentTarget.checked ? 'open' : '')} />
-              <span>La fecha queda por acordar con el cliente</span>
+              <span>La fecha queda por acordar{interna ? '' : ' con el cliente'}</span>
             </label>
           </fieldset>
         )}

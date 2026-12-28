@@ -66,7 +66,8 @@ import {
   loadFindings,
   type Finding,
 } from './findings.js';
-import { getStrings } from './i18n.js';
+import { getStrings, planWords } from './i18n.js';
+import { COMPLETENESS_RECORDS, completenessFindings, READING_RECORDS, readRecord, staleSource } from './records.js';
 import {
   DEFAULT_ATTENTION_LICENSES,
   getDocumentOutputFilename,
@@ -90,7 +91,7 @@ import {
   generatedDiagramState,
   isDiagramSource,
 } from './diagrams/index.js';
-import { flowFigures, flowInputs } from './diagrams/flow/document.js';
+import { completenessSources, flowFigures, flowInputs } from './diagrams/flow/document.js';
 import { readStaticAllowlist } from './manual/lint.js';
 import { listRecipeShots } from './recapture/run.js';
 import { resolveFigureImagePath, resolveFigureSourcePath, type ParsedManual } from './manual/parse.js';
@@ -1860,89 +1861,37 @@ export async function checkPackage(options: CheckPackageOptions): Promise<CheckR
 
     // Visual guide: check that the 5-second reading test record exists and is up to date.
     if (doc.type === 'guia-visual' && !looksLikeTemplate(doc.dir, documentKind(doc))) {
-      const recordName = ['prueba-lectura.yaml', 'reading-test.yaml'].find((name) => {
-        const p = path.join(doc.dir, name);
-        return fs.existsSync(p) && fs.readFileSync(p, 'utf8').trim().length > 0;
-      });
-      if (!recordName) {
-        issues.push({
-          code: 'reading-test-missing',
-          level: 'warning',
-          area: doc.type,
-          file: `${doc.relDir}/prueba-lectura.yaml`,
-          message: cStrings.readingTestMissing(doc.type),
-        });
+      const record = readRecord(doc.dir, READING_RECORDS);
+      const at = { level: 'warning' as const, area: doc.type, file: `${doc.relDir}/${record?.name ?? READING_RECORDS[0]}` };
+      if (!record) {
+        issues.push({ ...at, code: 'reading-test-missing', message: cStrings.readingTestMissing(doc.type) });
+      } else if (record.problem) {
+        issues.push({ ...at, code: 'reading-test-invalid', message: cStrings.readingTestInvalid(doc.type, record.name, record.problem) });
       } else {
-        const recordMtime = fs.statSync(path.join(doc.dir, recordName)).mtimeMs;
-        for (const flow of flowFigures(doc.dir, parsed)) {
-          if (fs.existsSync(flow.source) && fs.statSync(flow.source).mtimeMs > recordMtime + 1000) {
-            issues.push({
-              code: 'reading-test-stale',
-              level: 'warning',
-              area: doc.type,
-              file: `${doc.relDir}/${recordName}`,
-              message: cStrings.readingTestStale(doc.type, path.basename(flow.source)),
-            });
-          }
-        }
+        const stale = staleSource(record, doc.dir, flowFigures(doc.dir, parsed).map((f) => f.source));
+        if (stale) issues.push({ ...at, code: 'reading-test-stale', message: cStrings.readingTestStale(doc.type, stale) });
       }
     }
 
     // Completeness audit: catches missing coverage before handing a document to the person.
     if (!looksLikeTemplate(doc.dir, documentKind(doc))) {
-      const compName = ['completitud.yaml', 'completeness.yaml'].find((name) => {
-        const p = path.join(doc.dir, name);
-        return fs.existsSync(p) && fs.readFileSync(p, 'utf8').trim().length > 0;
-      });
-      if (!compName) {
+      const record = readRecord(doc.dir, COMPLETENESS_RECORDS);
+      const at = { level: 'warning' as const, area: doc.type, file: `${doc.relDir}/${record?.name ?? COMPLETENESS_RECORDS[0]}` };
+      if (!record) {
         if (documentKind(doc) === 'manual-usuario' || doc.type === 'guia-visual') {
-          issues.push({
-            code: 'completeness-missing',
-            level: 'warning',
-            area: doc.type,
-            file: `${doc.relDir}/completitud.yaml`,
-            message: cStrings.completenessMissing(doc.type),
-          });
+          issues.push({ ...at, code: 'completeness-missing', message: cStrings.completenessMissing(doc.type) });
         }
+      } else if (!record.data) {
+        issues.push({ ...at, code: 'completeness-invalid', message: cStrings.completenessInvalid(doc.type, record.name, record.problem!) });
       } else {
-        const compPath = path.join(doc.dir, compName);
-        const compMtime = fs.statSync(compPath).mtimeMs;
-        const tracked = [
-          ...source.files.map((f) => path.resolve(doc.dir, f)),
-          ...flowFigures(doc.dir, parsed).map((f) => f.source),
-        ];
-        const newer = tracked.find((f) => fs.existsSync(f) && fs.statSync(f).mtimeMs > compMtime + 1000);
-        if (newer) {
-          issues.push({
-            code: 'completeness-stale',
-            level: 'warning',
-            area: doc.type,
-            file: `${doc.relDir}/${compName}`,
-            message: cStrings.completenessStale(doc.type, path.basename(newer)),
-          });
+        const stale = staleSource(record, doc.dir, completenessSources(pkg.dir, doc.dir, source.files, parsed));
+        if (stale) issues.push({ ...at, code: 'completeness-stale', message: cStrings.completenessStale(doc.type, stale) });
+        const { hasCoverage, gaps } = completenessFindings(record.data);
+        if (!hasCoverage) {
+          issues.push({ ...at, code: 'completeness-invalid', message: cStrings.completenessInvalid(doc.type, record.name, 'covered') });
         }
-        try {
-          const parsedComp = YAML.parse(fs.readFileSync(compPath, 'utf8')) as {
-            faltantes?: unknown;
-            missing?: unknown;
-          } | null;
-          const rawGaps = [
-            ...(Array.isArray(parsedComp?.faltantes) ? parsedComp.faltantes : []),
-            ...(Array.isArray(parsedComp?.missing) ? parsedComp.missing : []),
-          ];
-          for (const entry of rawGaps) {
-            if (typeof entry === 'string' && entry.trim().length > 0) {
-              issues.push({
-                code: 'completeness-gap',
-                level: 'warning',
-                area: doc.type,
-                file: `${doc.relDir}/${compName}`,
-                message: cStrings.completenessGap(doc.type, entry.trim()),
-              });
-            }
-          }
-        } catch {
-          // Ignore malformed YAML here; completeness-missing/stale handle freshness.
+        for (const gap of gaps) {
+          issues.push({ ...at, code: 'completeness-gap', message: cStrings.completenessGap(doc.type, gap) });
         }
       }
     }
@@ -2225,7 +2174,7 @@ export async function checkPackage(options: CheckPackageOptions): Promise<CheckR
         level: levelFor(docs),
         area: 'delivery',
         file: pkg.configFile,
-        message: cStrings.planUndecided(strings.plan.partNames[part], docs.map((d) => d.title)),
+        message: cStrings.planUndecided(planWords(locale, manifestDelivery.internal).partNames[part], docs.map((d) => d.title)),
         field: `delivery.plan.${part}`,
       });
     }

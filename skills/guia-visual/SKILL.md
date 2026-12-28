@@ -34,7 +34,8 @@ No procedures, no long explanations, no table of contents. A `seccion` in a flow
 1. `handover lint guia-visual` with no errors.
 2. **5-second test, mandatory (run before polishing crops and layout):** a fresh reader or subagent gets only each PNG and must say who starts, what they press and what happens at the end. Record the result in `documents/guia-visual/prueba-lectura.yaml` (otherwise `handover check` warns `reading-test-missing`). Use a **fresh agent for each round of corrections**. Fix and repeat until every drawing passes.
 3. **Completeness audit:** a fresh read-only agent checks every app route and role against the guide and records `documents/guia-visual/completitud.yaml` (`handover guide completeness`).
-4. `handover build guia-visual`: look at every PDF page at normal size (nothing cut, readable, outline on the right place) and at the images in `dist/imagenes/`.
+4. `handover stamp guia-visual` once both records are written (again after repeating a test or audit).
+5. `handover build guia-visual`: look at every PDF page at normal size (nothing cut, readable, outline on the right place) and at the images in `dist/imagenes/`.
 
 ## Never
 

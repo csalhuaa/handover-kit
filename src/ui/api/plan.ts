@@ -7,7 +7,7 @@ import YAML from 'yaml';
 import { z } from 'zod';
 import { valueLooksSecret } from '../../facts-util.js';
 import { loadFactsData } from '../../facts.js';
-import { getStrings } from '../../i18n.js';
+import { getStrings, planWords } from '../../i18n.js';
 import { createManifestSchema, loadPackage, type LoadedPackage } from '../../manifest.js';
 import {
   DESTINATIONS,
@@ -74,7 +74,7 @@ function repoHints(repoDir: string): { docker: boolean; mobile: boolean } {
 
 const sourceOf = (pkg: LoadedPackage): PlanSource => {
   const d = pkg.manifest?.delivery;
-  return { plan: d?.plan as Plan | undefined, contacts: d?.contacts, environments: d?.environments };
+  return { internal: d?.internal, plan: d?.plan as Plan | undefined, contacts: d?.contacts, environments: d?.environments };
 };
 
 function read(configPath: string): { content: string; etag: string } {
@@ -100,13 +100,12 @@ function responseOf(pkg: LoadedPackage, etag: string): PlanResponse {
     etag,
     plan: source.plan ?? {},
     parts: Object.fromEntries(
-      PLAN_PARTS.map((part) => [
-        part,
-        {
-          ...partStatus(part, source),
-          documents: pkg.documents.filter((d) => PART_DOCUMENTS[part].includes(documentKind(d))).map((d) => ({ type: d.type, title: d.title, written: written.has(d.type) })),
-        },
-      ]),
+      PLAN_PARTS.map((part) => {
+        const documents = pkg.documents.filter((d) => PART_DOCUMENTS[part].includes(documentKind(d))).map((d) => ({ type: d.type, title: d.title, written: written.has(d.type) }));
+        // An internal delivery is asked where it runs, its accounts and support; acceptance only when its document is there.
+        const skipped = source.internal && (part === 'temporary' || part === 'handover' || (part === 'acceptance' && !pkg.documents.some((d) => d.type === 'pruebas-aceptacion')));
+        return [part, skipped ? { state: 'decided', missing: [], documents, skipped: true } : { ...partStatus(part, source), documents }];
+      }),
     ) as PlanResponse['parts'],
     supportContact: contact ? { name: contact.name, phone: contact.phone ?? '', email: contact.email ?? '' } : null,
     temporaryUrl: temporary?.url ?? null,
@@ -255,7 +254,7 @@ function askRevision(pkg: LoadedPackage, repoDir: string, before: Plan['destinat
   const to = typeOf(after);
   if (!to || typeOf(before) === to) return [];
   const locale = pkg.config.locale;
-  const names = getStrings(locale).plan.destinations;
+  const names = planWords(locale, pkg.manifest?.delivery.internal).destinations;
   const written = writtenDocs(pkg);
   const docs = pkg.documents.filter((d) => PART_DOCUMENTS.destination.includes(documentKind(d)) && written.has(d.type));
   const from = typeOf(before);

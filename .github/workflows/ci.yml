@@ -21,7 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest]
         node: [22]
         include:
           - os: ubuntu-latest
@@ -69,6 +69,25 @@ jobs:
           node "$CLI" lint
           node "$CLI" build --all --no-pdf
           ls docs/handover/documents/manual-despliegue/dist/*.docx
+
+      # What a stranger gets: the packed tarball, installed in an empty prefix, without the repository.
+      - name: Clean install of the npm package
+        run: |
+          TMP="$(mktemp -d)"
+          npm pack --ignore-scripts --pack-destination "$TMP"
+          npm install -g --prefix "$TMP/pre" "$TMP"/handover-docs-*.tgz
+          export PATH="$TMP/pre/bin:$TMP/pre:$PATH"
+          mkdir "$TMP/repo" && cd "$TMP/repo"
+          git init -q
+          echo smoke > app.txt
+          git add app.txt
+          git commit -qm "initial"
+          handover --version
+          handover skills install --local
+          test "$(ls .agents/skills | wc -l)" -eq 12
+          handover init --docs manual-usuario
+          handover build --all --no-pdf
+          ls docs/handover/documents/manual-usuario/dist/*.docx
 
       - name: Install LibreOffice (Linux)
         if: runner.os == 'Linux' && matrix.node == 22
@@ -145,6 +164,7 @@ jobs:
           mkdir -p "$OUT"
           cp -r dist scripts templates skills guide README.md LICENSE "$OUT"/
           cp -r .claude-plugin .antigravity-plugin "$OUT"/
+          mkdir -p "$OUT/docs" && cp docs/referencia.md "$OUT/docs/"
           # Installable as-is from git: no build scripts and no dev dependencies.
           node -e "
             const fs = require('fs');

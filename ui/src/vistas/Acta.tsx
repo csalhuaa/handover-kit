@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import type { AcceptanceCase, AcceptanceObservation, AcceptanceResponse, AcceptanceTotals, CaseResult, CaseUpdate, FinalCheckIssue, TraceabilityFeatureView, TraceabilityResponse } from '../../../src/ui/contract';
 import { conCambio, criterio } from '../aceptacion';
 import { ApiFailure, getAcceptance, getTraceability, patchCase, patchObservation, postObservation } from '../api';
+import { useDatos } from '../datos';
 import { fechaDia, hoy, plural } from '../format';
 import { useLista } from '../lista';
 import { Panel } from '../panel';
@@ -288,6 +289,7 @@ function Trazabilidad({ data, alElegirCaso }: { data: TraceabilityResponse; alEl
 }
 
 export function Acta() {
+  const interna = !!useDatos().state?.internal;
   const { params } = useRuta();
   const rec = useRecurso(getAcceptance, ['acceptance']);
   const trazaRec = useRecurso(getTraceability, ['acceptance']);
@@ -439,8 +441,8 @@ export function Acta() {
               </div>
               {visibles.length === 0 && (
                 <div class="vacio">
-                  <p>No quedan casos pendientes: ejecutaste los {t.total}. Revisa abajo qué falta para firmar el acta.</p>
-                  <button class="boton sec" type="button" onClick={() => document.getElementById('acta')?.scrollIntoView({ behavior: 'smooth' })}>Ir al acta</button>{' '}
+                  <p>No quedan casos pendientes: ejecutaste los {t.total}. Revisa abajo qué falta para {interna ? 'entregar' : 'firmar el acta'}.</p>
+                  <button class="boton sec" type="button" onClick={() => document.getElementById('acta')?.scrollIntoView({ behavior: 'smooth' })}>{interna ? 'Ir a la entrega' : 'Ir al acta'}</button>{' '}
                   <button class="enlace" type="button" onClick={() => filtrar('todos')}>{`Ver los ${t.total} casos`}</button>
                 </div>
               )}
@@ -464,13 +466,13 @@ export function Acta() {
 
           {resp?.available && veredicto && (
             <section class="grupo" id="acta" aria-labelledby="g-acta">
-              <h2 id="g-acta">Acta</h2>
+              <h2 id="g-acta">{interna ? 'Entrega' : 'Acta'}</h2>
               <p class={`criterio ${veredicto.cumple ? 'ok' : 'mal'}`}>{veredicto.texto}</p>
               {resp.finalCheck.length === 0 ? (
-                <p>Nada impide firmar: <code>handover check --final</code> no encuentra errores.</p>
+                <p>Nada impide {interna ? 'entregar' : 'firmar'}: <code>handover check --final</code> no encuentra errores.</p>
               ) : (
                 <>
-                  <p>{`Para firmar ${resp.finalCheck.length === 1 ? 'falta' : 'faltan'} ${plural(resp.finalCheck.length, 'condición', 'condiciones')}, según el chequeo final de la entrega:`}</p>
+                  <p>{`Para ${interna ? 'entregar' : 'firmar'} ${resp.finalCheck.length === 1 ? 'falta' : 'faltan'} ${plural(resp.finalCheck.length, 'condición', 'condiciones')}, según el chequeo final de la entrega:`}</p>
                   <Faltas lista={resp.finalCheck} />
                 </>
               )}

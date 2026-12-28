@@ -2,7 +2,7 @@
  * Open questions written in a document that a decision of the delivery answers. Only exact texts match (the kit's own
  * and the fixed phrasings of its skills): an unknown question stays a question, however similar it looks.
  */
-import { getStrings } from './i18n.js';
+import { getStrings, planWords } from './i18n.js';
 import { partStatus, supportContact, type MissingDatum, type PlanPart, type PlanSource } from './plan.js';
 
 export interface PlanQuestion {
@@ -53,7 +53,9 @@ export function planQuestion(question: string, source: PlanSource): PlanQuestion
   if (!entry) {
     // The questions the kit blocks print, in case somebody copied one into the text.
     for (const locale of ['es', 'en'] as const) {
-      const found = Object.entries(getStrings(locale).plan.questions).find(([, q]) => normalize(q) === text);
+      const found = [getStrings(locale).plan.questions, planWords(locale, true).questions]
+        .flatMap((questions) => Object.entries(questions))
+        .find(([, q]) => normalize(q) === text);
       if (found) entry = { part: found[0].split('.')[0] as PlanPart, data: [found[0] as MissingDatum] };
     }
   }

@@ -1,6 +1,6 @@
 import { useState } from 'preact/hooks';
 import { useDatos, type Datos } from './datos';
-import { NOMBRE_DESTINO, NOMBRE_PARTE, porDecidir } from './decisiones';
+import { nombreDestino, nombreParte, porDecidir } from './decisiones';
 import { plural, tituloPendiente } from './format';
 import { Icono } from './iconos';
 import { MOVIL, useMedia } from './lista';
@@ -43,16 +43,17 @@ export function modoPorDefecto({ state, hallazgos }: DatosEncargo): Modo {
 const DOCTOR = 'Ejecuta `handover doctor` y aprovecha lo que esté disponible: draw.io para los diagramas de arquitectura y despliegue, Mermaid para los flujos y Chromium o adb para capturas reales. Si falta algo necesario, dime el comando para instalarlo y no lo instales sin mi aprobación.';
 
 /** Lo decidido sobre el destino y lo que sigue sin decidir, para que el agente no lo suponga. */
-function pasosDecisiones({ plan }: DatosEncargo): string[] {
+function pasosDecisiones({ plan, state }: DatosEncargo): string[] {
+  const interna = state?.internal;
   const out: string[] = [];
   const destino = plan?.plan.destination;
   if (destino && destino !== 'unknown') {
     const detalle = [destino.service, destino.system, HOSTED.includes(destino.type) ? destino.domain : undefined].filter(Boolean).join(', ');
-    out.push(`El cliente usará el sistema así (\`delivery.plan\` en \`handover.yaml\`): ${NOMBRE_DESTINO[destino.type]}${detalle ? ` (${detalle})` : ''}. Todo se juzga y se escribe para ese destino.`);
+    out.push(`${interna ? 'El sistema se usará' : 'El cliente usará el sistema'} así (\`delivery.plan\` en \`handover.yaml\`): ${nombreDestino(destino.type, interna)}${detalle ? ` (${detalle})` : ''}. Todo se juzga y se escribe para ese destino.`);
   }
   const faltan = porDecidir(plan);
   if (faltan.length) {
-    out.push(`Todavía no está decidido: ${faltan.map((p) => NOMBRE_PARTE[p].toLowerCase()).join(', ')}. No lo inventes ni lo deduzcas: deja los bloques del kit, que lo imprimen como pregunta.`);
+    out.push(`Todavía no está decidido: ${faltan.map((p) => nombreParte(p, interna).toLowerCase()).join(', ')}. No lo inventes ni lo deduzcas: deja los bloques del kit, que lo imprimen como pregunta.`);
   }
   return out;
 }

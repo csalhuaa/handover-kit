@@ -8,7 +8,7 @@ import { Imagenes } from '../imagenes';
 import { banderasDeTapa, NOMBRE_BANDERA, type BanderaTapa } from '../banderas';
 import { BotonAccion } from '../consola';
 import { useDatos } from '../datos';
-import { NOMBRE_PARTE, porDecidir } from '../decisiones';
+import { nombreParte, porDecidir, sinAceptacion } from '../decisiones';
 import { PLAN_PARTS, type PlanPart } from '../../../src/plan';
 import { Encargo, sinAplicar, trabajoAgente } from '../encargo';
 import { ESTADO_DOC, situacion } from '../folios';
@@ -28,13 +28,13 @@ import { conMarcas, ErrorLectura } from './comunes';
 /** El número y su sustantivo no se separan al cortar la línea. */
 const unido = (texto: string): string => texto.replace(' ', '\u00a0');
 
-export function veredicto(s: StateResponse['seal'], folios: FolioInfo[] = []): string {
+export function veredicto(s: StateResponse['seal'], folios: FolioInfo[] = [], interna = false): string {
   const faltan = folios.filter((f) => f.content === 'template').length;
   if (folios.length > 0 && faltan === folios.length) return 'El paquete está creado. Falta escribirlo';
   if (faltan > 0) return `Falta escribir ${unido(plural(faltan, 'documento', 'documentos'))}`;
-  if (s.readyToSign) return 'Lista para firmar';
+  if (s.readyToSign) return interna ? 'Lista para entregar' : 'Lista para firmar';
   if (s.state === 'blocked') return `${unido(plural(s.blocking, 'error impide', 'errores impiden'))} entregar`;
-  if (s.blocking > 0) return `${unido(plural(s.blocking, 'punto', 'puntos'))} por cerrar antes de firmar`;
+  if (s.blocking > 0) return `${unido(plural(s.blocking, 'punto', 'puntos'))} por cerrar antes de ${interna ? 'entregar' : 'firmar'}`;
   if (s.warnings > 0) return `Se puede entregar, con ${unido(plural(s.warnings, 'aviso', 'avisos'))}`;
   return 'Todo en orden para entregar';
 }
@@ -73,7 +73,7 @@ const turno = (i: InboxItem): number => (i.decision === 'person' ? 4 : i.finding
 /** Lo siguiente que depende de la persona, que se contesta sin salir de la portada. */
 function Pregunta({ items: todos, folios }: { items: InboxItem[]; folios: FolioInfo[] }) {
   const items = [...todos].sort((a, b) => turno(a) - turno(b));
-  const { respondido, recargar, hallazgos } = useDatos();
+  const { state, respondido, recargar, hallazgos } = useDatos();
   const [salto, setSalto] = useState(0);
   const [seguidas, setSeguidas] = useState(0);
   const item = items[salto % items.length];
@@ -133,7 +133,7 @@ function Pregunta({ items: todos, folios }: { items: InboxItem[]; folios: FolioI
     return (
       <div class="pregunta">
         <h2>{item.title}</h2>
-        <p>{item.occurrences === 1 ? 'Falta 1 dato' : `Faltan ${item.occurrences} datos`}: cliente, quién aprueba, quién entrega y fechas. Se completan en un solo formulario y puedes guardarlo a medias.</p>
+        <p>{item.occurrences === 1 ? 'Falta 1 dato' : `Faltan ${item.occurrences} datos`}: {state?.internal ? 'el producto, quién entrega y la fecha' : 'cliente, quién aprueba, quién entrega y fechas'}. Se completan en un solo formulario y puedes guardarlo a medias.</p>
         <div class="fila-botones"><button class="boton" type="button" onClick={() => irA('ficha')}>Completar los datos</button>{otras}</div>
       </div>
     );
@@ -143,7 +143,7 @@ function Pregunta({ items: todos, folios }: { items: InboxItem[]; folios: FolioI
       <h2>{conMarcas(item.title)}</h2>
       {folio && item.file && item.line && <p><a href={`#/expediente?doc=${folio.type}&en=${encodeURIComponent(`${item.file}:${item.line}`)}`}>Verlo en {folio.title}</a></p>}
       {item.plan && <p><button class="boton" type="button" onClick={() => irA('decisiones', { parte: item.plan!.part })}>Responder en Decisiones</button></p>}
-      <CampoNota key={item.id} etiqueta="Escribe el dato que falta" boton="Guardar y seguir" enviar={enviar} enfocar={seguidas > 0} rapidas={item.rule === 'open-question' ? RAPIDAS : []} ayuda={otras} />
+      <CampoNota key={item.id} etiqueta="Escribe el dato que falta" boton="Guardar y seguir" enviar={enviar} enfocar={seguidas > 0} rapidas={item.rule === 'open-question' ? RAPIDAS.filter((r) => !state?.internal || !r.includes('cliente')) : []} ayuda={otras} />
     </div>
   );
 }
@@ -282,12 +282,15 @@ export function Mesa() {
     const plan = datos.plan;
     const sinResponder = plan ? Object.values(plan.parts).filter((p) => p.state === 'pending').length : 0;
     const abiertasPlan = porDecidir(plan);
-    return [
+    const interna = !!s.internal;
+    const conAceptacion = !sinAceptacion(s);
+    const queDecidir = interna ? 'dónde se usará el sistema, qué cuentas necesita y quién da soporte' : 'dónde usará el cliente el sistema, qué recibe y qué soporte tendrá';
+    const lista: Paso[] = [
       {
         id: 'decidir', nombre: 'Decidir', hecho: !!plan && sinResponder === 0, dato: !plan ? 'Leyendo…' : sinResponder ? `${sinResponder} sin responder` : abiertasPlan.length ? `${abiertasPlan.length} sin cerrar` : 'Todo decidido',
         cuerpo: (
           <>
-            <p>{sinResponder && sinEscribir.length < total ? 'Ya hay documentos escritos: estas respuestas los completan. Di dónde usará el cliente el sistema, qué recibe y qué soporte tendrá; lo que no sepas puede quedar como «Todavía no lo sé».' : sinResponder ? 'Antes de escribir, di dónde usará el cliente el sistema, qué recibe y qué soporte tendrá. Lo que no sepas puede quedar como «Todavía no lo sé».' : abiertasPlan.length ? `Quedan sin cerrar: ${abiertasPlan.map((p) => NOMBRE_PARTE[p].toLowerCase()).join(', ')}. Los documentos que las usan llevarán la pregunta.` : 'Las decisiones de la entrega están tomadas. Puedes cambiarlas cuando haga falta.'}</p>
+            <p>{sinResponder && sinEscribir.length < total ? 'Ya hay documentos escritos: estas respuestas los completan. Di ' + queDecidir + '; lo que no sepas puede quedar como «Todavía no lo sé».' : sinResponder ? 'Antes de escribir, di ' + queDecidir + '. Lo que no sepas puede quedar como «Todavía no lo sé».' : abiertasPlan.length ? `Quedan sin cerrar: ${abiertasPlan.map((p) => nombreParte(p, interna).toLowerCase()).join(', ')}. Los documentos que las usan llevarán la pregunta.` : 'Las decisiones de la entrega están tomadas. Puedes cambiarlas cuando haga falta.'}</p>
             <div class="fila-botones">
               <button class={sinResponder ? 'boton' : 'boton sec'} type="button" onClick={() => irA('decisiones')}>{sinResponder ? 'Tomar las decisiones' : 'Ver o cambiar las decisiones'}</button>
               {plan && sinResponder > 0 && (
@@ -323,15 +326,16 @@ export function Mesa() {
       },
       {
         id: 'aceptar', nombre: 'Probar', hecho: !!t && t.total > 0 && t.pending === 0, dato: t ? `${t.total - t.pending} de ${plural(t.total, 'caso', 'casos')}` : 'Sin casos',
-        cuerpo: t ? <><p>El cliente ejecuta los casos de aceptación y se anota el resultado de cada uno.</p><p><button class="boton" type="button" onClick={() => irA('acta')}>{t.pending ? 'Registrar resultados' : 'Ver los resultados'}</button></p></>
+        cuerpo: t ? <><p>{interna ? 'Quien pruebe' : 'El cliente'} ejecuta los casos de aceptación y se anota el resultado de cada uno.</p><p><button class="boton" type="button" onClick={() => irA('acta')}>{t.pending ? 'Registrar resultados' : 'Ver los resultados'}</button></p></>
           : <p>Los casos salen del documento de pruebas de aceptación. {s.folios.some((f) => f.type === 'pruebas-aceptacion') ? 'El documento existe, pero todavía no tiene casos PA-001, PA-002…' : 'Agrégalo al paquete para registrar la aceptación.'}</p>,
       },
       {
-        id: 'firmar', nombre: 'Firmar', hecho: s.seal.readyToSign, dato: s.seal.readyToSign ? 'Lista' : sinEscribir.length ? 'Al final' : s.seal.blocking ? `${s.seal.blocking} por cerrar` : 'Falta aceptar',
-        cuerpo: s.seal.readyToSign ? <p>La aceptación está completa. Descarga el acta y fírmala con el cliente.</p>
-          : <><p>Para firmar no pueden quedar errores en la revisión final{s.seal.blocking ? `: hay ${s.seal.blocking}` : ''}, y los casos críticos deben estar conformes.</p><p><button class="boton sec" type="button" onClick={() => irA('acta')}>Ver qué falta</button></p></>,
+        id: 'firmar', nombre: interna ? 'Entregar' : 'Firmar', hecho: s.seal.readyToSign, dato: s.seal.readyToSign ? 'Lista' : sinEscribir.length ? 'Al final' : s.seal.blocking ? `${s.seal.blocking} por cerrar` : conAceptacion ? 'Falta aceptar' : 'Falta revisar',
+        cuerpo: s.seal.readyToSign ? <p>{!interna ? 'La aceptación está completa. Descarga el acta y fírmala con el cliente.' : 'No queda nada por cerrar. Descarga los documentos y entrégalos.'}</p>
+          : <><p>Para {interna ? 'entregar' : 'firmar'} no pueden quedar errores en la revisión final{s.seal.blocking ? `: hay ${s.seal.blocking}` : ''}{conAceptacion ? ', y los casos críticos deben estar conformes' : ''}.</p>{conAceptacion && <p><button class="boton sec" type="button" onClick={() => irA('acta')}>Ver qué falta</button></p>}</>,
       },
     ];
+    return conAceptacion ? lista : lista.filter((p) => p.id !== 'aceptar');
   };
 
   return (
@@ -342,7 +346,7 @@ export function Mesa() {
         {state && (
           <>
             <header class="mesa-cabeza">
-              <h1>{teToca ? `Te toca a ti: ${tuyo.frase}` : porRevisar ? 'El paquete está creado. Primero decide qué vas a entregar' : veredicto(state.seal, state.folios)}</h1>
+              <h1>{teToca ? `Te toca a ti: ${tuyo.frase}` : porRevisar ? 'El paquete está creado. Primero decide qué vas a entregar' : veredicto(state.seal, state.folios, state.internal)}</h1>
               <p class="mesa-meta">
                 {teToca && state.seal.state === 'blocked' && <span class="aviso-txt">{plural(state.seal.blocking, 'error impide', 'errores impiden')} entregar</span>}
                 <span>{state.product.name} {state.product.version}{state.product.client && !hueco(state.product.client) ? ` para ${state.product.client}` : ''}</span>
@@ -363,7 +367,7 @@ export function Mesa() {
             )}
             {(saltadas.length > 0 || saltando.error) && (
               <p class={saltando.error ? 'mal' : 'mientras'} role="status">
-                {saltando.error ?? `Quedaron como «Todavía no lo sé»: ${saltadas.map((p) => NOMBRE_PARTE[p].toLowerCase()).join(', ')}.`}{' '}
+                {saltando.error ?? `Quedaron como «Todavía no lo sé»: ${saltadas.map((p) => nombreParte(p, state.internal).toLowerCase()).join(', ')}.`}{' '}
                 {saltadas.length > 0 && <button class="enlace" type="button" disabled={saltando.ocupado} onClick={() => void marcar(saltadas, null)}>Deshacer</button>}
               </p>
             )}

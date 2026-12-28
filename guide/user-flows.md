@@ -100,6 +100,16 @@ Another document reuses a flow by relative path (`../manual-usuario/diagramas/x.
 
 Give a fresh reader or subagent **only the PNG**, with no context, and ask: who starts, what do they press, and what happens at the end? Any wrong or hesitant answer means the drawing is wrong: fix the wording, split it or crop the screens, and test again. Run this **before** polishing crops and layout, and record the result in `documents/guia-visual/prueba-lectura.yaml` (so `handover check` sees it is done and up to date). Also look at it in grayscale.
 
+```yaml
+fecha: "2026-12-27"
+lector: "agente sin contexto"
+dibujos:
+  - { archivo: diagramas/pedido.flujo.yaml, resultado: entendido }
+  - { archivo: diagramas/registrar.flujo.yaml, resultado: "corregido y repetido: entendido" }
+```
+
+Then run `handover stamp guia-visual`: it adds `huella:` (content hashes of the flows tested), and `check` warns `reading-test-stale` when a flow differs (`reading-test-invalid` when the record is not a YAML map).
+
 ## Reuse screenshots
 
 Before taking a screenshot, look for an existing one in the package and reuse it: a figure can point at it (`../manual-usuario/assets/x.png`), and a `recorrido` shared by path keeps using its owner's. Never copy image files between documents.

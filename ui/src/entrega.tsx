@@ -92,6 +92,9 @@ export function FormEntrega() {
   const campo = (key: DeliveryKey): DeliveryField => datos.fields.find((f) => f.key === key)!;
   const pendientes = Object.entries(cambios).filter(([key, c]) => c.valor.trim() !== (campo(key as DeliveryKey).value ?? ''));
   const faltan = datos.fields.filter((f) => f.missing).length;
+  // Una entrega interna no trae los campos del cliente, de quien aprueba ni la firma.
+  const grupos = GRUPOS.map((g) => ({ ...g, campos: g.campos.filter((c) => datos.fields.some((f) => f.key === c.key)) })).filter((g) => g.campos.length > 0);
+  const interna = !datos.fields.some((f) => f.key === 'client.organization');
   const hay = pendientes.length + sinAplicar.length > 0;
 
   const guardar = async (ev: Event): Promise<void> => {
@@ -122,7 +125,7 @@ export function FormEntrega() {
   return (
     <form class="ficha-entrega" onSubmit={guardar} noValidate>
       <p class="explica">{faltan ? `${faltan === 1 ? 'Falta' : 'Faltan'} ${plural(faltan, 'dato', 'datos')}.` : 'No falta ningún dato.'} Puedes guardar solo lo que sepas; si todavía no sabes algo, déjalo vacío.</p>
-      {GRUPOS.map((g) => (
+      {grupos.map((g) => (
         <fieldset key={g.nombre}>
           <legend>{g.nombre}</legend>
           {g.campos.map((c) => {
@@ -151,7 +154,7 @@ export function FormEntrega() {
                     setAviso(null);
                   }}
                 />
-                <p class="ayuda" id={`${id}-para`}>{c.para}</p>
+                <p class="ayuda" id={`${id}-para`}>{interna && c.key === 'provider.name' ? 'Figura como autor de los documentos.' : c.para}</p>
                 {c.opcional && (marcado ? (
                   <p class="ayuda">{comoNo}: se guardará así. <button class="enlace" type="button" onClick={() => setSinAplicar((x) => x.filter((k) => k !== c.key))}>Deshacer</button></p>
                 ) : noAplica ? (

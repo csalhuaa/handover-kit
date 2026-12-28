@@ -50,7 +50,7 @@ Tabla: Obligaciones principales según tipo de licencia
 
 ## 6. Regeneración y archivos entregados
 
-<!-- guía: `handover sync` deja los dos archivos SBOM en data/; entréguelos junto con este documento. El cliente no necesita handover-kit: cualquier generador de SPDX o CycloneDX sirve para rehacerlos desde el commit entregado. -->
+<!-- guía: `handover sync` deja los dos archivos SBOM en data/; entréguelos junto con este documento. El cliente no necesita handover-docs: cualquier generador de SPDX o CycloneDX sirve para rehacerlos desde el commit entregado. -->
 
 La lista completa de componentes se entrega también en dos formatos estándar, que leen las herramientas de análisis de vulnerabilidades y de licencias. Ambos describen el commit {{source.commitShort}}.
 

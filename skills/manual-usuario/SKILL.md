@@ -58,7 +58,7 @@ A read-only task is marked `Tipo: consulta` (only «Pasos» and «Resultado»). 
 ## 5. Check and deliver
 
 1. `handover lint manual-usuario`: fix errors, review warnings.
-2. Fresh-agent completeness audit vs routes/roles (`handover guide completeness` → `completitud.yaml`).
+2. Fresh-agent completeness audit vs routes/roles (`handover guide completeness` → `completitud.yaml`), then `handover stamp manual-usuario`.
 3. `handover build manual-usuario` builds `.docx` and PDF (Word or LibreOffice).
 4. Inspect layout (`handover guide layout`): cover, TOC, a procedure, long table, ch. 8. Check cuts, blur, breaks, empty pages, orphans.
 5. Hand over PDF and summary; iterate (fresh agent per round). Edit `manual.md` or recipes, never `.docx`. Close: update history and cover.

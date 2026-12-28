@@ -44,7 +44,9 @@ export async function computeCheckBundle(packageDir: string, repoDir: string): P
   const openReviews = safeLoadOpenReviews(pkg.dir, pkg.config.locale, repoDir);
   const inbox = buildInboxFromCheck(pkg, normalCheck, openReviews);
   const finalIssues = finalIssuesOf(pkg, finalCheck.issues);
-  const readyToSign = finalIssues.length === 0 && acceptanceCriterionMet(pkg);
+  // An internal delivery without acceptance tests has no acceptance criterion to meet.
+  const untested = pkg.manifest?.delivery.internal === true && !pkg.documents.some((d) => d.type === 'pruebas-aceptacion');
+  const readyToSign = finalIssues.length === 0 && (untested || acceptanceCriterionMet(pkg));
   const state = await buildStateResponse({ pkg, repoDir, normalCheck, finalCheck, inbox, readyToSign });
   return { state, inbox, finalIssues };
 }

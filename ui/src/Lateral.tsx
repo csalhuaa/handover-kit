@@ -2,6 +2,7 @@ import { useContext, useEffect, useState } from 'preact/hooks';
 import { compilar } from './acciones';
 import { BotonAccion } from './consola';
 import { useDatos } from './datos';
+import { sinAceptacion } from './decisiones';
 import { situacion } from './folios';
 import { hace } from './format';
 import { cuentaTuya } from './tuyo';
@@ -75,7 +76,7 @@ export function Lateral({ vista, alBuscar }: { vista: Vista; alBuscar: () => voi
       <button class="lat-buscar" type="button" onClick={alBuscar} aria-label="Buscar" title="Buscar (Ctrl+K)"><Icono n="buscar" />{!mini && <><span>Buscar</span><kbd>Ctrl K</kbd></>}</button>
       <div class="lat-listas">
         <nav aria-label="Secciones">
-          {SECCIONES.map((s) => (
+          {SECCIONES.filter((s) => s.vista !== 'acta' || !sinAceptacion(state)).map((s) => (
             <a key={s.vista} href={`#/${s.vista}`} title={mini ? s.nombre : undefined} aria-label={mini ? s.nombre : undefined} aria-current={s.vista === vista ? 'page' : undefined} onClick={(e) => ir(e, s.vista)}>
               <Icono n={s.icono} />
               {!mini && <span class="lat-nombre">{s.nombre}</span>}

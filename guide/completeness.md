@@ -27,8 +27,11 @@ excluidos:
 faltantes: []
 ```
 
+4. **Stamp it:** `handover stamp <tipo>` adds `huella:` (content hashes of the markdown and flow files audited). Run it after writing or updating the record; file dates are not reliable after `git clone` or checkout.
+
 ## Checks in `handover check`
 
 - `completeness-missing`: `manual-usuario` or `guia-visual` has no `completitud.yaml` (or `completeness.yaml`).
-- `completeness-stale`: a markdown or `.flujo.yaml` file changed after the audit date; re-run the audit and update the file.
+- `completeness-invalid`: the record is not valid YAML, is not a map, or `cubierto` (or `covered`) is not a non-empty list.
+- `completeness-stale`: a markdown or `.flujo.yaml` file differs from `huella` (without `huella`: is newer than the record); re-run the audit, update the file and stamp it.
 - `completeness-gap`: `faltantes` (or `missing`) is not empty; resolve each item and clear the list.

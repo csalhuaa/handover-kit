@@ -322,8 +322,10 @@ export function scaffoldDocument(options: {
   variant?: DeploymentVariant;
   /** The variant was asked for by name: an unwritten manual of the other one is replaced, a written one is refused. */
   explicitVariant?: boolean;
+  /** Visual guide only: the package has a user manual, whose screenshots the guide reuses. */
+  hasUserManual?: boolean;
 }): ScaffoldCounts {
-  const { configDir, type, key, locale, io, variant, explicitVariant } = options;
+  const { configDir, type, key, locale, io, variant, explicitVariant, hasUserManual } = options;
   const cli = getStrings(locale).cli;
   const docDir = path.join(configDir, 'documents', key);
   fs.mkdirSync(path.join(docDir, 'assets'), { recursive: true });
@@ -341,10 +343,10 @@ export function scaffoldDocument(options: {
   if (fs.existsSync(templateDir) && fs.statSync(templateDir).isDirectory()) {
     const counts = copyDirNoOverwrite(templateDir, docDir, cli, io);
     // An additional user manual captures its own screens, like the plain one.
-    // A standalone visual guide (no user manual with captures/) owns its own capture recipes too.
+    // A visual guide without a user manual in the package owns its own capture recipes too.
     const needsStandaloneCaptures =
       (type === 'manual-usuario' && key !== type) ||
-      (type === 'guia-visual' && !fs.existsSync(path.join(configDir, 'documents', 'manual-usuario', 'captures')));
+      (type === 'guia-visual' && !hasUserManual);
     if (needsStandaloneCaptures) {
       const capturesDir = path.join(docDir, 'captures');
       fs.mkdirSync(capturesDir, { recursive: true });

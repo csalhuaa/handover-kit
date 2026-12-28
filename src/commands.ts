@@ -43,11 +43,12 @@ import {
 import { resolveRef, staleArtifacts, writeDeliveredCommit } from './set-commit.js';
 import { readGitInfo } from './git.js';
 import { findGuideTopic, formatGuideList, listGuideTopics } from './guide.js';
-import { installBundledSkills } from './skills-install.js';
+import { installBundledSkills, MissingSkillsError, UnknownSkillTargetError, type InstallSkillsResult } from './skills-install.js';
+import { COMPLETENESS_RECORDS, fingerprint, READING_RECORDS, readRecord, stampedRecord } from './records.js';
 import { runSync as runSyncExtractors, SYNC_EXTRACTORS, type SyncDeps } from './sync.js';
 import { defaultDoctorProbes, formatDoctorReport, runDoctorChecks, type DoctorProbes } from './doctor.js';
 import { canUseVariant, DEPLOYMENT_VARIANTS, looksLikeTemplate, scaffoldDocument, scaffoldPackage, setCoverTitle, type DeploymentVariant } from './scaffold.js';
-import { createPackage, setupRepoDir } from './ui/api/setup.js';
+import { createPackage, internalManifest, setupRepoDir } from './ui/api/setup.js';
 import { findLive, logFailure, packageKey, removeRecord, sessionUrl, startDetached, stopSession, writeRecord } from './ui/session.js';
 import { DEFAULT_DIR, defaultPackageDir } from './package-dir.js';
 export { defaultPackageDir };
@@ -100,7 +101,7 @@ import {
   type DiagramOutcome,
   type DiagramRenderers,
 } from './diagrams/index.js';
-import { flowFigures, isFlowSource } from './diagrams/flow/document.js';
+import { completenessSources, flowFigures, isFlowSource } from './diagrams/flow/document.js';
 import { FlowError } from './diagrams/flow/schema.js';
 import { loadFlow } from './diagrams/flow/sources.js';
 import { exportFlowImages, FLOW_IMAGES_DIR, listFlowImages } from './diagrams/flow/export.js';
@@ -159,7 +160,7 @@ export function formatVersion(version: string, build?: { commit?: string; date?:
 }
 
 /** Outputs of a document set aside after a failed build: `x.docx` → `x.ANTERIOR.docx`, same for its PDF. */
-export function setAsideOutputs(docxPath: string): string[] {
+export function setAsideOutputs(docxPath: string, stuck: string[] = []): string[] {
   const moved: string[] = [];
   const pdf = /\.docx$/i.test(docxPath) ? docxPath.replace(/\.docx$/i, '.pdf') : `${docxPath}.pdf`;
   for (const file of [docxPath, pdf]) {
@@ -170,7 +171,8 @@ export function setAsideOutputs(docxPath: string): string[] {
       fs.renameSync(file, target);
       moved.push(target);
     } catch {
-      // Open in a viewer: left as is; check still reports it as out of date.
+      // Open in a viewer: left as is, and the caller says so.
+      stuck.push(file);
     }
   }
   return moved;
@@ -751,7 +753,9 @@ function takeDocs(args: string[], locale: Locale): { rest: string[]; docs?: (typ
 export async function runInit(args: string[], deps: CliDeps = {}): Promise<number> {
   const io = deps.io ?? DEFAULT_IO;
   const { rest: afterDocs, docs } = takeDocs(args, 'es');
-  const { rest, view } = takeView(afterDocs, 'es');
+  const { rest: afterView, view } = takeView(afterDocs, 'es');
+  const internal = afterView.includes('--internal');
+  const rest = afterView.filter((a) => a !== '--internal');
   const { dir, help } = parseDirOnlyArgs('init', rest, 'es');
   if (help) {
     io.log(getStrings('es').cli.usage);
@@ -775,16 +779,15 @@ export async function runInit(args: string[], deps: CliDeps = {}): Promise<numbe
       gitProbe: deps.gitProbe,
       templatePath: deps.templatePath,
       io,
+      internal,
     });
     if (result.blocked !== undefined) throw new Error(getStrings(locale).ui.setupBlocked(result.blocked));
     ({ created, skipped } = result);
   } else {
+    const manifest = buildInitManifest(DEFAULT_MANIFEST_YAML, detectRepoFacts(path.resolve(configDir, '..', '..'), deps.gitProbe));
     ({ created, skipped } = scaffoldPackage({
       configDir,
-      manifest: buildInitManifest(
-        DEFAULT_MANIFEST_YAML,
-        detectRepoFacts(path.resolve(configDir, '..', '..'), deps.gitProbe),
-      ),
+      manifest: internal ? internalManifest(manifest) : manifest,
       templatePath: deps.templatePath,
       locale,
       io,
@@ -799,7 +802,7 @@ export async function runInit(args: string[], deps: CliDeps = {}): Promise<numbe
   if (created > 0) {
     io.log('');
     io.log(cli.initChecklistTitle);
-    for (const item of cli.initChecklist) io.log(`  - ${item}`);
+    for (const item of internal ? cli.initChecklistInternal : cli.initChecklist) io.log(`  - ${item}`);
   }
   return 0;
 }
@@ -915,6 +918,7 @@ export async function runNew(args: string[], deps: CliDeps = {}): Promise<number
     key,
     locale: pkg.config.locale,
     io,
+    hasUserManual: pkg.manifest?.documents.some((d) => isUserManual(d)) ?? false,
     ...(type === 'manual-despliegue'
       ? {
           variant: (variant as DeploymentVariant | undefined) ??
@@ -1408,8 +1412,11 @@ export async function runBuild(args: string[], deps: CliDeps = {}): Promise<numb
   const setAsidePrevious = (doc: ResolvedDocument): true => {
     if (out) return true;
     const docx = path.join(doc.dir, 'dist', getDocumentOutputFilename(doc, pkg.mode));
-    const moved = setAsideOutputs(docx);
-    if (moved.length > 0) io.warn(cli.buildPreviousSetAside(moved.map((f) => path.relative(configDir, f).replace(/\\/g, '/'))));
+    const stuck: string[] = [];
+    const moved = setAsideOutputs(docx, stuck);
+    const shown = (files: string[]) => files.map((f) => path.relative(configDir, f).replace(/\\/g, '/'));
+    if (moved.length > 0) io.warn(cli.buildPreviousSetAside(shown(moved)));
+    if (stuck.length > 0) io.warn(cli.buildPreviousStuck(shown(stuck)));
     return true;
   };
 
@@ -1517,7 +1524,13 @@ export async function runBuild(args: string[], deps: CliDeps = {}): Promise<numb
     fs.mkdirSync(path.dirname(outPath), { recursive: true });
     fs.writeFileSync(outPath, buffer);
     // Left by an earlier failed build; the new output replaces them.
-    for (const file of [outPath, pdfPath]) fs.rmSync(previousOutputPath(file), { force: true });
+    for (const file of [outPath, pdfPath]) {
+      try {
+        fs.rmSync(previousOutputPath(file), { force: true });
+      } catch {
+        // Open in a viewer: a leftover copy must not fail a build that worked.
+      }
+    }
     if (looseImages !== null) {
       const renderers = deps.diagrams ?? createDefaultRenderers();
       try {
@@ -1608,7 +1621,7 @@ export async function runDiagrams(args: string[], deps: CliDeps = {}): Promise<n
   if (onlyFile !== undefined) {
     const resolvedFile = path.resolve(onlyFile);
     if (!fs.existsSync(resolvedFile)) {
-      io.error(`No existe el archivo: ${onlyFile}`);
+      io.error(d.fileMissing(onlyFile));
       return 1;
     }
     if (checkOnly) {
@@ -3214,43 +3227,132 @@ export function runGuide(args: string[], io: CliIo): number {
   return 0;
 }
 
+/** `handover stamp <document>`: writes the hashes of what the review records of a document looked at. */
+export function runStamp(args: string[], io: CliIo): number {
+  let dir = defaultPackageDir();
+  let type: string | undefined;
+  const cliEs = getStrings('es').cli;
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === '--dir') {
+      const next = args[i + 1];
+      if (!next || next.startsWith('--')) throw new Error(cliEs.optionRequiresArg('--dir'));
+      dir = next;
+      i++;
+    } else if (arg.startsWith('--dir=')) {
+      dir = arg.slice('--dir='.length);
+    } else if (!arg.startsWith('-') && type === undefined) {
+      type = arg;
+    } else {
+      throw new Error(cliEs.unknownOption('stamp', arg));
+    }
+  }
+
+  const configDir = path.resolve(dir);
+  const pkg = loadPackage(configDir);
+  warnIfLegacy(pkg, io);
+  const s = getStrings(pkg.config.locale).stamp;
+  if (type === undefined) {
+    io.error(s.missingDocument);
+    return 1;
+  }
+  const doc = pkg.documents.find((d) => d.type === type);
+  if (!doc) {
+    io.error(notInDelivery(pkg, type));
+    return 1;
+  }
+
+  const records = [READING_RECORDS, COMPLETENESS_RECORDS].flatMap((names, i) => {
+    const record = readRecord(doc.dir, names);
+    return record ? [{ record, completeness: i === 1 }] : [];
+  });
+  if (records.length === 0) {
+    io.error(s.noRecord(doc.type));
+    return 1;
+  }
+  const invalid = records.filter(({ record }) => record.problem);
+  if (invalid.length > 0) {
+    for (const { record } of invalid) io.error(s.invalid(`${doc.relDir}/${record.name}`, record.detail ?? s.notAMap));
+    return 1;
+  }
+
+  const source = loadDocumentSource(doc.dir, doc.relDir);
+  if (!source) {
+    io.error(getStrings(pkg.config.locale).cli.manualNotFound(doc.dir));
+    return 1;
+  }
+  const { parsed } = prepareDocument(pkg, doc, source, loadPackageData(pkg));
+  for (const { record, completeness } of records) {
+    const files = completeness
+      ? completenessSources(pkg.dir, doc.dir, source.files, parsed)
+      : flowFigures(doc.dir, parsed).map((f) => f.source);
+    const hashes = fingerprint(doc.dir, files);
+    fs.writeFileSync(record.path, stampedRecord(fs.readFileSync(record.path, 'utf8'), hashes), 'utf8');
+    io.log(s.recorded(`${doc.relDir}/${record.name}`, hashes.size));
+    for (const key of hashes.keys()) io.log(`  - ${key}`);
+  }
+  return 0;
+}
+
 export function runSkills(args: string[], io: CliIo): number {
-  const usage = 'Uso: handover skills install [--target <agents|claude|codex|antigravity|all|ruta>] [--local]';
+  const strings = getStrings('es');
+  const s = strings.skills;
   const [sub, ...rest] = args;
   if (!sub || sub === '--help' || sub === '-h') {
-    io.log(usage);
+    io.log(s.usage);
     return 0;
   }
   if (sub !== 'install') {
-    io.error(`Subcomando desconocido de skills: "${sub}".`);
-    io.log(usage);
+    io.error(s.unknownSubcommand(sub));
+    io.log(s.usage);
     return 1;
   }
 
   let target: string | undefined;
   let local = false;
+  let force = false;
   for (let i = 0; i < rest.length; i++) {
     const arg = rest[i];
     if (arg === '--local') {
       local = true;
+    } else if (arg === '--force') {
+      force = true;
     } else if (arg === '--target') {
       const next = rest[i + 1];
-      if (!next || next.startsWith('--')) throw new Error('La opción --target requiere un valor.');
+      if (!next || next.startsWith('--')) throw new Error(strings.cli.optionRequiresArg('--target'));
       target = next;
       i++;
     } else if (arg.startsWith('--target=')) {
       target = arg.slice('--target='.length);
     } else if (arg === '--help' || arg === '-h') {
-      io.log(usage);
+      io.log(s.usage);
       return 0;
     } else {
-      throw new Error(`Opción desconocida en "skills install": ${arg}`);
+      throw new Error(strings.cli.unknownOption('skills install', arg));
     }
   }
 
-  const result = installBundledSkills({ target, local });
-  io.log(`Instaladas ${result.installed.length} skills en:`);
-  for (const dir of result.targets) io.log(`  - ${dir}`);
+  let result: InstallSkillsResult;
+  try {
+    result = installBundledSkills({ target, local, force, version: readPackageVersion() });
+  } catch (err) {
+    if (err instanceof UnknownSkillTargetError) throw new Error(s.unknownTarget(err.target, err.names));
+    if (err instanceof MissingSkillsError) throw new Error(s.sourceMissing(err.dir));
+    throw err;
+  }
+  if (result.installed.length > 0) {
+    io.log(s.installed(result.installed.length));
+    for (const dir of result.targets) io.log(`  - ${dir}`);
+  }
+  for (const { from, to } of result.backups) io.log(s.backedUp(from, to));
+  if (result.skipped.length > 0) {
+    io.warn(s.skippedHeading(result.skipped.length));
+    for (const item of result.skipped) io.warn(`  - ${item.path}: ${s.reasons[item.reason]}`);
+  }
+  if (result.installed.length === 0) {
+    io.error(s.nothingInstalled);
+    return 1;
+  }
   return 0;
 }
 
@@ -3329,6 +3431,8 @@ export async function runCli(argv: string[], deps: CliDeps = {}): Promise<number
         return await runReview(rest, deps);
       case 'guide':
         return runGuide(rest, io);
+      case 'stamp':
+        return runStamp(rest, io);
       case 'skills':
         return runSkills(rest, io);
       default:

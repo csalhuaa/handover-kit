@@ -3,6 +3,7 @@ import type { DocumentView, FindingView } from '../../src/ui/contract';
 import { compilar, lanzar, useEjecucion } from './acciones';
 import { getDocument, getFindings } from './api';
 import { useDatos } from './datos';
+import { sinAceptacion } from './decisiones';
 import { Icono, type NombreIcono } from './iconos';
 import { SECCIONES } from './Lateral';
 import { irA } from './router';
@@ -41,7 +42,7 @@ export function Buscador({ alCerrar }: { alCerrar: () => void }) {
   }, []);
 
   const entradas = useMemo<Entrada[]>(() => [
-    ...SECCIONES.map((s) => ({ id: `v:${s.vista}`, icono: s.icono, texto: s.nombre, detalle: 'Pantalla', ir: () => irA(s.vista) })),
+    ...SECCIONES.filter((s) => s.vista !== 'acta' || !sinAceptacion(state)).map((s) => ({ id: `v:${s.vista}`, icono: s.icono, texto: s.nombre, detalle: 'Pantalla', ir: () => irA(s.vista) })),
     ...(state?.folios ?? []).map((f) => ({ id: `d:${f.type}`, icono: 'aceptar' as const, texto: f.title, detalle: f.code ?? 'Documento', ir: () => irA('expediente', { doc: f.type }) })),
     ...(ocupado ? [] : [
       { id: 'a:todo', icono: 'compilar' as const, texto: 'Compilar todo', detalle: 'Acción', ir: () => void lanzar(compilar(null), recargar) },

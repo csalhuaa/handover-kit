@@ -59,6 +59,8 @@ export interface FolioInfo {
 }
 
 export interface StateResponse {
+  /** `delivery.internal`: the team receives its own product; the screens drop client and signature wording. */
+  internal?: true;
   product: { name: string; version: string; client: string | null; prefix: string | null };
   seal: SealInfo;
   folios: FolioInfo[];
@@ -315,6 +317,7 @@ export interface DeliveryField {
 
 /** GET /api/delivery; etag is the sha256 of handover.yaml. */
 export interface DeliveryResponse {
+  /** `fields` holds only what this delivery asks: an internal one has no client, approver or signature. */
   fields: DeliveryField[];
   etag: string;
 }
@@ -327,6 +330,8 @@ export interface PlanPartInfo {
   missing: MissingDatum[];
   /** Documents of the delivery that carry the gap while it is undecided. */
   documents: Array<{ type: string; title: string; written: boolean }>;
+  /** Not a decision of this delivery (internal): the screen leaves it out. */
+  skipped?: true;
 }
 
 /** GET /api/plan; etag is the sha256 of handover.yaml. */

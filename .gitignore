@@ -8,5 +8,4 @@ coverage/
 Thumbs.db
 .reference/
 .playwright-cli/
-examples/demo-portal/docs/handover/manual-usuario/dist/
 .claude/worktrees/

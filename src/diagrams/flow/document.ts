@@ -30,6 +30,11 @@ export function flowFigures(docDir: string, parsed: ParsedManual): FlowFigure[] 
   );
 }
 
+/** What a completeness audit of a document looked at: its markdown files (named from the package) and its flows. */
+export function completenessSources(pkgDir: string, docDir: string, markdownFiles: string[], parsed: ParsedManual): string[] {
+  return [...markdownFiles.map((f) => path.resolve(pkgDir, f)), ...flowFigures(docDir, parsed).map((f) => f.source)];
+}
+
 /** Screenshots (and their marks) that the flows of a document are drawn from. */
 export function flowInputs(docDir: string, parsed: ParsedManual): string[] {
   const out = new Set<string>();

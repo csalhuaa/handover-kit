@@ -76,6 +76,8 @@ export interface PlanEnvironment {
   temporary?: boolean;
 }
 export interface PlanSource {
+  /** `delivery.internal`: the team receives its own product, so nothing that only a client needs is asked. */
+  internal?: boolean;
   plan?: Plan;
   contacts?: PlanContact[];
   environments?: PlanEnvironment[];
@@ -166,7 +168,9 @@ function missingOf(part: PlanPart, source: PlanSource): MissingDatum[] {
       const s = plan.support && plan.support !== 'unknown' ? plan.support : {};
       const contact = supportContact(source.contacts);
       const has: Record<string, unknown> = { ...s, contact: contact && (contact.email || contact.phone) };
-      return ALL.support.filter((k) => !has[k.slice('support.'.length)]);
+      // There is no warranty to agree with oneself: only who helps.
+      const asked: MissingDatum[] = source.internal ? ['support.contact'] : ALL.support;
+      return asked.filter((k) => !has[k.slice('support.'.length)]);
     }
     case 'acceptance': {
       const a = plan.acceptance && plan.acceptance !== 'unknown' ? plan.acceptance : {};
@@ -177,6 +181,8 @@ function missingOf(part: PlanPart, source: PlanSource): MissingDatum[] {
 
 export function partStatus(part: PlanPart, source: PlanSource): PartStatus {
   const value = source.plan?.[part];
+  // Client-only decisions: neither asked nor missing in an internal delivery.
+  if (source.internal && (part === 'temporary' || part === 'handover') && (value === undefined || value === 'unknown')) return { state: 'decided', missing: [] };
   const missing = missingOf(part, source);
   if (value === 'unknown') return { state: 'unknown', missing };
   if (value === undefined) return { state: 'pending', missing };

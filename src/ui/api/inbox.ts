@@ -7,7 +7,7 @@ import { redactCommand } from '../../facts-util.js';
 import { FINDINGS_FILENAME, loadFindings } from '../../findings.js';
 import { planQuestion } from '../../plan-questions.js';
 import type { PlanSource } from '../../plan.js';
-import { getStrings } from '../../i18n.js';
+import { getStrings, planWords } from '../../i18n.js';
 import { isMarkerCode, MARKER_CODES } from '../../manual/lint.js';
 import type { LoadedPackage } from '../../manifest.js';
 import { findMarkers, sameQuestion } from '../../markers.js';
@@ -384,7 +384,7 @@ export function buildInboxFromCheck(
   // Every undecided part is one item too: they are all taken on the same screen.
   const planParts = checkResult.issues.filter((i) => i.code === 'plan-undecided').map((i) => i.field!.slice('delivery.plan.'.length) as PlanPart);
   if (planParts.length > 0) {
-    const names = getStrings(locale).plan.partNames;
+    const names = planWords(locale, pkg.manifest?.delivery.internal).partNames;
     items.push({
       id: reserveUniqueId(stableId('human', 'delivery-plan', pkg.configFile, ''), ''),
       owner: 'human',
@@ -448,7 +448,7 @@ export function buildInboxFromCheck(
     }
   }
   const delivery = pkg.manifest?.delivery;
-  const planSource: PlanSource = { plan: delivery?.plan as PlanSource['plan'], contacts: delivery?.contacts, environments: delivery?.environments };
+  const planSource: PlanSource = { internal: delivery?.internal, plan: delivery?.plan as PlanSource['plan'], contacts: delivery?.contacts, environments: delivery?.environments };
   // What the dependencies are for is one task, however many there are.
   const purposes = checkResult.issues.filter((i) => i.code === 'deps-missing-purpose');
   if (purposes.length > 1) {

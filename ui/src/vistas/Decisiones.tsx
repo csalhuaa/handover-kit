@@ -3,7 +3,7 @@ import type { PlanResponse } from '../../../src/ui/contract';
 import { DESTINATIONS, HOSTED, PLAN_PARTS, type Account, type DestinationType, type PlanPart, type Tester } from '../../../src/plan';
 import { ApiFailure, getPlan, patchPlan } from '../api';
 import { useDatos } from '../datos';
-import { NOMBRE_DESTINO, NOMBRE_PARTE, estadoParte } from '../decisiones';
+import { estadoParte, nombreDestino, nombreParte } from '../decisiones';
 import { useRecurso } from '../recurso';
 import { irA, useRuta } from '../router';
 import { Encabezado, ErrorLectura } from './comunes';
@@ -16,6 +16,13 @@ const PARA: Record<PlanPart, string> = {
   accounts: 'El cliente necesita saber qué cuentas son suyas y cuánto le seguirán costando.',
   support: 'Es lo que el cliente reclamará después de firmar.',
   acceptance: 'Quién prueba, dónde y cuándo, para poder firmar.',
+};
+
+/** Lo mismo cuando no hay cliente. */
+const PARA_INTERNA: Partial<Record<PlanPart, string>> = {
+  accounts: 'Qué cuentas hay, a nombre de quién y cuánto cuestan.',
+  support: 'A quién se acude cuando algo falla.',
+  acceptance: 'Quién prueba, dónde y cuándo.',
 };
 
 type Borrador = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -75,7 +82,7 @@ function Opciones({ nombre, leyenda, opciones, elegida, alElegir }: { nombre: st
   );
 }
 
-function Formulario({ part, b, cambiar, datos }: { part: PlanPart; b: Borrador; cambiar: (nuevo: Borrador) => void; datos: PlanResponse }) {
+function Formulario({ part, b, cambiar, datos, interna }: { part: PlanPart; b: Borrador; cambiar: (nuevo: Borrador) => void; datos: PlanResponse; interna: boolean }) {
   const poner = (clave: string) => (v: string) => cambiar({ ...b, [clave]: v });
   if (part === 'destination') {
     const encaja = (t: DestinationType): string | undefined =>
@@ -85,13 +92,13 @@ function Formulario({ part, b, cambiar, datos }: { part: PlanPart; b: Borrador; 
     const tipo = b.type as DestinationType | undefined;
     return (
       <>
-        <Opciones nombre="destino" leyenda="¿Dónde lo usará el cliente?" elegida={tipo} alElegir={poner('type')} opciones={orden.map((t) => [t, NOMBRE_DESTINO[t], encaja(t)])} />
-        {tipo === 'cloud' && <Campo id="dec-servicio" nombre="¿Qué servicio en la nube?" valor={b.service} alCambiar={poner('service')} ayuda="En la cuenta del cliente." />}
+        <Opciones nombre="destino" leyenda={interna ? '¿Dónde se va a usar?' : '¿Dónde lo usará el cliente?'} elegida={tipo} alElegir={poner('type')} opciones={orden.map((t) => [t, nombreDestino(t, interna), encaja(t)])} />
+        {tipo === 'cloud' && <Campo id="dec-servicio" nombre="¿Qué servicio en la nube?" valor={b.service} alCambiar={poner('service')} ayuda={interna ? undefined : 'En la cuenta del cliente.'} />}
         {tipo && tipo !== 'mobile' && <Campo id="dec-sistema" nombre="Sistema operativo (si se sabe)" valor={b.system} alCambiar={poner('system')} />}
         {tipo && HOSTED.includes(tipo) && (
           <>
             <Campo id="dec-dominio" nombre="Dominio o dirección" valor={b.domain} alCambiar={poner('domain')} />
-            <Campo id="dec-https" nombre="HTTPS" valor={b.https} alCambiar={poner('https')} ayuda="Por ejemplo, certificado automático o el que entregue el cliente." />
+            <Campo id="dec-https" nombre="HTTPS" valor={b.https} alCambiar={poner('https')} ayuda={interna ? 'Por ejemplo, certificado automático.' : 'Por ejemplo, certificado automático o el que entregue el cliente.'} />
           </>
         )}
         {tipo && <Campo id="dec-opera" nombre="¿Quién lo operará después?" valor={b.operator} alCambiar={poner('operator')} />}
@@ -151,10 +158,14 @@ function Formulario({ part, b, cambiar, datos }: { part: PlanPart; b: Borrador; 
     const contacto = (clave: string) => (v: string) => cambiar({ ...b, contact: { ...b.contact, [clave]: v } });
     return (
       <>
-        <Campo id="dec-duracion" nombre="Duración de la garantía" valor={b.duration} alCambiar={poner('duration')} ayuda="Si no hay garantía, escríbelo." />
-        <Campo id="dec-inicio" nombre="Desde cuándo se cuenta" valor={b.start} alCambiar={poner('start')} />
-        <Campo id="dec-cubre" nombre="Qué cubre" largo valor={b.covered} alCambiar={poner('covered')} />
-        <Campo id="dec-no-cubre" nombre="Qué no cubre" largo valor={b.excluded} alCambiar={poner('excluded')} />
+        {!interna && (
+          <>
+            <Campo id="dec-duracion" nombre="Duración de la garantía" valor={b.duration} alCambiar={poner('duration')} ayuda="Si no hay garantía, escríbelo." />
+            <Campo id="dec-inicio" nombre="Desde cuándo se cuenta" valor={b.start} alCambiar={poner('start')} />
+            <Campo id="dec-cubre" nombre="Qué cubre" largo valor={b.covered} alCambiar={poner('covered')} />
+            <Campo id="dec-no-cubre" nombre="Qué no cubre" largo valor={b.excluded} alCambiar={poner('excluded')} />
+          </>
+        )}
         <Campo id="dec-contacto" nombre="Contacto de soporte" valor={b.contact.name} alCambiar={contacto('name')} ayuda="Persona o mesa de ayuda." />
         <Campo id="dec-correo" nombre="Correo de soporte" valor={b.contact.email} alCambiar={contacto('email')} />
         <Campo id="dec-telefono" nombre="Teléfono de soporte" valor={b.contact.phone} alCambiar={contacto('phone')} />
@@ -189,7 +200,8 @@ function Formulario({ part, b, cambiar, datos }: { part: PlanPart; b: Borrador; 
 const lista = (docs: Array<{ title: string }>): string => docs.map((d) => d.title).join(', ');
 
 export function Decisiones() {
-  const { error, recargar } = useDatos();
+  const { state, error, recargar } = useDatos();
+  const interna = !!state?.internal;
   const recurso = useRecurso(getPlan, ['state']);
   const { params } = useRuta();
   const [guardado, setGuardado] = useState<PlanResponse | null>(null);
@@ -200,8 +212,9 @@ export function Decisiones() {
 
   const datos = guardado && guardado.etag === recurso.datos?.etag ? guardado : recurso.datos;
   const pedida = params.get('parte') as PlanPart | null;
-  const part: PlanPart = pedida && PLAN_PARTS.includes(pedida) ? pedida : 'destination';
-  const n = PLAN_PARTS.indexOf(part);
+  const partes = PLAN_PARTS.filter((p) => !datos?.parts[p].skipped);
+  const part: PlanPart = pedida && partes.includes(pedida) ? pedida : 'destination';
+  const n = partes.indexOf(part);
   const ir = (p: PlanPart): void => irA('decisiones', { parte: p });
 
   const cuerpo = (): preact.JSX.Element => {
@@ -243,12 +256,12 @@ export function Decisiones() {
 
     return (
       <div class="decisiones">
-        <nav aria-label="Las seis decisiones">
+        <nav aria-label={interna ? 'Las decisiones' : 'Las seis decisiones'}>
           <ol>
-            {PLAN_PARTS.map((p) => (
+            {partes.map((p) => (
               <li key={p}>
                 <button type="button" aria-current={p === part ? 'step' : undefined} onClick={() => ir(p)}>
-                  <span>{NOMBRE_PARTE[p]}</span>
+                  <span>{nombreParte(p, interna)}</span>
                   <small class={`est-${datos.parts[p].state}`}>{borradores[p] ? 'Sin guardar' : estadoParte(datos.parts[p])}</small>
                 </button>
               </li>
@@ -257,11 +270,11 @@ export function Decisiones() {
         </nav>
         <form class="ficha-entrega" noValidate onSubmit={(e) => { e.preventDefault(); void guardar(valor(part, b)); }}>
           <header>
-            <h2>{NOMBRE_PARTE[part]}</h2>
-            <p>{PARA[part]}</p>
+            <h2>{nombreParte(part, interna)}</h2>
+            <p>{(interna && PARA_INTERNA[part]) || PARA[part]}</p>
             <p class="ayuda">{info.documents.length ? `Afecta a: ${lista(info.documents)}.` : 'Ningún documento de esta entrega la usa.'}</p>
           </header>
-          <Formulario key={part} part={part} b={b} datos={datos} cambiar={(nuevo) => { setBorradores((x) => ({ ...x, [part]: nuevo })); setAviso(null); }} />
+          <Formulario key={part} part={part} b={b} datos={datos} interna={interna} cambiar={(nuevo) => { setBorradores((x) => ({ ...x, [part]: nuevo })); setAviso(null); }} />
           {porRevisar.length > 0 && <p class="aviso-ocre" role="status">Ya están escritos {lista(porRevisar)}. Al guardar se anotará que hay que revisarlos.</p>}
           <div class="ficha-pie">
             <button class="boton" type="submit" disabled={!escrito || valor(part, b) === null || ocupado}>{ocupado ? 'Guardando…' : 'Guardar decisión'}</button>
@@ -269,9 +282,9 @@ export function Decisiones() {
           </div>
           {aviso && aviso.part === part && <p class={aviso.ok ? 'ayuda' : 'mal'} role={aviso.ok ? 'status' : 'alert'}>{aviso.texto}</p>}
           <div class="ficha-pie">
-            <button class="boton plano" type="button" disabled={n === 0} onClick={() => ir(PLAN_PARTS[n - 1])}>Anterior</button>
-            {n < PLAN_PARTS.length - 1
-              ? <button class="boton plano" type="button" onClick={() => ir(PLAN_PARTS[n + 1])}>Siguiente</button>
+            <button class="boton plano" type="button" disabled={n === 0} onClick={() => ir(partes[n - 1])}>Anterior</button>
+            {n < partes.length - 1
+              ? <button class="boton plano" type="button" onClick={() => ir(partes[n + 1])}>Siguiente</button>
               : <button class="boton plano" type="button" onClick={() => irA('mesa')}>Terminar</button>}
           </div>
         </form>

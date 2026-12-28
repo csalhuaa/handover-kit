@@ -1,6 +1,6 @@
 {
   "name": "handover-docs",
-  "version": "2.18.1",
+  "version": "2.19.0",
   "description": "Kit de entrega de software: CLI y skills para generar paquetes formales de entrega en Word (.docx) y PDF desde Markdown",
   "license": "MIT",
   "author": "csalhuaa",
@@ -33,6 +33,7 @@
     "templates",
     "skills",
     "guide",
+    "docs/referencia.md",
     "README.md",
     "LICENSE"
   ],

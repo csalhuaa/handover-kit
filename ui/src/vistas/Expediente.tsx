@@ -480,7 +480,7 @@ export function Expediente() {
 
         {doc && verPdf && (doc.pdfUrl
           ? <LectorPdf url={doc.pdfUrl} version={folio?.lastBuildAt ?? null} titulo={doc.title} />
-          : <div class="vacio"><p>Este documento todavía no tiene PDF. Compílalo para generar el Word y el PDF que recibirá el cliente.</p><BotonAccion accion={compilar(doc.type, doc.title)} clase="boton" icono="compilar" /></div>)}
+          : <div class="vacio"><p>Este documento todavía no tiene PDF. Compílalo para generar el Word y el PDF que {state?.internal ? 'recibirá el equipo' : 'recibirá el cliente'}.</p><BotonAccion accion={compilar(doc.type, doc.title)} clase="boton" icono="compilar" /></div>)}
 
         {doc && !verPdf && (
           <div class="pagina" ref={pagina}>

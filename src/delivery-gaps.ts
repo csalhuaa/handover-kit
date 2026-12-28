@@ -4,7 +4,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { getStrings } from './i18n.js';
+import { getStrings, planWords } from './i18n.js';
 import { MARKER_CODES } from './manual/lint.js';
 import type { LoadedPackage } from './manifest.js';
 import type { ParsedManual } from './manual/parse.js';
@@ -59,7 +59,8 @@ export function originOfWarning(pkg: LoadedPackage, warning: LintWarning, holes:
     warning.message === strings.lint.messages.openQuestion(question) && !(sourceLine(pkg.dir, warning) ?? '').includes(question);
   const datum = undecidedDeliveryData(pkg.manifest?.delivery).find((key) => printed(strings.plan.deliveryQuestions[key]));
   if (datum) return { kind: 'delivery', fields: [`delivery.${datum}`] };
-  const planned = (Object.keys(strings.plan.questions) as MissingDatum[]).find((key) => printed(strings.plan.questions[key]));
+  const { questions } = planWords(locale, pkg.manifest?.delivery.internal);
+  const planned = (Object.keys(questions) as MissingDatum[]).find((key) => printed(questions[key]));
   return planned ? { kind: 'plan', part: planned.split('.')[0] as PlanPart } : null;
 }
 

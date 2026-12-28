@@ -420,6 +420,8 @@ export interface CheckStrings {
   completenessMissing: (type: string) => string;
   completenessStale: (type: string, newerFile: string) => string;
   completenessGap: (type: string, item: string) => string;
+  readingTestInvalid: (type: string, file: string, problem: 'yaml' | 'shape') => string;
+  completenessInvalid: (type: string, file: string, problem: 'yaml' | 'shape' | 'covered') => string;
   docStale: (type: string, outFile: string, newerSource: string) => string;
   manifestPlaceholder: (fieldPath: string, placeholder: string) => string;
   unknownFindingRef: (id: string) => string;
@@ -455,6 +457,7 @@ export interface CliStrings {
   legacyDeprecationNotice: string;
   buildAbortedLint: (errors: number) => string;
   buildPreviousSetAside: (files: string[]) => string;
+  buildPreviousStuck: (files: string[]) => string;
   buildAbortedVars: (errors: number) => string;
   buildAbortedBlocks: (errors: number) => string;
   buildWarningsCount: (warnings: number) => string;
@@ -574,6 +577,7 @@ export interface CliStrings {
   unknownCommand: (cmd: string) => string;
   doctor: DoctorStrings;
   initChecklist: string[];
+  initChecklistInternal: string[];
   initChecklistTitle: string;
   usage: string;
 }
@@ -640,6 +644,7 @@ export interface RecaptureStrings {
 }
 
 export interface DiagramsStrings {
+  fileMissing: (file: string) => string;
   drawioMissing: (name: string) => string;
   chromiumMissing: (name: string) => string;
   renderFailed: (name: string, tool: string, detail: string) => string;
@@ -665,7 +670,35 @@ export interface DiagramsStrings {
   erEmpty: string;
 }
 
+export interface StampStrings {
+  missingDocument: string;
+  noRecord: (type: string) => string;
+  invalid: (file: string, detail: string) => string;
+  notAMap: string;
+  recorded: (file: string, count: number) => string;
+}
+
+export interface SkillsStrings {
+  usage: string;
+  unknownSubcommand: (sub: string) => string;
+  unknownTarget: (target: string, names: string[]) => string;
+  sourceMissing: (dir: string) => string;
+  installed: (count: number) => string;
+  backedUp: (from: string, to: string) => string;
+  skippedHeading: (count: number) => string;
+  reasons: Record<'foreign' | 'link' | 'not-folder', string>;
+  nothingInstalled: string;
+}
+
 export interface PlanStrings {
+  /** What changes in an internal delivery: nobody is «el cliente». */
+  internal: {
+    partNames: Partial<PlanStrings['partNames']>;
+    destinations: Partial<PlanStrings['destinations']>;
+    questions: Partial<PlanStrings['questions']>;
+    notApplicable: string;
+    supportCaption: string;
+  };
   partNames: Record<PlanPart, string>;
   destinations: Record<DestinationType, string>;
   /** Asked in the document where a decision, or one of its data, is still missing. */
@@ -727,6 +760,8 @@ export interface I18nStrings {
   recapture: RecaptureStrings;
   sync: SyncStrings;
   diagrams: DiagramsStrings;
+  stamp: StampStrings;
+  skills: SkillsStrings;
   plan: PlanStrings;
   ui: UiStrings;
   cli: CliStrings;
@@ -1371,11 +1406,15 @@ const STRINGS: Record<Locale, I18nStrings> = {
       readingTestMissing: (type) =>
         `Falta registrar la prueba de lectura de 5 segundos de ${type} (cree prueba-lectura.yaml tras probar los dibujos con un lector sin contexto).`,
       readingTestStale: (type, flowFile) =>
-        `El dibujo "${flowFile}" de ${type} cambió después de la última prueba de lectura (prueba-lectura.yaml). Repita la prueba y actualice el registro.`,
+        `El dibujo "${flowFile}" de ${type} cambió después de la última prueba de lectura (prueba-lectura.yaml). Repita la prueba, actualice el registro y ejecute "handover stamp ${type}".`,
+      readingTestInvalid: (type, file, problem) =>
+        `El registro ${file} de ${type} no se puede leer: ${problem === 'yaml' ? 'no es YAML válido' : 'debe ser un mapa de claves (y «huella», si está, también)'}. Corríjalo.`,
+      completenessInvalid: (type, file, problem) =>
+        `El registro ${file} de ${type} no sirve: ${problem === 'yaml' ? 'no es YAML válido' : problem === 'shape' ? 'debe ser un mapa de claves (y «huella», si está, también)' : 'falta «cubierto» (o «covered») con la lista de lo revisado'}. Corríjalo (handover guide completeness).`,
       completenessMissing: (type) =>
         `Falta la auditoría de completitud de ${type} con un agente independiente (cree completitud.yaml tras verificar contra el código; vea "handover guide completeness").`,
       completenessStale: (type, newerFile) =>
-        `El archivo "${newerFile}" de ${type} cambió después de la última auditoría de completitud (completitud.yaml). Repita la revisión y actualice el registro.`,
+        `El archivo "${newerFile}" de ${type} cambió después de la última auditoría de completitud (completitud.yaml). Repita la revisión, actualice el registro y ejecute "handover stamp ${type}".`,
       completenessGap: (type, item) =>
         `Hueco pendiente en la auditoría de completitud de ${type}: ${item}.`,
       docNotBuilt: (type, outFile) =>
@@ -1586,7 +1625,31 @@ const STRINGS: Record<Locale, I18nStrings> = {
       roleMissingCredentialPair: (roleId, roleName, missingField) =>
         `El rol "${roleId}" (${roleName}) debe definir tanto "userEnv" como "passwordEnv" en app.roles (falta "${missingField}").`,
     },
+    stamp: {
+      missingDocument: 'Indique el documento: handover stamp <documento>',
+      noRecord: (type) => `${type} no tiene prueba-lectura.yaml ni completitud.yaml: no hay nada que sellar.`,
+      invalid: (file, detail) => `${file} no es un registro YAML válido: ${detail}`,
+      notAMap: 'debe ser un mapa de claves (y «huella», si está, también)',
+      recorded: (file, count) => `${file}: huella de ${count} archivo(s)`,
+    },
+    skills: {
+      usage: 'Uso: handover skills install [--target <agents|claude|codex|antigravity|all|ruta>] [--local] [--force]',
+      unknownSubcommand: (sub) => `Subcomando desconocido de skills: "${sub}".`,
+      unknownTarget: (target, names) =>
+        `Destino desconocido: "${target}". Use ${names.join(', ')} o una ruta (para una carpeta de este directorio, ./${target}).`,
+      sourceMissing: (dir) => `No se encontró la carpeta de skills: ${dir}`,
+      installed: (count) => `Instaladas ${count} skills en:`,
+      backedUp: (from, to) => `La carpeta anterior ${from} se guardó en ${to}.`,
+      skippedHeading: (count) => `No se tocó ${count} elemento(s):`,
+      reasons: {
+        foreign: 'es una skill que no instaló handover. Cámbiele el nombre, o use --force (guarda antes la suya en «skills.anterior», junto a la carpeta de skills).',
+        link: 'es un enlace simbólico o junction. Quite el enlace si quiere instalar ahí (--force no los reemplaza).',
+        'not-folder': 'no es una carpeta. Muévalo o bórrelo y vuelva a instalar.',
+      },
+      nothingInstalled: 'No se instaló ninguna skill.',
+    },
     diagrams: {
+      fileMissing: (file) => `No existe el archivo: ${file}`,
       drawioMissing: (name) =>
         `No se puede generar "${name}": draw.io desktop no está instalado. Instálelo (https://github.com/jgraph/drawio-desktop/releases) o confirme en git el PNG renderizado ("${name}.png" y su ".png.json") desde un equipo que lo tenga.`,
       chromiumMissing: (name) =>
@@ -1624,6 +1687,17 @@ const STRINGS: Record<Locale, I18nStrings> = {
       erEmpty: 'No hay tablas extraídas para generar el diagrama entidad-relación.',
     },
     plan: {
+      internal: {
+        partNames: { support: 'Soporte' },
+        destinations: { server: 'Servidor propio con Docker', cloud: 'Servicio en la nube en nuestra cuenta', provider: 'Lo opera un proveedor' },
+        questions: {
+          'destination.type': '¿Dónde se usará el sistema: en un servidor propio, en un servicio en la nube, operado por un proveedor, en un solo equipo o como aplicación móvil?',
+          'destination.service': '¿En qué servicio en la nube se desplegará el sistema?',
+          'destination.operator': '¿Quién operará el sistema?',
+        },
+        notApplicable: 'No aplica',
+        supportCaption: 'Soporte',
+      },
       partNames: { destination: 'Destino', temporary: 'Entorno temporal', handover: 'Qué se entrega', accounts: 'Cuentas y costos', support: 'Garantía y soporte', acceptance: 'Pruebas de aceptación' },
       destinations: {
         server: 'Servidor propio del cliente con Docker',
@@ -1832,6 +1906,8 @@ const STRINGS: Record<Locale, I18nStrings> = {
         `No se encontraron archivos de documento en ${docDir}. Use archivos numerados (ej. 00-portada.md, 01-inicio.md), o un único index.md o manual.md.`,
       legacyDeprecationNotice:
         'Aviso: usando estructura antigua (handover.config.yaml + manual-usuario/). Ejecute "handover migrate" para migrar a handover.yaml.',
+      buildPreviousStuck: (files) =>
+        `No se pudo apartar ${files.join(', ')} (¿está abierto?). Es de una compilación anterior: ciérrelo y no lo entregue.`,
       buildPreviousSetAside: (files) =>
         `La salida anterior no corresponde al texto actual; se renombró para que no se confunda con la nueva: ${files.join(', ')}`,
       buildAbortedLint: (errors) =>
@@ -2023,11 +2099,18 @@ const STRINGS: Record<Locale, I18nStrings> = {
         'Documentos requeridos por el cliente o el contrato',
         'Siguiente paso: handover sync',
       ],
+      initChecklistInternal: [
+        'Equipo: nombre y miembros',
+        'A quién pedir soporte',
+        'Entornos donde se usa (URL) y fecha de entrega',
+        'Siguiente paso: handover sync',
+      ],
       usage: `Uso: handover <comando> [opciones]
 
 Comandos:
   init [--dir docs/handover]                                Crea handover.yaml y plantilla inicial
   init --docs <tipo,tipo> [--dir docs/handover]             Crea el paquete con exactamente esos documentos
+  init --internal [--docs <tipo,tipo>]                      Entrega para el propio equipo: sin datos del cliente ni firmas
   new <tipo> [--dir docs/handover]                          Crea documents/<tipo>/ y lo agrega al manifiesto
   exclude <tipo> [--dir docs/handover]                      Deja un documento fuera de la entrega (sus archivos se conservan)
   include <tipo> [--dir docs/handover]                      Vuelve a incluirlo
@@ -2044,6 +2127,9 @@ Comandos:
   build [<tipo>] [--all [--force]] [--dir docs/handover] [--out <ruta>] [--no-pdf]
                                                             Compila documento(s) a Word (.docx) y PDF
   diagrams [tipo] [--dir docs/handover] [--force] [--prune]   Genera las imágenes de los diagramas (.mmd/.drawio/.flujo.yaml) desactualizados (de un solo documento si se indica el tipo)
+  diagrams [tipo] --check [--dir docs/handover]             Valida los .flujo.yaml sin generar imágenes (sin navegador)
+  diagrams <archivo.flujo.yaml> [--check] [--dir docs/handover]
+                                                            Genera (o valida) un solo dibujo
   recapture [<tipo>] [--dir docs/handover] [--only <glob>] [--role <id>] [--headed] [--dump]
                                                             Ejecuta las recetas de captura
   results import <nombre> <archivo> [--commit <sha>] [--dir docs/handover]
@@ -2066,7 +2152,10 @@ Comandos:
   review list [--open] [--json] [--dir docs/handover]       Lista las notas de review.yaml
   review resolve <id> --note "<texto>" [--dir docs/handover] Marca una nota de review.yaml como resuelta
   doctor [--dir docs/handover] [--json]                     Comprueba el entorno (Node, PDF, Chromium, Docker, git)
-  guide [<tema>]                                            Guías de casos poco comunes para agentes (sin tema: lista los temas)`,
+  guide [<tema>]                                            Guías de casos poco comunes para agentes (sin tema: lista los temas)
+  stamp <tipo> [--dir docs/handover]                        Anota la huella de lo que revisaron prueba-lectura.yaml y completitud.yaml
+  skills install [--target <agente|ruta>] [--local] [--force]
+                                                            Instala las skills del kit para Claude Code, Codex, Antigravity u otros agentes`,
     },
   },
   en: {
@@ -2573,11 +2662,15 @@ Comandos:
       readingTestMissing: (type) =>
         `Missing 5-second reading test record for ${type} (create prueba-lectura.yaml after testing the drawings with a fresh reader).`,
       readingTestStale: (type, flowFile) =>
-        `Drawing "${flowFile}" of ${type} changed after the last reading test (prueba-lectura.yaml). Re-run the test and update the record.`,
+        `Drawing "${flowFile}" of ${type} changed after the last reading test (prueba-lectura.yaml). Re-run the test and update the record. Then run "handover stamp ${type}".`,
+      readingTestInvalid: (type, file, problem) =>
+        `The record ${file} of ${type} cannot be read: ${problem === 'yaml' ? 'it is not valid YAML' : 'it must be a map of keys (and so must "huella", when present)'}. Fix it.`,
+      completenessInvalid: (type, file, problem) =>
+        `The record ${file} of ${type} is not usable: ${problem === 'yaml' ? 'it is not valid YAML' : problem === 'shape' ? 'it must be a map of keys (and so must "huella", when present)' : '"cubierto" (or "covered") with the list of what was audited is missing'}. Fix it (handover guide completeness).`,
       completenessMissing: (type) =>
         `Missing independent completeness audit for ${type} (create completitud.yaml after auditing against the code; see "handover guide completeness").`,
       completenessStale: (type, newerFile) =>
-        `File "${newerFile}" of ${type} changed after the last completeness audit (completitud.yaml). Re-run the audit and update the record.`,
+        `File "${newerFile}" of ${type} changed after the last completeness audit (completitud.yaml). Re-run the audit, update the record and run "handover stamp ${type}".`,
       completenessGap: (type, item) =>
         `Unresolved gap in completeness audit of ${type}: ${item}.`,
       docNotBuilt: (type, outFile) =>
@@ -2788,7 +2881,31 @@ Comandos:
       roleMissingCredentialPair: (roleId, roleName, missingField) =>
         `Role "${roleId}" (${roleName}) must define both "userEnv" and "passwordEnv" in app.roles (missing "${missingField}").`,
     },
+    stamp: {
+      missingDocument: 'Say which document: handover stamp <document>',
+      noRecord: (type) => `${type} has no prueba-lectura.yaml or completitud.yaml: there is nothing to stamp.`,
+      invalid: (file, detail) => `${file} is not a valid YAML record: ${detail}`,
+      notAMap: 'it must be a map of keys (and so must "huella", when present)',
+      recorded: (file, count) => `${file}: recorded the hash of ${count} file(s)`,
+    },
+    skills: {
+      usage: 'Usage: handover skills install [--target <agents|claude|codex|antigravity|all|path>] [--local] [--force]',
+      unknownSubcommand: (sub) => `Unknown skills subcommand: "${sub}".`,
+      unknownTarget: (target, names) =>
+        `Unknown target: "${target}". Use ${names.join(', ')} or a path (for a folder here, ./${target}).`,
+      sourceMissing: (dir) => `Skills folder not found: ${dir}`,
+      installed: (count) => `Installed ${count} skills into:`,
+      backedUp: (from, to) => `The previous folder ${from} was renamed to ${to}.`,
+      skippedHeading: (count) => `Left ${count} item(s) untouched:`,
+      reasons: {
+        foreign: 'a skill handover did not install. Rename it, or use --force (yours is first kept in "skills.anterior", next to the skills folder).',
+        link: 'a symlink or junction. Remove the link to install there (--force does not replace links).',
+        'not-folder': 'not a folder. Move or delete it and install again.',
+      },
+      nothingInstalled: 'No skill was installed.',
+    },
     diagrams: {
+      fileMissing: (file) => `File not found: ${file}`,
       drawioMissing: (name) =>
         `Cannot render "${name}": draw.io desktop is not installed. Install it (https://github.com/jgraph/drawio-desktop/releases) or commit the rendered PNG ("${name}.png" and its ".png.json") from a machine that has it.`,
       chromiumMissing: (name) =>
@@ -2826,6 +2943,17 @@ Comandos:
       erEmpty: 'No extracted tables to build the entity-relationship diagram from.',
     },
     plan: {
+      internal: {
+        partNames: { support: 'Support' },
+        destinations: { server: 'Our own server with Docker', cloud: 'Cloud service in our account', provider: 'Operated by a provider' },
+        questions: {
+          'destination.type': 'Where will the system be used: on our own server, on a cloud service, operated by a provider, on a single computer or as a mobile app?',
+          'destination.service': 'On which cloud service will the system be deployed?',
+          'destination.operator': 'Who will operate the system?',
+        },
+        notApplicable: 'Not applicable',
+        supportCaption: 'Support',
+      },
       partNames: { destination: 'Destination', temporary: 'Temporary environment', handover: 'What is handed over', accounts: 'Accounts and costs', support: 'Warranty and support', acceptance: 'Acceptance testing' },
       destinations: {
         server: "The client's own server with Docker",
@@ -3034,6 +3162,8 @@ Comandos:
         `No document files found in ${docDir}. Use numbered files (e.g. 00-cover.md, 01-intro.md), or a single index.md or manual.md.`,
       legacyDeprecationNotice:
         'Warning: using legacy layout (handover.config.yaml + manual-usuario/). Run "handover migrate" to move to handover.yaml.',
+      buildPreviousStuck: (files) =>
+        `Could not set aside ${files.join(', ')} (is it open?). It comes from an earlier build: close it and do not hand it over.`,
       buildPreviousSetAside: (files) =>
         `The previous output does not match the current text; it was renamed so it is not taken for the new one: ${files.join(', ')}`,
       buildAbortedLint: (errors) =>
@@ -3225,11 +3355,18 @@ Comandos:
         'Documents required by the client or the contract',
         'Next step: handover sync',
       ],
+      initChecklistInternal: [
+        'Team: name and members',
+        'Who to ask for support',
+        'Environments where it is used (URLs) and the delivery date',
+        'Next step: handover sync',
+      ],
       usage: `Usage: handover <command> [options]
 
 Commands:
   init [--dir docs/handover]                                Create handover.yaml and starter template
   init --docs <type,type> [--dir docs/handover]             Create the package with exactly those documents
+  init --internal [--docs <type,type>]                      Delivery to your own team: no client data and no signatures
   new <type> [--dir docs/handover]                          Create documents/<type>/ and add it to the manifest
   exclude <type> [--dir docs/handover]                      Leave a document out of the delivery (its files are kept)
   include <type> [--dir docs/handover]                      Bring it back
@@ -3246,6 +3383,9 @@ Commands:
   build [<type>] [--all [--force]] [--dir docs/handover] [--out <path>] [--no-pdf]
                                                             Compile document(s) to Word (.docx) and PDF
   diagrams [type] [--dir docs/handover] [--force] [--prune]   Render the images of outdated diagrams (.mmd/.drawio/.flujo.yaml) (one document only when a type is given)
+  diagrams [type] --check [--dir docs/handover]             Validate the .flujo.yaml files without rendering (no browser)
+  diagrams <file.flujo.yaml> [--check] [--dir docs/handover]
+                                                            Render (or validate) a single drawing
   recapture [<type>] [--dir docs/handover] [--only <glob>] [--role <id>] [--headed] [--dump]
                                                             Run Playwright capture recipes
   results import <name> <file> [--commit <sha>] [--dir docs/handover]
@@ -3268,7 +3408,10 @@ Commands:
   review list [--open] [--json] [--dir docs/handover]       List notes in review.yaml
   review resolve <id> --note "<note>" [--dir docs/handover] Mark a review.yaml note as resolved
   doctor [--dir docs/handover] [--json]                     Check the environment (Node, PDF, Chromium, Docker, git)
-  guide [<topic>]                                           Guides for uncommon cases, written for agents (no topic: list them)`,
+  guide [<topic>]                                           Guides for uncommon cases, written for agents (no topic: list them)
+  stamp <type> [--dir docs/handover]                        Record the hashes of what prueba-lectura.yaml and completitud.yaml reviewed
+  skills install [--target <agent|path>] [--local] [--force]
+                                                            Install the kit skills for Claude Code, Codex, Antigravity or other agents`,
     },
   },
 };
@@ -3287,6 +3430,17 @@ const CALLOUT_KEYWORD_MAP: Record<string, CalloutKind> = {
 
 export function getStrings(locale: Locale): I18nStrings {
   return STRINGS[locale];
+}
+
+/** The decision names, destinations and questions, in the words of a client delivery or of an internal one. */
+export function planWords(locale: Locale, internal?: boolean): Pick<PlanStrings, 'partNames' | 'destinations' | 'questions'> {
+  const { plan } = STRINGS[locale];
+  if (!internal) return plan;
+  return {
+    partNames: { ...plan.partNames, ...plan.internal.partNames },
+    destinations: { ...plan.destinations, ...plan.internal.destinations },
+    questions: { ...plan.questions, ...plan.internal.questions },
+  };
 }
 
 export function getPdfMessage(locale: Locale, method: PdfConversionMethod): string {

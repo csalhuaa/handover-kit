@@ -1,5 +1,5 @@
 /** Tables that print the decisions of the delivery: a datum nobody decided is printed as the question for it. */
-import { getStrings } from './i18n.js';
+import { getStrings, planWords } from './i18n.js';
 import type { Locale } from './config.js';
 import type { DeliveryConfig } from './manifest.js';
 import {
@@ -33,7 +33,9 @@ export function planTables(name: string, args: string | undefined, delivery: Del
   const b = strings.blocks.plan;
   const l = b.labels;
   const plan = (delivery.plan ?? {}) as Plan;
-  const ask = (key: MissingDatum) => questionMarker(strings.plan.questions[key], locale);
+  const internal = delivery.internal === true;
+  const words = planWords(locale, internal);
+  const ask = (key: MissingDatum) => questionMarker(words.questions[key], locale);
   const pair = (caption: string, rows: Array<[string, string]>): PlanTable => ({ caption, headers: [...b.pair], rows });
   /** A datum that must be there, or an optional one left out when empty. */
   const need = (label: string, value: string | undefined, key: MissingDatum): [string, string] => [label, value ? text(value) : ask(key)];
@@ -46,7 +48,7 @@ export function planTables(name: string, args: string | undefined, delivery: Del
       const hosted = HOSTED.includes(d.type);
       return [
         pair(b.destination, [
-          [l.destination, strings.plan.destinations[d.type]],
+          [l.destination, words.destinations[d.type]],
           ...(d.type === 'cloud' ? [need(l.service, d.service, 'destination.service')] : may(l.service, d.service)),
           ...may(l.system, d.system),
           ...(hosted ? [need(l.domain, d.domain, 'destination.domain')] : may(l.domain, d.domain)),
@@ -59,7 +61,7 @@ export function planTables(name: string, args: string | undefined, delivery: Del
     case 'temporary': {
       const t = plan.temporary;
       if (t === 'none') return [pair(b.temporary, [[b.temporary, b.noTemporary]])];
-      if (!t || t === 'unknown') return [pair(b.temporary, [[b.temporary, ask('temporary')]])];
+      if (!t || t === 'unknown') return [pair(b.temporary, [[b.temporary, internal ? strings.plan.internal.notApplicable : ask('temporary')]])];
       const env = temporaryEnvironment(delivery.environments);
       return [
         pair(b.temporary, [
@@ -71,7 +73,7 @@ export function planTables(name: string, args: string | undefined, delivery: Del
       ];
     }
     case 'handover':
-      return [pair(b.scope, [[l.scope, plan.handover && plan.handover !== 'unknown' ? strings.plan.scopes[plan.handover] : ask('handover')]])];
+      return [pair(b.scope, [[l.scope, plan.handover && plan.handover !== 'unknown' ? strings.plan.scopes[plan.handover] : internal ? strings.plan.internal.notApplicable : ask('handover')]])];
     case 'accounts': {
       const a = plan.accounts;
       const rows =
@@ -86,14 +88,16 @@ export function planTables(name: string, args: string | undefined, delivery: Del
       const s = plan.support && plan.support !== 'unknown' ? plan.support : {};
       const c = supportContact(delivery.contacts);
       const reach = c && (c.email || c.phone) ? [c.name, c.email, c.phone].filter(Boolean).join(', ') : undefined;
-      const channels: Array<[string, string]> = [need(l.contact, reach, 'support.contact'), need(l.hours, s.hours, 'support.hours'), need(l.response, s.response, 'support.response')];
+      // Without a client only the contact is required; the rest is printed when somebody wrote it.
+      const extra = (label: string, value: string | undefined, key: MissingDatum): Array<[string, string]> => (internal ? may(label, value) : [need(label, value, key)]);
+      const channels: Array<[string, string]> = [need(l.contact, reach, 'support.contact'), ...extra(l.hours, s.hours, 'support.hours'), ...extra(l.response, s.response, 'support.response')];
       if (channelsOnly) return [pair(b.channels, channels)];
       return [
-        pair(b.support, [
-          need(l.duration, s.duration, 'support.duration'),
-          need(l.start, s.start, 'support.start'),
-          need(l.covered, s.covered, 'support.covered'),
-          need(l.excluded, s.excluded, 'support.excluded'),
+        pair(internal ? strings.plan.internal.supportCaption : b.support, [
+          ...extra(l.duration, s.duration, 'support.duration'),
+          ...extra(l.start, s.start, 'support.start'),
+          ...extra(l.covered, s.covered, 'support.covered'),
+          ...extra(l.excluded, s.excluded, 'support.excluded'),
           ...channels,
         ]),
       ];

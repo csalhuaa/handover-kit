@@ -18,4 +18,4 @@ If a tool is installed but not found, point to it instead of reinstalling: `HAND
 
 **Never install system tools on your own.** Once the documents are chosen, tell the user which missing tools those documents need, what each one is for and the command to install it, and install only what they approve. If they decline, continue: say what will be missing from the result (for example "PDFs will not be generated") and record it as `[por confirmar]` in the final summary.
 
-Installing the kit itself: if `handover --version` is missing, ask before installing it (`npm i -g github:csalhuaa/handover-kit#dist`; the repository is private, so the user needs access and git credentials), or run it without installing with `npx -y github:csalhuaa/handover-kit#dist <command>`.
+Installing the kit itself: if `handover --version` is missing, ask before installing it (`npm i -g handover-docs`, public on npm), or run it without installing with `npx -y handover-docs <command>`.

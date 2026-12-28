@@ -1,7 +1,7 @@
 {
   "name": "handover-docs",
   "displayName": "Handover Docs",
-  "version": "2.18.1",
+  "version": "2.19.0",
   "description": "Prepara paquetes formales de entrega de software en Word y PDF, consistentes entre documentos y verificados contra el repositorio.",
   "author": {
     "name": "csalhuaa"

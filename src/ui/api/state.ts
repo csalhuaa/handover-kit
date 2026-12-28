@@ -186,11 +186,13 @@ export async function buildStateResponse(options: {
   const findings = safeCountFindings(pkg);
   const evidence = await safeCountEvidence(pkg);
 
+  const internal = pkg.manifest?.delivery.internal === true;
   return {
+    ...(internal ? { internal: true as const } : {}),
     product: {
       name: pkg.manifest?.delivery.product.name ?? pkg.documents[0]?.title ?? pkg.config.organization,
       version: pkg.manifest?.delivery.product.version ?? pkg.documents[0]?.version ?? '1.0',
-      client: pkg.manifest?.delivery.client.organization ?? null,
+      client: internal ? null : (pkg.manifest?.delivery.client.organization ?? null),
       prefix: pkg.manifest?.delivery.codePrefix ?? null,
     },
     seal: {

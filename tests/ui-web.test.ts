@@ -1454,3 +1454,45 @@ describe('interfaz web: decisiones y hallazgos graves', () => {
     await page.getByText('No queda ningún hallazgo grave sin decidir.').waitFor();
   });
 });
+
+describe('interfaz web: entrega interna', () => {
+  /** Los datos de ejemplo vistos como una entrega interna sin pruebas de aceptación. */
+  const interna = async (page: Page) => {
+    await page.route('**/api/state', async (route) => {
+      const state = (await (await route.fetch()).json()) as StateResponse;
+      const folios = state.folios.filter((f) => f.type !== 'pruebas-aceptacion');
+      await route.fulfill({ json: { ...state, internal: true, folios, product: { ...state.product, client: null } } satisfies StateResponse });
+    });
+  };
+
+  it('no habla de firmar ni de un cliente, y a 375 px en oscuro no se desborda', async () => {
+    const page = await abrir('#/mesa', { ancho: 375, alto: 812, oscuro: true, antes: interna });
+    const camino = page.getByRole('region', { name: 'Camino de la entrega' });
+    await camino.getByRole('button', { name: /^Entregar/ }).click();
+    await camino.getByText(/Para entregar no pueden quedar errores/).waitFor();
+    expect(await camino.getByRole('button', { name: /^(Firmar|Probar)/ }).count()).toBe(0);
+    const portada = await texto(page.getByRole('main'));
+    expect(portada).not.toMatch(/firmar| para Municipalidad|El cliente/);
+    expect(await desbordes(page)).toEqual([]);
+  });
+
+  it('la pantalla de inicio pregunta para quién es y el equipo propio no pide cliente', async () => {
+    let enviado: unknown;
+    const page = await abrir('?vacio#/', {
+      ancho: 375,
+      alto: 812,
+      antes: (p) => p.route('**/api/setup', async (route) => {
+        if (route.request().method() === 'POST') enviado = route.request().postDataJSON();
+        await route.continue();
+      }),
+    });
+    const pregunta = page.getByRole('group', { name: '¿Para quién es?' });
+    expect(await pregunta.getByRole('radio', { name: /^Un cliente/ }).isChecked()).toBe(true);
+    await page.getByLabel('Cliente (opcional)').fill('Alguien');
+    await pregunta.getByRole('radio', { name: /^Mi propio equipo/ }).check();
+    expect(await page.getByLabel('Cliente (opcional)').count()).toBe(0);
+    expect(await desbordes(page)).toEqual([]);
+    await page.getByRole('button', { name: /^Crear el paquete/ }).click();
+    await expect.poll(() => enviado).toMatchObject({ internal: true, client: null });
+  });
+});
