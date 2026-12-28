@@ -44,6 +44,16 @@ npm i -g github:csalhuaa/handover-kit#dist
 
 La rama `dist` la publica la integración continua con el CLI ya compilado en cada cambio de `main` que pasa las pruebas; no hace falta pnpm ni compilar nada. Para actualizar, repite el mismo comando.
 
+### Antigravity (plugin)
+
+Desde un clon limpio del repositorio (o de la rama `dist`):
+
+```bash
+agy plugin install <ruta-al-repo>
+```
+
+Al instalarlo, las 12 skills quedan disponibles automáticamente en cualquier repositorio. Igual que en Claude Code, instala también el CLI (`npm i -g github:csalhuaa/handover-kit#dist`) para que el agente pueda ejecutar `handover`.
+
 ### Solo el CLI
 
 ```bash

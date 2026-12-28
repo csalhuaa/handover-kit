@@ -29,6 +29,7 @@ describe('packaging & plugin metadata', () => {
     files?: string[];
   }>('package.json');
   const plugin = readJson<{ name: string; version: string }>('.claude-plugin/plugin.json');
+  const agyPlugin = readJson<{ name: string; version: string }>('.antigravity-plugin/plugin.json');
   const marketplace = readJson<{
     name: string;
     plugins: Array<{ name: string; source: string }>;
@@ -36,6 +37,11 @@ describe('packaging & plugin metadata', () => {
 
   it('keeps plugin.json version equal to package.json version', () => {
     expect(plugin.version).toBe(pkg.version);
+  });
+
+  it('keeps Antigravity plugin.json name and version synced', () => {
+    expect(agyPlugin.name).toBe(plugin.name);
+    expect(agyPlugin.version).toBe(pkg.version);
   });
 
   it('keeps marketplace entry name equal to plugin.json name', () => {

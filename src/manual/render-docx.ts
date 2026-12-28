@@ -45,6 +45,7 @@ import {
   type ParagraphChild,
 } from 'docx';
 import { imageSize } from 'image-size';
+import { pngPixelRatio } from '../png-density.js';
 import { ConfigError, type HandoverConfig, type Locale } from '../config.js';
 import { applyReferenceHeaders, extractReferenceHeaders } from './reference-headers.js';
 import { getStrings, type CalloutKind } from '../i18n.js';
@@ -343,8 +344,10 @@ function createImageRun(
 ): ImageRun {
   const buffer = fs.readFileSync(imagePath);
   const dims = imageSize(buffer);
-  const rawW = dims.width ?? 1280;
-  const rawH = dims.height ?? 720;
+  // A 2x screenshot prints at the size of the screen it shows: sharper, not bigger.
+  const ratio = pngPixelRatio(buffer);
+  const rawW = (dims.width ?? 1280) / ratio;
+  const rawH = (dims.height ?? 720) / ratio;
   const crop = opts?.crop;
   const w = crop ? Math.max(1, rawW * ((crop.x2 - crop.x1) / 100)) : rawW;
   const h = crop ? Math.max(1, rawH * ((crop.y2 - crop.y1) / 100)) : rawH;

@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { chromiumExecutable } from './browser.js';
 import { locateDrawio } from './diagrams/render.js';
 import { getStrings } from './i18n.js';
 import type { Locale } from './config.js';
@@ -53,12 +54,7 @@ export const defaultDoctorProbes: DoctorProbes = {
   findSoffice: async () => (await locateSoffice()).bin,
   locateSoffice: () => locateSoffice(),
   chromiumInstalled: async () => {
-    try {
-      const { chromium } = await import('playwright');
-      return fs.existsSync(chromium.executablePath());
-    } catch {
-      return false;
-    }
+    return (await chromiumExecutable()) !== null;
   },
   findAdb: () => probeAdb(),
   dockerVersion: async () => {

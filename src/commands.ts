@@ -100,6 +100,8 @@ import {
   type DiagramRenderers,
 } from './diagrams/index.js';
 import { flowFigures, isFlowSource } from './diagrams/flow/document.js';
+import { FlowError } from './diagrams/flow/schema.js';
+import { loadFlow } from './diagrams/flow/sources.js';
 import { exportFlowImages, FLOW_IMAGES_DIR, listFlowImages } from './diagrams/flow/export.js';
 import { formatUiNodes } from './recapture/android.js';
 import { dumpAndroidScreen, listRecipeShots, runRecapture, type DumpAndroidOptions } from './recapture/run.js';
@@ -154,6 +156,26 @@ export function formatVersion(version: string, build?: { commit?: string; date?:
   const parts = [build?.commit, build?.date].filter((p): p is string => Boolean(p));
   return parts.length > 0 ? `${version} (${parts.join(', ')})` : version;
 }
+
+/** Outputs of a document set aside after a failed build: `x.docx` → `x.ANTERIOR.docx`, same for its PDF. */
+export function setAsideOutputs(docxPath: string): string[] {
+  const moved: string[] = [];
+  const pdf = /\.docx$/i.test(docxPath) ? docxPath.replace(/\.docx$/i, '.pdf') : `${docxPath}.pdf`;
+  for (const file of [docxPath, pdf]) {
+    if (!fs.existsSync(file)) continue;
+    const target = previousOutputPath(file);
+    try {
+      fs.rmSync(target, { force: true });
+      fs.renameSync(file, target);
+      moved.push(target);
+    } catch {
+      // Open in a viewer: left as is; check still reports it as out of date.
+    }
+  }
+  return moved;
+}
+
+const previousOutputPath = (file: string): string => file.replace(/(\.[^.\\/]+)$/, '.ANTERIOR$1');
 
 function readPackageVersion(): string {
   const here = path.dirname(fileURLToPath(import.meta.url));
@@ -1381,11 +1403,20 @@ export async function runBuild(args: string[], deps: CliDeps = {}): Promise<numb
   const pkgData = loadPackageData(pkg);
   const kitBuild = formatVersion(readPackageVersion(), typeof __HANDOVER_BUILD__ !== 'undefined' ? __HANDOVER_BUILD__ : undefined);
 
+  // A document that fails keeps no output under its usual name: an old PDF must not pass for the new one.
+  const setAsidePrevious = (doc: ResolvedDocument): true => {
+    if (out) return true;
+    const docx = path.join(doc.dir, 'dist', getDocumentOutputFilename(doc, pkg.mode));
+    const moved = setAsideOutputs(docx);
+    if (moved.length > 0) io.warn(cli.buildPreviousSetAside(moved.map((f) => path.relative(configDir, f).replace(/\\/g, '/'))));
+    return true;
+  };
+
   for (const doc of targets) {
     const source = loadDocumentSource(doc.dir, doc.relDir);
     if (!source) {
       io.error(cli.manualNotFound(doc.dir));
-      failed = true;
+      failed = setAsidePrevious(doc);
       continue;
     }
 
@@ -1394,7 +1425,7 @@ export async function runBuild(args: string[], deps: CliDeps = {}): Promise<numb
       prepared = prepareDocument(pkg, doc, source, pkgData);
     } catch (err) {
       io.error(err instanceof Error ? err.message : String(err));
-      failed = true;
+      failed = setAsidePrevious(doc);
       continue;
     }
     const { resolvedMarkdown, parsed, varIssues, blockIssues } = prepared;
@@ -1407,7 +1438,7 @@ export async function runBuild(args: string[], deps: CliDeps = {}): Promise<numb
       if (blockIssues.length > 0) {
         io.error(cli.buildAbortedBlocks(blockIssues.length));
       }
-      failed = true;
+      failed = setAsidePrevious(doc);
       continue;
     }
 
@@ -1425,7 +1456,7 @@ export async function runBuild(args: string[], deps: CliDeps = {}): Promise<numb
     if (lintResult.errors.length > 0) {
       printGroupedIssues(lintResult.errors, [], pkg.config.locale, io, doc.type);
       io.error(cli.buildAbortedLint(lintResult.errors.length));
-      failed = true;
+      failed = setAsidePrevious(doc);
       continue;
     }
 
@@ -1467,7 +1498,7 @@ export async function runBuild(args: string[], deps: CliDeps = {}): Promise<numb
       if (failedDiagrams.length > 0) {
         for (const o of failedDiagrams) if (o.message) io.error(o.message);
         io.error(getStrings(pkg.config.locale).diagrams.buildFailed(failedDiagrams.length));
-        failed = true;
+        failed = setAsidePrevious(doc);
         continue;
       }
     }
@@ -1484,6 +1515,8 @@ export async function runBuild(args: string[], deps: CliDeps = {}): Promise<numb
 
     fs.mkdirSync(path.dirname(outPath), { recursive: true });
     fs.writeFileSync(outPath, buffer);
+    // Left by an earlier failed build; the new output replaces them.
+    for (const file of [outPath, pdfPath]) fs.rmSync(previousOutputPath(file), { force: true });
     if (looseImages !== null) {
       const renderers = deps.diagrams ?? createDefaultRenderers();
       try {
@@ -1531,12 +1564,20 @@ export async function runDiagrams(args: string[], deps: CliDeps = {}): Promise<n
   let dir = defaultPackageDir();
   let force = false;
   let prune = false;
+  let checkOnly = false;
   let onlyType: string | undefined;
+  let onlyFile: string | undefined;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     const cliEs = getStrings('es').cli;
-    if (!arg.startsWith('-') && onlyType === undefined) {
-      onlyType = arg;
+    if (!arg.startsWith('-') && onlyType === undefined && onlyFile === undefined) {
+      if (isFlowSource(arg) || /[\\/]/.test(arg)) {
+        onlyFile = arg;
+      } else {
+        onlyType = arg;
+      }
+    } else if (arg === '--check') {
+      checkOnly = true;
     } else if (arg === '--prune') {
       prune = true;
     } else if (arg === '--dir') {
@@ -1563,6 +1604,29 @@ export async function runDiagrams(args: string[], deps: CliDeps = {}): Promise<n
   const pkgData = loadPackageData(pkg);
   const display = (abs: string) => path.relative(pkg.dir, abs).replace(/\\/g, '/');
 
+  if (onlyFile !== undefined) {
+    const resolvedFile = path.resolve(onlyFile);
+    if (!fs.existsSync(resolvedFile)) {
+      io.error(`No existe el archivo: ${onlyFile}`);
+      return 1;
+    }
+    if (checkOnly) {
+      try {
+        loadFlow(resolvedFile, pkg.config.locale);
+        io.log(d.summary(0, 1, 0));
+        return 0;
+      } catch (err) {
+        if (err instanceof FlowError) {
+          io.error(`${display(resolvedFile)}:\n${err.message}`);
+        } else {
+          io.error(err instanceof Error ? err.message : String(err));
+        }
+        io.log(d.summary(0, 0, 1));
+        return 1;
+      }
+    }
+  }
+
   if (onlyType !== undefined && !pkg.documents.some((x) => x.type === onlyType)) {
     io.error(notInDelivery(pkg, onlyType));
     return 1;
@@ -1577,20 +1641,51 @@ export async function runDiagrams(args: string[], deps: CliDeps = {}): Promise<n
     (variantOf(doc) === 'wide' ? wide : portrait).add(source);
   };
   const orphans: string[] = [];
-  for (const doc of pkg.documents) {
-    if (onlyType !== undefined && doc.type !== onlyType) continue;
-    const source = loadDocumentSource(doc.dir, doc.relDir);
-    if (!source) continue;
-    try {
-      const { parsed, generatedDiagrams } = prepareDocument(pkg, doc, source, pkgData);
-      writeGeneratedDiagrams(doc.dir, generatedDiagrams);
-      const referenced = collectReferencedDiagrams(doc.dir, parsed);
-      referenced.forEach((s) => collect(doc, s));
-      orphans.push(...findOrphanedGeneratedDiagrams(doc.dir, generatedDiagrams, referenced));
-    } catch (err) {
-      io.error(err instanceof Error ? err.message : String(err));
+  if (onlyFile !== undefined) {
+    const resolvedFile = path.resolve(onlyFile);
+    sources.add(resolvedFile);
+    portrait.add(resolvedFile);
+  } else {
+    for (const doc of pkg.documents) {
+      if (onlyType !== undefined && doc.type !== onlyType) continue;
+      const source = loadDocumentSource(doc.dir, doc.relDir);
+      if (!source) continue;
+      try {
+        const { parsed, generatedDiagrams } = prepareDocument(pkg, doc, source, pkgData);
+        if (!checkOnly) writeGeneratedDiagrams(doc.dir, generatedDiagrams);
+        const referenced = collectReferencedDiagrams(doc.dir, parsed);
+        referenced.forEach((s) => collect(doc, s));
+        orphans.push(...findOrphanedGeneratedDiagrams(doc.dir, generatedDiagrams, referenced));
+      } catch (err) {
+        io.error(err instanceof Error ? err.message : String(err));
+      }
+      listDiagramSourcesInDir(doc.dir).forEach((s) => collect(doc, s));
     }
-    listDiagramSourcesInDir(doc.dir).forEach((s) => collect(doc, s));
+  }
+
+  if (checkOnly) {
+    const flows = [...sources].filter(isFlowSource).sort();
+    if (flows.length === 0) {
+      io.log(d.noDiagrams);
+      return 0;
+    }
+    let valid = 0;
+    let problems = 0;
+    for (const flowFile of flows) {
+      try {
+        loadFlow(flowFile, pkg.config.locale);
+        valid++;
+      } catch (err) {
+        problems++;
+        if (err instanceof FlowError) {
+          io.error(`${display(flowFile)}:\n${err.message}`);
+        } else {
+          io.error(err instanceof Error ? err.message : String(err));
+        }
+      }
+    }
+    io.log(d.summary(0, valid, problems));
+    return problems > 0 ? 1 : 0;
   }
   if (orphans.length > 0) {
     orphans.forEach((o) => sources.delete(o));
@@ -1684,15 +1779,31 @@ export async function runRecaptureCommand(args: string[], deps: CliDeps = {}): P
   }
 
   let docDir: string;
+  let foundDoc: (typeof pkg.documents)[number] | undefined;
   if (pkg.mode === 'legacy') {
     docDir = path.join(configDir, 'manual-usuario');
   } else {
-    const found = pkg.documents.find((d) => d.type === docType);
-    if (!found) {
+    const allDocs = [...pkg.documents, ...pkg.excluded];
+    if (type !== undefined) {
+      // Explicit type also finds excluded documents (e.g. manual-usuario excluded while recapturing for guia-visual).
+      foundDoc = allDocs.find((d) => d.type === type);
+    } else {
+      const activeManual = pkg.documents.find((d) => d.type === 'manual-usuario');
+      const activeGuide = pkg.documents.find((d) => d.type === 'guia-visual');
+      const excludedManual = pkg.excluded.find((d) => d.type === 'manual-usuario');
+      if (activeManual) {
+        foundDoc = activeManual;
+      } else if (activeGuide && fs.existsSync(path.join(activeGuide.dir, 'captures'))) {
+        foundDoc = activeGuide;
+      } else if (excludedManual && fs.existsSync(path.join(excludedManual.dir, 'captures'))) {
+        foundDoc = excludedManual;
+      }
+    }
+    if (!foundDoc) {
       io.error(notInDelivery(pkg, docType));
       return 1;
     }
-    docDir = found.dir;
+    docDir = foundDoc.dir;
   }
 
   const recaptureFn = deps.recapture ?? runRecapture;
@@ -1708,7 +1819,7 @@ export async function runRecaptureCommand(args: string[], deps: CliDeps = {}): P
     role,
     headless: !headed,
     locale: pkg.config.locale,
-    ...(pkg.documents.find((d) => d.dir === docDir)?.view === 'phone' ? { phone: true } : {}),
+    ...(foundDoc?.view === 'phone' ? { phone: true } : {}),
   });
 
   if (result.captured.length === 0 && result.failed.length === 0) {

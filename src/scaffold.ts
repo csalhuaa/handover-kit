@@ -341,7 +341,11 @@ export function scaffoldDocument(options: {
   if (fs.existsSync(templateDir) && fs.statSync(templateDir).isDirectory()) {
     const counts = copyDirNoOverwrite(templateDir, docDir, cli, io);
     // An additional user manual captures its own screens, like the plain one.
-    if (type === 'manual-usuario' && key !== type) {
+    // A standalone visual guide (no user manual with captures/) owns its own capture recipes too.
+    const needsStandaloneCaptures =
+      (type === 'manual-usuario' && key !== type) ||
+      (type === 'guia-visual' && !fs.existsSync(path.join(configDir, 'documents', 'manual-usuario', 'captures')));
+    if (needsStandaloneCaptures) {
       const capturesDir = path.join(docDir, 'captures');
       fs.mkdirSync(capturesDir, { recursive: true });
       for (const item of manualCaptureFiles(capturesDir)) {

@@ -66,5 +66,7 @@ export function originOfWarning(pkg: LoadedPackage, warning: LintWarning, holes:
 /** Unfilled delivery fields printed on the cover of a document. */
 export function coverGaps(pkg: LoadedPackage, cover: ParsedManual['cover'], holes: DeliveryHole[]): string[] {
   const text = [pkg.config.organization, cover.subtitle, ...cover.metadata.map((m) => m.value)].join('\n');
-  return [...new Set(holes.filter((h) => COVER_FIELDS.includes(h.field) && text.includes(h.placeholder)).map((h) => h.field))];
+  const internal = pkg.manifest?.delivery.internal === true;
+  const fields = internal ? COVER_FIELDS.filter((f) => !/^delivery\.(client|approver)\./.test(f)) : COVER_FIELDS;
+  return [...new Set(holes.filter((h) => fields.includes(h.field) && text.includes(h.placeholder)).map((h) => h.field))];
 }

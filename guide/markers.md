@@ -4,7 +4,7 @@ description: Pending markers in documents: how to ask the person a question they
 
 # Pending markers
 
-The person sees each question alone, in a list, without opening the document. A bare `[por confirmar]` tells them nothing, so it is never sent to them: `handover check` returns it to you (`unresolved-marker`).
+The person sees each question alone, in a list, without opening the document. A bare `[por confirmar]` tells them nothing, so it is never sent to them: `handover check` returns it to you (`unresolved-marker`). Plain text «Por confirmar» without brackets is **not** treated as a marker (it may be the real name of a section or screen).
 
 Before writing a marker, take the first case that applies:
 

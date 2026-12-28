@@ -26,6 +26,26 @@ Do not draw: login, CRUD screen by screen, error handling, settings, technical p
 - Crop the screenshots of one recorrido to a similar zoom, so no table is tiny beside a large form.
 - Walk every step in the running app before writing it.
 
+## Limits (validate early)
+
+Every `.flujo.yaml` has exact limits enforced by `handover diagrams --check`:
+
+| Field | Limit |
+|---|---|
+| `titulo` | 90 chars |
+| `roles` / `rol` | 2–5 roles (`roles` flow), 30 chars each |
+| `pasos` | 3–8 (`roles`), 3–6 (`recorrido`) |
+| `pasos[].accion` | 80 chars (`roles`), 90 chars (`recorrido`) |
+| `pasos[].pantalla` | 50 chars |
+| `pasos[].seccion` | 80 chars |
+| `pregunta.texto` | 60 chars |
+| `respuestas[].texto` | 40 chars (exactly 2 answers per `pregunta`) |
+| `fin` | 60 chars |
+| `objetivo` | 120 chars |
+| `resultado` | 200 chars |
+
+After writing each flow, run `handover diagrams --check documents/<doc>/diagramas/<name>.flujo.yaml` (no browser needed) to catch limit or path errors before rendering or building.
+
 ## Who does what
 
 ```yaml
@@ -78,7 +98,7 @@ Another document reuses a flow by relative path (`../manual-usuario/diagramas/x.
 
 ## 5-second test (mandatory)
 
-Give a fresh reader or subagent **only the PNG**, with no context, and ask: who starts, what do they press, and what happens at the end? Any wrong or hesitant answer means the drawing is wrong: fix the wording, split it or crop the screens, and test again. Also look at it in grayscale.
+Give a fresh reader or subagent **only the PNG**, with no context, and ask: who starts, what do they press, and what happens at the end? Any wrong or hesitant answer means the drawing is wrong: fix the wording, split it or crop the screens, and test again. Run this **before** polishing crops and layout, and record the result in `documents/guia-visual/prueba-lectura.yaml` (so `handover check` sees it is done and up to date). Also look at it in grayscale.
 
 ## Reuse screenshots
 

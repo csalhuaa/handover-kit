@@ -46,6 +46,8 @@ function createRoleSchema(locale: Locale) {
 const viewportSchema = z.object({
   width: z.number().int().positive().default(1366),
   height: z.number().int().positive().default(800),
+  /** Pixels per screen pixel of computer screenshots (default 2). The printed size does not change, only the sharpness. */
+  scale: z.number().min(1).max(4).optional(),
 });
 
 export const brandSchema = z.object({
@@ -111,6 +113,8 @@ export function createHandoverConfigSchema(locale: Locale) {
     locale: z.enum(['es', 'en']).default('es'),
     organization: z.string().min(1, 'organization is required'),
     author: z.string().default(''),
+    /** Internal delivery (delivery.internal): no client, no signatures, procedures without a "Quién" block. */
+    internal: z.boolean().optional(),
     brand: brandSchema.default({
       primaryColor: '#1F3A5F',
       font: 'Calibri',

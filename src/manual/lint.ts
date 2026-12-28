@@ -691,10 +691,12 @@ export async function lintManual(options: LintManualOptions): Promise<LintResult
     ),
   ];
   const procedures = extractProcedureSections(ast, locale, normalizedRoleNames);
+  // "Who" only tells roles apart: with one role, or in an internal delivery where everybody does the same, it is noise.
+  const whoOptional = validConfig?.internal === true || (validConfig !== undefined && validConfig.app.roles.length === 1);
   for (const proc of procedures) {
     const missingLabels: string[] = [];
     for (const key of REQUIRED_PROCEDURE_KEYS) {
-      if (key === 'who' && proc.insideRoleHeading) {
+      if (key === 'who' && (proc.insideRoleHeading || whoOptional)) {
         continue;
       }
       const short = proc.stepCount > 0 && proc.stepCount <= SHORT_PROCEDURE_STEPS;

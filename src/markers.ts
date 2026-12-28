@@ -17,8 +17,11 @@ export interface PendingMarker {
 }
 
 const BRACKETED = /\[(por confirmar|to be confirmed|por verificar|to be verified)\b([^\]\n]*)\]/gi;
-/** Loose leftovers outside brackets. TODO and TBD count only in capitals: "todo" is an ordinary Spanish word. */
-const LOOSE = /\[(?:pending|todo)\]|\btodo:|\bpor confirmar\b|\bto be confirmed\b|\btbd\b/gi;
+/**
+ * Loose leftovers outside brackets. TODO and TBD count only in capitals: "todo" is an ordinary Spanish word.
+ * "Por confirmar" without brackets is not a marker: it may be the real name of a screen or a section.
+ */
+const LOOSE = /\[(?:pending|todo)\]|\btodo:|\btbd\b/gi;
 const LOOSE_CAPS = /\bTODO\b/g;
 const MIN_QUESTION = 12;
 

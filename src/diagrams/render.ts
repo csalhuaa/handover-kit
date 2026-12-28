@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { chromiumExecutable, launchChromium } from '../browser.js';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import type { Browser } from 'playwright';
@@ -93,11 +94,10 @@ export function createDefaultRenderers(): DiagramRenderers {
 
   const getBrowser = async (): Promise<Browser> => {
     if (browser) return browser;
-    const { chromium } = await import('playwright');
-    if (!fs.existsSync(chromium.executablePath())) {
+    if (!(await chromiumExecutable())) {
       throw new DiagramToolMissingError('chromium', '');
     }
-    browser = await chromium.launch({ headless: true });
+    browser = await launchChromium({ headless: true });
     return browser;
   };
 

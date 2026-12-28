@@ -37,7 +37,7 @@ describe('handover doctor', () => {
     expect(code).toBe(0);
     expect(out).toContain('[ok] Node.js 22.3.0');
     expect(out).toContain('Microsoft Word');
-    expect(out).toContain('[ok] Playwright Chromium');
+    expect(out).toContain('[ok] Navegador para capturas listo');
     expect(out).toContain('[ok] Docker disponible (27.0.1)');
     expect(out).toContain('commit abcdef123456, árbol limpio');
     expect(out).not.toContain('[falta]');

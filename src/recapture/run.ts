@@ -6,6 +6,8 @@ import type { BrowserContext, Page } from 'playwright';
 import { z } from 'zod';
 import type { Locale } from '../config.js';
 import { writeMark, type MarkBox } from '../diagrams/flow/sources.js';
+import { launchChromium } from '../browser.js';
+import { setFilePixelRatio } from '../png-density.js';
 import { getStrings } from '../i18n.js';
 import {
   createAndroidSession,
@@ -46,6 +48,8 @@ const APP_SETTLE_MS = 1000;
 /** Playwright device used to emulate a phone (Chromium), at 2 pixels per CSS pixel: sharp and light enough for print. */
 const PHONE_DEVICE = 'Pixel 7';
 const PHONE_SCALE = 2;
+/** Computer screenshots: twice the pixels, printed at the same size (the PNG says 192 dpi). */
+const DESKTOP_SCALE = 2;
 const EXPECTED_RECIPE_SHAPE =
   '{ platform?: "web", role?: string, timeout?: number, maskColor?: string, shots: Array<{ name: string, path: string, before?: (page) => Promise<void>, clip?: { locator: string, padding?: number }, mask?: string[], mark?: string, fullPage?: boolean, waitMs?: number, device?: "movil" | "computadora" }> } (device may also go on the recipe)';
 const EXPECTED_ANDROID_RECIPE_SHAPE =
@@ -398,6 +402,7 @@ async function captureSingleShot(
   baseUrl: string,
   viewport: { width: number; height: number },
   assetsDir: string,
+  pixelRatio?: number,
 ): Promise<void> {
   validateShotName(shot.name);
 
@@ -483,6 +488,8 @@ async function captureSingleShot(
       clip,
       animations: 'disabled',
     });
+    // Desktop shots tell their density so the documents print them at screen size; phones keep their old size.
+    if (pixelRatio !== undefined) setFilePixelRatio(outputPath, pixelRatio);
     writeMark(outputPath, mark);
   } finally {
     await page.close();
@@ -688,14 +695,17 @@ export async function runRecapture(options: RecaptureOptions): Promise<Recapture
   if (webGroups.size > 0 && app.baseUrl) {
     const baseUrl = app.baseUrl;
     const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'handover-recapture-'));
-    const { chromium, devices } = await import('playwright');
+    const { devices } = await import('playwright');
     const { defaultBrowserType: _, ...phoneDevice } = devices[PHONE_DEVICE];
-    const browser = await chromium.launch({ headless });
+    const browser = await launchChromium({ headless });
+    const desktopScale = app.viewport.scale ?? DESKTOP_SCALE;
 
     try {
       for (const { roleId, phone, shots } of webGroups.values()) {
-        // Desktop contexts stay as they were; the phone one adds touch, mobile layout, scale and user agent.
-        const screen = phone ? { ...phoneDevice, deviceScaleFactor: PHONE_SCALE } : { viewport: app.viewport };
+        // Desktop shots are taken at 2x by default and tagged so the documents print them at screen size.
+        const screen = phone
+          ? { ...phoneDevice, deviceScaleFactor: PHONE_SCALE }
+          : { viewport: { width: app.viewport.width, height: app.viewport.height }, deviceScaleFactor: desktopScale };
         let session: RoleSession | undefined;
         const creds = roleId !== undefined ? roleCredentials.get(roleId) : undefined;
         let loginError: string | undefined;
@@ -763,7 +773,7 @@ export async function runRecapture(options: RecaptureOptions): Promise<Recapture
           });
           try {
             await addSessionInitScript(context, session);
-            await captureSingleShot(context, shot, baseUrl, screen.viewport, assetsDir);
+            await captureSingleShot(context, shot, baseUrl, screen.viewport, assetsDir, phone ? undefined : desktopScale);
             captured.push(shot.name);
           } catch (err: unknown) {
             failed.push({ name: shot.name, error: formatError(err) });

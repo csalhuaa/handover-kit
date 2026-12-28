@@ -144,7 +144,7 @@ jobs:
           OUT="$RUNNER_TEMP/pkg"
           mkdir -p "$OUT"
           cp -r dist scripts templates skills guide README.md LICENSE "$OUT"/
-          cp -r .claude-plugin "$OUT"/
+          cp -r .claude-plugin .antigravity-plugin "$OUT"/
           # Installable as-is from git: no build scripts and no dev dependencies.
           node -e "
             const fs = require('fs');

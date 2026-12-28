@@ -414,6 +414,12 @@ export interface CheckStrings {
   docDirMissing: (type: string, relDir: string) => string;
   docNotBuilt: (type: string, outFile: string) => string;
   pdfMissing: (type: string, pdfFile: string) => string;
+  pdfStale: (type: string, pdfFile: string, docxFile: string) => string;
+  readingTestMissing: (type: string) => string;
+  readingTestStale: (type: string, flowFile: string) => string;
+  completenessMissing: (type: string) => string;
+  completenessStale: (type: string, newerFile: string) => string;
+  completenessGap: (type: string, item: string) => string;
   docStale: (type: string, outFile: string, newerSource: string) => string;
   manifestPlaceholder: (fieldPath: string, placeholder: string) => string;
   unknownFindingRef: (id: string) => string;
@@ -448,6 +454,7 @@ export interface CliStrings {
   manualNotFound: (manualPath: string) => string;
   legacyDeprecationNotice: string;
   buildAbortedLint: (errors: number) => string;
+  buildPreviousSetAside: (files: string[]) => string;
   buildAbortedVars: (errors: number) => string;
   buildAbortedBlocks: (errors: number) => string;
   buildWarningsCount: (warnings: number) => string;
@@ -1359,6 +1366,18 @@ const STRINGS: Record<Locale, I18nStrings> = {
         `No existe el directorio del documento "${type}" (${relDir}). Ejecute "handover new ${type}" o quítelo de handover.yaml.`,
       pdfMissing: (type, pdfFile) =>
         `Falta el PDF del documento "${type}" (${pdfFile}). Ejecute "handover build ${type}"; si no hay motor PDF, instale LibreOffice o Word, o active pdf.engine: docker en handover.yaml (o use pdf.engine: none si la entrega no incluye PDF).`,
+      pdfStale: (type, pdfFile, docxFile) =>
+        `El PDF "${pdfFile}" de ${type} es más antiguo que "${docxFile}". Vuelva a compilar.`,
+      readingTestMissing: (type) =>
+        `Falta registrar la prueba de lectura de 5 segundos de ${type} (cree prueba-lectura.yaml tras probar los dibujos con un lector sin contexto).`,
+      readingTestStale: (type, flowFile) =>
+        `El dibujo "${flowFile}" de ${type} cambió después de la última prueba de lectura (prueba-lectura.yaml). Repita la prueba y actualice el registro.`,
+      completenessMissing: (type) =>
+        `Falta la auditoría de completitud de ${type} con un agente independiente (cree completitud.yaml tras verificar contra el código; vea "handover guide completeness").`,
+      completenessStale: (type, newerFile) =>
+        `El archivo "${newerFile}" de ${type} cambió después de la última auditoría de completitud (completitud.yaml). Repita la revisión y actualice el registro.`,
+      completenessGap: (type, item) =>
+        `Hueco pendiente en la auditoría de completitud de ${type}: ${item}.`,
       docNotBuilt: (type, outFile) =>
         `El documento "${type}" aún no está compilado (${outFile}). Ejecute "handover build ${type}".`,
       docStale: (type, outFile, newerSource) =>
@@ -1571,7 +1590,7 @@ const STRINGS: Record<Locale, I18nStrings> = {
       drawioMissing: (name) =>
         `No se puede generar "${name}": draw.io desktop no está instalado. Instálelo (https://github.com/jgraph/drawio-desktop/releases) o confirme en git el PNG renderizado ("${name}.png" y su ".png.json") desde un equipo que lo tenga.`,
       chromiumMissing: (name) =>
-        `No se puede generar "${name}": falta Playwright Chromium. Ejecute "npx playwright install chromium" o confirme en git el PNG renderizado desde un equipo que lo tenga.`,
+        `No se puede generar "${name}": no hay Chromium de Playwright ni Chrome/Edge. Instale Chrome, ejecute "npx playwright install chromium" o confirme en git el PNG renderizado desde un equipo que lo tenga.`,
       renderFailed: (name, tool, detail) => `No se pudo generar "${name}" con ${tool}:\n${detail}`,
       staleUsed: (name, detail) =>
         `El diagrama "${name}" cambió pero no se pudo volver a generar; se usa la imagen anterior, que puede estar desactualizada.\n${detail}`,
@@ -1813,6 +1832,8 @@ const STRINGS: Record<Locale, I18nStrings> = {
         `No se encontraron archivos de documento en ${docDir}. Use archivos numerados (ej. 00-portada.md, 01-inicio.md), o un único index.md o manual.md.`,
       legacyDeprecationNotice:
         'Aviso: usando estructura antigua (handover.config.yaml + manual-usuario/). Ejecute "handover migrate" para migrar a handover.yaml.',
+      buildPreviousSetAside: (files) =>
+        `La salida anterior no corresponde al texto actual; se renombró para que no se confunda con la nueva: ${files.join(', ')}`,
       buildAbortedLint: (errors) =>
         `Compilación cancelada: el lint encontró ${errors} error(es). Corríjalos antes de compilar.`,
       buildAbortedVars: (errors) =>
@@ -1960,9 +1981,9 @@ const STRINGS: Record<Locale, I18nStrings> = {
         pdfLibre: (p, origin) => `Motor PDF: LibreOffice (${p}${origin ? `; origen: ${origin}` : ''})`,
         pdfNone:
           'PDF no disponible; "handover build --no-pdf" funciona. Instale Microsoft Word (Windows) o LibreOffice para generar PDF',
-        chromiumOk: 'Playwright Chromium instalado (capturas y recapture)',
+        chromiumOk: 'Navegador para capturas listo (Chromium de Playwright, o Chrome/Edge del equipo)',
         chromiumMissing:
-          'Playwright Chromium no instalado (solo para capturas/recapture). Ejecute: npx playwright install chromium',
+          'No hay Chromium de Playwright ni Chrome/Edge (solo para capturas/recapture). Instale Chrome o ejecute: npx playwright install chromium',
         adbOk: (bin, source, devices) =>
           devices.length > 0
             ? `adb disponible (${bin}, origen: ${source}; ${devices.length} dispositivo(s): ${devices.join(', ')})`
@@ -2547,6 +2568,18 @@ Comandos:
         `Document directory for "${type}" is missing (${relDir}). Run "handover new ${type}" or remove it from handover.yaml.`,
       pdfMissing: (type, pdfFile) =>
         `The PDF for document "${type}" is missing (${pdfFile}). Run "handover build ${type}"; if no PDF engine is available, install LibreOffice or Word, or set pdf.engine: docker in handover.yaml (or pdf.engine: none if the delivery has no PDF).`,
+      pdfStale: (type, pdfFile, docxFile) =>
+        `PDF "${pdfFile}" of ${type} is older than "${docxFile}". Rebuild it.`,
+      readingTestMissing: (type) =>
+        `Missing 5-second reading test record for ${type} (create prueba-lectura.yaml after testing the drawings with a fresh reader).`,
+      readingTestStale: (type, flowFile) =>
+        `Drawing "${flowFile}" of ${type} changed after the last reading test (prueba-lectura.yaml). Re-run the test and update the record.`,
+      completenessMissing: (type) =>
+        `Missing independent completeness audit for ${type} (create completitud.yaml after auditing against the code; see "handover guide completeness").`,
+      completenessStale: (type, newerFile) =>
+        `File "${newerFile}" of ${type} changed after the last completeness audit (completitud.yaml). Re-run the audit and update the record.`,
+      completenessGap: (type, item) =>
+        `Unresolved gap in completeness audit of ${type}: ${item}.`,
       docNotBuilt: (type, outFile) =>
         `Document "${type}" has never been built (${outFile}). Run "handover build ${type}".`,
       docStale: (type, outFile, newerSource) =>
@@ -2759,7 +2792,7 @@ Comandos:
       drawioMissing: (name) =>
         `Cannot render "${name}": draw.io desktop is not installed. Install it (https://github.com/jgraph/drawio-desktop/releases) or commit the rendered PNG ("${name}.png" and its ".png.json") from a machine that has it.`,
       chromiumMissing: (name) =>
-        `Cannot render "${name}": Playwright Chromium is missing. Run "npx playwright install chromium" or commit the rendered PNG from a machine that has it.`,
+        `Cannot render "${name}": neither Playwright Chromium nor Chrome/Edge is installed. Install Chrome, run "npx playwright install chromium" or commit the rendered PNG from a machine that has it.`,
       renderFailed: (name, tool, detail) => `Could not render "${name}" with ${tool}:\n${detail}`,
       staleUsed: (name, detail) =>
         `Diagram "${name}" changed but could not be re-rendered; the previous image is used and may be out of date.\n${detail}`,
@@ -3001,6 +3034,8 @@ Comandos:
         `No document files found in ${docDir}. Use numbered files (e.g. 00-cover.md, 01-intro.md), or a single index.md or manual.md.`,
       legacyDeprecationNotice:
         'Warning: using legacy layout (handover.config.yaml + manual-usuario/). Run "handover migrate" to move to handover.yaml.',
+      buildPreviousSetAside: (files) =>
+        `The previous output does not match the current text; it was renamed so it is not taken for the new one: ${files.join(', ')}`,
       buildAbortedLint: (errors) =>
         `Build aborted: lint found ${errors} error(s). Fix them before building.`,
       buildAbortedVars: (errors) =>
@@ -3148,9 +3183,9 @@ Comandos:
         pdfLibre: (p, origin) => `PDF engine: LibreOffice (${p}${origin ? `; source: ${origin}` : ''})`,
         pdfNone:
           'PDF not available; "handover build --no-pdf" works. Install Microsoft Word (Windows) or LibreOffice to generate PDF',
-        chromiumOk: 'Playwright Chromium installed (screenshots and recapture)',
+        chromiumOk: 'Browser for screenshots ready (Playwright Chromium, or the installed Chrome/Edge)',
         chromiumMissing:
-          'Playwright Chromium not installed (only for screenshots/recapture). Run: npx playwright install chromium',
+          'Neither Playwright Chromium nor Chrome/Edge found (only for screenshots/recapture). Install Chrome or run: npx playwright install chromium',
         adbOk: (bin, source, devices) =>
           devices.length > 0
             ? `adb available (${bin}, source: ${source}; ${devices.length} device(s): ${devices.join(', ')})`

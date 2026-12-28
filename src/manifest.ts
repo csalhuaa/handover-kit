@@ -417,7 +417,17 @@ export const planSchema = z.object({
 function createDeliverySchema(locale: Locale) {
   const m = getStrings(locale).manifest;
   const membersFormat = (issue: { input?: unknown }) => (issue.input === undefined ? undefined : m.providerMembersFormat);
-  return z.object({
+  // An internal delivery has no client: the team itself receives it, so the client is the provider when left out.
+  const withInternalClient = (input: unknown): unknown => {
+    if (!input || typeof input !== 'object') return input;
+    const d = input as Record<string, unknown>;
+    if (d.internal !== true || d.client !== undefined) return input;
+    const provider = d.provider as { name?: unknown } | undefined;
+    return { ...d, client: { organization: typeof provider?.name === 'string' && provider.name ? provider.name : '-' } };
+  };
+  return z.preprocess(withInternalClient, z.object({
+    /** Internal delivery: no client data, no signatures, and procedures need no `Quién` block. */
+    internal: z.boolean().optional(),
     codePrefix: z.string().min(1, m.codePrefixRequired),
     product: z.object({
       name: z.string().min(1),
@@ -458,7 +468,7 @@ function createDeliverySchema(locale: Locale) {
     plan: planSchema.optional(),
     /** Optional data the person declared as not applying ("client.taxId"). Absent and not listed here: still undecided. */
     notApplicable: z.array(z.string().min(1)).optional(),
-  });
+  }));
 }
 
 export const deliverySchema = createDeliverySchema('es');
@@ -634,6 +644,7 @@ export function manifestToConfig(manifest: HandoverManifest): HandoverConfig {
     locale: manifest.locale,
     organization: manifest.delivery.client.organization,
     author: manifest.delivery.provider.name,
+    ...(manifest.delivery.internal ? { internal: true } : {}),
     brand: manifest.brand,
     app: manifest.app,
   };
@@ -920,6 +931,7 @@ app:
   viewport:
     width: 1366
     height: 800
+    # scale: 2                 # nitidez de las capturas de computadora (1 a 4); no cambia el tamaño impreso
   roles:                      # credenciales SOLO por variables de entorno, nunca en este archivo
     - id: admin
       name: Administrador
@@ -927,6 +939,7 @@ app:
       passwordEnv: HANDOVER_ADMIN_PASSWORD
 
 delivery:
+  # internal: true            # entrega interna: sin datos del cliente ni firmas, y «Quién» opcional
   codePrefix: "<PREFIJO>"     # códigos automáticos: <PREFIJO>-MU-001
   product:
     name: "<Nombre del sistema>"

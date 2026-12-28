@@ -33,7 +33,7 @@ body{background:#fff;color:#1f2933;font-family:${family};font-size:17px;line-hei
 .lane.alt{background:#f4f6f9}
 .lane-label{background:${tint(accent, 0.13)};border:1px solid #b8c2ce;border-right:3px solid ${accent};display:flex;align-items:center;justify-content:center}
 .lane-name{font-weight:700;text-align:center;padding:2px 4px}
-.box{border:2px solid ${accent};border-radius:8px;background:#fff;padding:11px 7px 7px;text-align:center}
+.box{border:2px solid ${accent};border-radius:8px;background:#fff;padding:18px 10px 8px;text-align:center}
 .box .num{position:absolute;left:-11px;top:-11px}
 .num{display:inline-flex;align-items:center;justify-content:center;width:27px;height:27px;border-radius:50%;background:${accent};color:#fff;font-weight:700;border:2px solid #fff;flex:none}
 .action{font-weight:700}

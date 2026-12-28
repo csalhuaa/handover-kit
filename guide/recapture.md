@@ -23,6 +23,8 @@ export default {
 ```
 
 - `device: 'movil'` (recipe or shot) takes a web screenshot on an emulated phone; `'computadora'` uses `app.viewport`. Without it, the manual's `view: phone` means phone, anything else computer (`handover guide manual-devices`).
+- **Resolution:** computer screenshots are taken at `2×` by default (`app.viewport.scale` in `handover.yaml`, range `1`–`4`). The PNG stores its density (`pHYs`), so documents print it at the same size, just sharper.
+- **Browser:** uses Playwright's Chromium when installed, or falls back automatically to the system Chrome or Edge.
 - `mark: '<locator>'` records where to press (for visual flows); nothing is drawn on the screenshot.
 - `clip` only accepts `{ locator, padding? }`. It never takes coordinates or a plain string.
 - `timeout` (ms) on a shot or recipe raises the wait for slow screens; `maskColor` sets the color of the `mask` boxes.

@@ -20,7 +20,7 @@ If the person said it in the chat and the file does not say it, write it: `hando
 
 ## Phone screenshots of a web application
 
-- In the recipe, `device: 'movil'` on the recipe or on one shot emulates a phone (size, touch, pixel density and browser identification of an Android phone). `device: 'computadora'` forces the computer. With `view: phone`, shots that say nothing are already taken on the phone.
+- In the recipe, `device: 'movil'` on the recipe or on one shot emulates a phone (size, touch, pixel density and browser identification of an Android phone). `device: 'computadora'` forces the computer (`app.viewport`, `scale: 2` by default so screenshots stay sharp without growing on the page). With `view: phone`, shots that say nothing are already taken on the phone.
 - Desktop and phone shots live together: give the phone ones their own name (`ven-pedidos-movil`). The login recipe runs on the screen of the shots; if the phone hides the form or the menu behind a button, `login` must handle both (`page.viewportSize()`).
 - `mark`, `clip` and `mask` work as on the computer. Portrait screenshots go **2 or 3 per row**: put them on one line (`![a](assets/a.png) ![b](assets/b.png)`), each with its caption. A `recorrido` made of phone screenshots draws up to 4 per row.
 - This is the web application seen on a phone. Never present it as a native iPhone or Android app, nor as tested on a physical device.

@@ -407,7 +407,7 @@ describe('phone recapture (Chromium)', () => {
     expect(result.failed).toEqual([]);
     const png = (name: string) => PNG.sync.read(fs.readFileSync(path.join(dir, 'assets', `${name}.png`)));
     const mark = (name: string) => JSON.parse(fs.readFileSync(path.join(dir, 'assets', `${name}.png.mark.json`), 'utf8')).mark;
-    expect([png('pc').width, png('pc').height]).toEqual([1000, 600]);
+    expect([png('pc').width, png('pc').height]).toEqual([2000, 1200]);
     const phone = png('cel');
     expect([phone.width, phone.height]).toEqual([824, 1678]);
     // Half the width of either screen.

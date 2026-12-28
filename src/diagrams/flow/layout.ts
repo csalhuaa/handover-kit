@@ -384,24 +384,33 @@ export type Busyness = (step: number, x: number, y: number, r: number) => number
 
 /** The spot around the outline that hides the least of the screen. */
 export function placeBadge(mark: Rect, frame: Rect, image: Rect, naturalWidth: number, step: number, busy?: Busyness): { x: number; y: number } {
-  const d = BADGE_R - 3;
+  const inner = BADGE_R + 3;
+  const outer = BADGE_R + 10;
   const midX = mark.x + mark.w / 2;
   const midY = mark.y + mark.h / 2;
-  // In order of preference: ties (blank areas) keep the first.
-  const spots: Array<[number, number]> = [
-    [mark.x - d, mark.y - d],
-    [mark.x + mark.w + d, mark.y - d],
-    [mark.x - d, mark.y + mark.h + d],
-    [mark.x + mark.w + d, mark.y + mark.h + d],
-    [mark.x - BADGE_R - 2, midY],
-    [mark.x + mark.w + BADGE_R + 2, midY],
-    [midX, mark.y + mark.h + BADGE_R + 2],
-    [midX, mark.y - BADGE_R - 2],
+  // In order of preference: inner ring outside the mark box first, then outer ring if all close spots sit on text.
+  const spots: Array<[number, number, number]> = [
+    [mark.x - inner, mark.y - inner, 0],
+    [mark.x + mark.w + inner, mark.y - inner, 0],
+    [mark.x - inner, mark.y + mark.h + inner, 0],
+    [mark.x + mark.w + inner, mark.y + mark.h + inner, 0],
+    [mark.x - inner, midY, 0],
+    [mark.x + mark.w + inner, midY, 0],
+    [midX, mark.y + mark.h + inner, 0],
+    [midX, mark.y - inner, 0],
+    [mark.x - outer, mark.y - outer, 0.15],
+    [mark.x + mark.w + outer, mark.y - outer, 0.15],
+    [mark.x - outer, mark.y + mark.h + outer, 0.15],
+    [mark.x + mark.w + outer, mark.y + mark.h + outer, 0.15],
+    [mark.x - outer, midY, 0.15],
+    [mark.x + mark.w + outer, midY, 0.15],
+    [midX, mark.y + mark.h + outer, 0.15],
+    [midX, mark.y - outer, 0.15],
   ];
   const clamp = (v: number, lo: number, hi: number) => Math.min(Math.max(v, lo), hi);
   const scale = image.w / naturalWidth;
   let best: { x: number; y: number; cost: number } | null = null;
-  for (const [sx, sy] of spots) {
+  for (const [sx, sy, outerPenalty] of spots) {
     const x = clamp(sx, frame.x + BADGE_R, frame.x + frame.w - BADGE_R);
     const y = clamp(sy, frame.y + BADGE_R, frame.y + frame.h - BADGE_R);
     // A spot pushed by the frame onto the marked place would hide what must be pressed.
@@ -409,7 +418,7 @@ export function placeBadge(mark: Rect, frame: Rect, image: Rect, naturalWidth: n
       Math.max(0, Math.min(x + BADGE_R, mark.x + mark.w) - Math.max(x - BADGE_R, mark.x)) *
       Math.max(0, Math.min(y + BADGE_R, mark.y + mark.h) - Math.max(y - BADGE_R, mark.y));
     const content = busy ? busy(step, (x - frame.x - image.x) / scale, (y - frame.y - image.y) / scale, BADGE_R / scale) : 0;
-    const cost = content + covered / (BADGE_R * BADGE_R);
+    const cost = content * 2.5 + covered / (BADGE_R * BADGE_R) + outerPenalty;
     if (!best || cost < best.cost - 0.005) best = { x, y, cost };
   }
   return { x: best!.x, y: best!.y };

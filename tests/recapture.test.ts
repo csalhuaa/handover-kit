@@ -273,11 +273,11 @@ describe('recapture runner', () => {
 
     expect(clippedDims.width).toBeGreaterThan(0);
     expect(clippedDims.height).toBeGreaterThan(0);
-    expect(clippedDims.width).toBeLessThan(viewport.width);
-    expect(clippedDims.height).toBeLessThan(viewport.height);
+    expect(clippedDims.width).toBeLessThan(viewport.width * 2);
+    expect(clippedDims.height).toBeLessThan(viewport.height * 2);
 
-    expect(maskedDims.width).toBe(viewport.width);
-    expect(maskedDims.height).toBe(viewport.height);
+    expect(maskedDims.width).toBe(viewport.width * 2);
+    expect(maskedDims.height).toBe(viewport.height * 2);
 
     const allFilesInManualDir = await listFilesRecursive(manualDir);
     const jsonFiles = allFilesInManualDir.filter((f) => f.endsWith('.json'));
@@ -462,7 +462,7 @@ describe('recapture runner', () => {
       expect(result.failed).toEqual([]);
 
       const pubBuf = await fs.readFile(path.join(tmpManual, 'assets', 'public-home.png'));
-      expect(readPngDimensions(pubBuf)).toEqual({ width: 1024, height: 600 });
+      expect(readPngDimensions(pubBuf)).toEqual({ width: 2048, height: 1200 });
     } finally {
       await fs.rm(tmpManual, { recursive: true, force: true });
     }

@@ -151,7 +151,16 @@ describe('lintManual', () => {
 
   it('reports warning (not error) for Spanish procedure missing required blocks', async () => {
     const dir = makeTempDir();
-    const config = makeConfig();
+    const config = makeConfig({
+      app: {
+        baseUrl: 'http://localhost:3000',
+        viewport: { width: 1366, height: 800 },
+        roles: [
+          { id: 'admin', name: 'Administrador' },
+          { id: 'editor', name: 'Editor' },
+        ],
+      },
+    });
     const md = `${COMPLETE_MINIMAL_ES_MANUAL}
 ### 6.1 Operaciones
 
@@ -179,7 +188,17 @@ describe('lintManual', () => {
 
   it('supports English procedure keywords (Who, Before you start, Steps, Result, If something goes wrong)', async () => {
     const dir = makeTempDir();
-    const config = makeConfig({ locale: 'en' });
+    const config = makeConfig({
+      locale: 'en',
+      app: {
+        baseUrl: 'http://localhost:3000',
+        viewport: { width: 1366, height: 800 },
+        roles: [
+          { id: 'admin', name: 'Admin' },
+          { id: 'editor', name: 'Editor' },
+        ],
+      },
+    });
     const md = `# User Manual
 # Demo App
 
@@ -346,7 +365,7 @@ Valor tbd y campo [PENDING].
     const result = await lintManual({ dir, config, ast, markdownText: md });
 
     const markerWarnings = result.warnings.filter((w) => w.code === 'unresolved-marker');
-    expect(markerWarnings).toHaveLength(5);
+    expect(markerWarnings).toHaveLength(4);
   });
 
   it('allows valid numeric references and warns only on broken-reference', async () => {
@@ -880,7 +899,17 @@ Tipo: consulta
     expect(result.warnings.filter((w) => w.code === 'procedure-missing-block')).toHaveLength(0);
 
     const md2 = md.replace('Tipo: consulta\n\n', '');
-    const r2 = await lintManual({ dir, config, ast: parseManual(md2), markdownText: md2 });
+    const multiRole = makeConfig({
+      app: {
+        baseUrl: 'http://localhost:3000',
+        viewport: { width: 1366, height: 800 },
+        roles: [
+          { id: 'admin', name: 'Administrador' },
+          { id: 'editor', name: 'Editor' },
+        ],
+      },
+    });
+    const r2 = await lintManual({ dir, config: multiRole, ast: parseManual(md2), markdownText: md2 });
     expect(r2.warnings.filter((w) => w.code === 'procedure-missing-block')).toHaveLength(1);
 
     const md3 = md.replace('Tipo: consulta', 'Type: lookup').replace('**Resultado:** Se muestra la lista.\n', '');

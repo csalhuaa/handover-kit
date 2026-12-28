@@ -30,7 +30,7 @@ One path. `handover ui --agent` opens the interface in the background and prints
 
 Then:
 
-1. **One interview for the whole package.** Ask only what neither the repository nor the interface answered, in one round, and fill in `delivery:` in `handover.yaml`. The list: `handover guide interview`.
+1. **One interview for the whole package.** Ask only what neither the repo nor the UI answered (including who reads each document, and `delivery.internal: true` if internal), in one round, into `handover.yaml` (`handover guide interview`).
 2. **The delivered commit** (`delivery.source.commit`, always in quotes) is the one that will be handed over. If fixes are still pending, write it at the end of step 3, not now.
 3. **Never put credentials in any file.** Say how they are delivered ("in person", "through the password manager"), never what they are.
 
@@ -50,7 +50,7 @@ Each has its own skill. A document the contract requires beyond these: `handover
 Split:
 
 1. **You (the coordinator)** run the setup and interview, `handover sync`, `handover context` and the tests, keeping only the plan, paths and short summaries. Do not draft documents in this context.
-2. **One agent per document**, each with a fresh context, in section 3's order, at most two at a time, and never two on the same document. Brief each with: the package path and its type (it edits only `documents/<tipo>/`, plus `findings.yaml` if its skill says so); "read `data/context.md` first, then only the skill `<tipo>` and the guide topics it points to"; its open review items (`handover review list --open`); what to return (pages, questions left for the person, proposed findings, kit defects; No more than 30 lines).
+2. **One agent per document**, fresh context, in section 3's order, max two at a time, never two on one doc. **Use a fresh agent per correction round.** Brief: package path, type (edits `documents/<tipo>/`, plus `findings.yaml` if its skill says so); read `data/context.md`, its skill and referenced guides; open items (`handover review list --open`); return pages, questions, findings, kit defects (≤30 lines).
 3. Without subagents, one document at a time.
 4. Look only at cover, TOC and flagged pages (`handover guide layout`).
 
@@ -78,12 +78,11 @@ No skill: follow the template and `handover guide facts`.
 
 Outputs: `documents/<tipo>/dist/`. Rebuild after the last change to `findings.yaml` or results, or `handover check` reports `doc-stale`.
 
-1. Run `handover sync`, `handover build --all`, then `handover check` (`--brief` for routine checks). Fix every error (the fix is printed as `→ <command>`).
-2. Run `handover check --layout` after building; inspect only the flagged pages, the cover and the TOC (`handover guide layout`). `--layout` points to pages; it does not approve layout.
-3. Summarize pages and status per document, open findings and questions.
-4. When the client provides the missing data, set the documents to `status: final`; `handover check --final` must pass with no errors before anything is sent to be signed.
-5. A correction raises `documents[].version` and adds a history line.
-6. Diagrams: `handover guide diagrams`.
+1. Run `handover sync`, `handover build --all`, `handover check` (`--brief` for routine). Fix every error (`→ <command>`). Run a fresh completeness audit (`handover guide completeness`).
+2. Run `handover check --layout`; inspect flagged pages, cover and TOC (`handover guide layout`).
+3. Summarize pages/status, open findings and questions.
+4. Once client fills data, set `status: final`; `handover check --final` must pass with 0 errors.
+5. A correction raises `documents[].version` and history. Diagrams: `handover guide diagrams`.
 
 ## Never
 

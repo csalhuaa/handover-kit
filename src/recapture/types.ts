@@ -4,6 +4,8 @@ import type { Locale } from '../config.js';
 export interface RecaptureViewport {
   width: number;
   height: number;
+  /** Pixels per screen pixel of computer screenshots (default 2). */
+  scale?: number;
 }
 
 export interface RecaptureRoleConfig {

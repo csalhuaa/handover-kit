@@ -90,7 +90,7 @@ import {
   generatedDiagramState,
   isDiagramSource,
 } from './diagrams/index.js';
-import { flowInputs } from './diagrams/flow/document.js';
+import { flowFigures, flowInputs } from './diagrams/flow/document.js';
 import { readStaticAllowlist } from './manual/lint.js';
 import { listRecipeShots } from './recapture/run.js';
 import { resolveFigureImagePath, resolveFigureSourcePath, type ParsedManual } from './manual/parse.js';
@@ -149,7 +149,7 @@ function fixHintFor(issue: CheckIssue, locale: Locale): string | undefined {
   if (dataArea && code === 'data-invalid' && file?.startsWith(`${DATA_DIRNAME}/`)) {
     return 'handover sync --force';
   }
-  if (code === 'doc-not-built' || code === 'doc-stale') return 'handover build --all';
+  if (code === 'doc-not-built' || code === 'doc-stale' || code === 'pdf-stale') return 'handover build --all';
   if (code === 'diagram-stale') return getStrings(locale).diagrams.checkFix;
   if (area === 'results' && (code === 'result-commit-mismatch' || code === 'result-dirty')) {
     const name = file?.match(/([^/\\]+)\.json$/)?.[1];
@@ -960,7 +960,17 @@ export function collectManifestPlaceholders(
   const parsedYaml = parseYamlWithLines(pkg.configPath);
   const issues: CheckIssue[] = [];
 
+  const internal = pkg.manifest.delivery.internal === true;
   const visit = (value: unknown, yamlPath: Array<string | number>) => {
+    if (
+      internal &&
+      yamlPath[0] === 'delivery' &&
+      (yamlPath[1] === 'client' ||
+        yamlPath[1] === 'approver' ||
+        (yamlPath[1] === 'dates' && yamlPath[2] === 'signature'))
+    ) {
+      return;
+    }
     if (typeof value === 'string') {
       const matches = [
         ...findTemplatePlaceholdersOnLine(value),
@@ -1800,15 +1810,24 @@ export async function checkPackage(options: CheckPackageOptions): Promise<CheckR
         message: cStrings.docNotBuilt(doc.type, outFileName),
       });
     } else {
-      if (final && pkg.manifest?.pdf?.engine !== 'none' && /\.docx$/i.test(outFileName)) {
+      if (pkg.manifest?.pdf?.engine !== 'none' && /\.docx$/i.test(outFileName)) {
         const pdfName = outFileName.replace(/\.docx$/i, '.pdf');
-        if (!fs.existsSync(path.join(doc.dir, 'dist', pdfName))) {
+        const pdfPath = path.join(doc.dir, 'dist', pdfName);
+        if (final && !fs.existsSync(pdfPath)) {
           issues.push({
             code: 'pdf-missing',
             level: 'error',
             area: doc.type,
             file: `${doc.relDir}/dist/${pdfName}`,
             message: cStrings.pdfMissing(doc.type, pdfName),
+          });
+        } else if (fs.existsSync(pdfPath) && fs.statSync(pdfPath).mtimeMs + 1000 < fs.statSync(outPath).mtimeMs) {
+          issues.push({
+            code: 'pdf-stale',
+            level: buildStatusLevel,
+            area: doc.type,
+            file: `${doc.relDir}/dist/${pdfName}`,
+            message: cStrings.pdfStale(doc.type, pdfName, outFileName),
           });
         }
       }
@@ -1838,6 +1857,95 @@ export async function checkPackage(options: CheckPackageOptions): Promise<CheckR
 
     // Rule 6: unresolved variables and unknown blocks (reuse build resolver without rendering)
     const { resolvedMarkdown, parsed, varIssues, blockIssues } = prepared;
+
+    // Visual guide: check that the 5-second reading test record exists and is up to date.
+    if (doc.type === 'guia-visual' && !looksLikeTemplate(doc.dir, documentKind(doc))) {
+      const recordName = ['prueba-lectura.yaml', 'reading-test.yaml'].find((name) => {
+        const p = path.join(doc.dir, name);
+        return fs.existsSync(p) && fs.readFileSync(p, 'utf8').trim().length > 0;
+      });
+      if (!recordName) {
+        issues.push({
+          code: 'reading-test-missing',
+          level: 'warning',
+          area: doc.type,
+          file: `${doc.relDir}/prueba-lectura.yaml`,
+          message: cStrings.readingTestMissing(doc.type),
+        });
+      } else {
+        const recordMtime = fs.statSync(path.join(doc.dir, recordName)).mtimeMs;
+        for (const flow of flowFigures(doc.dir, parsed)) {
+          if (fs.existsSync(flow.source) && fs.statSync(flow.source).mtimeMs > recordMtime + 1000) {
+            issues.push({
+              code: 'reading-test-stale',
+              level: 'warning',
+              area: doc.type,
+              file: `${doc.relDir}/${recordName}`,
+              message: cStrings.readingTestStale(doc.type, path.basename(flow.source)),
+            });
+          }
+        }
+      }
+    }
+
+    // Completeness audit: catches missing coverage before handing a document to the person.
+    if (!looksLikeTemplate(doc.dir, documentKind(doc))) {
+      const compName = ['completitud.yaml', 'completeness.yaml'].find((name) => {
+        const p = path.join(doc.dir, name);
+        return fs.existsSync(p) && fs.readFileSync(p, 'utf8').trim().length > 0;
+      });
+      if (!compName) {
+        if (documentKind(doc) === 'manual-usuario' || doc.type === 'guia-visual') {
+          issues.push({
+            code: 'completeness-missing',
+            level: 'warning',
+            area: doc.type,
+            file: `${doc.relDir}/completitud.yaml`,
+            message: cStrings.completenessMissing(doc.type),
+          });
+        }
+      } else {
+        const compPath = path.join(doc.dir, compName);
+        const compMtime = fs.statSync(compPath).mtimeMs;
+        const tracked = [
+          ...source.files.map((f) => path.resolve(doc.dir, f)),
+          ...flowFigures(doc.dir, parsed).map((f) => f.source),
+        ];
+        const newer = tracked.find((f) => fs.existsSync(f) && fs.statSync(f).mtimeMs > compMtime + 1000);
+        if (newer) {
+          issues.push({
+            code: 'completeness-stale',
+            level: 'warning',
+            area: doc.type,
+            file: `${doc.relDir}/${compName}`,
+            message: cStrings.completenessStale(doc.type, path.basename(newer)),
+          });
+        }
+        try {
+          const parsedComp = YAML.parse(fs.readFileSync(compPath, 'utf8')) as {
+            faltantes?: unknown;
+            missing?: unknown;
+          } | null;
+          const rawGaps = [
+            ...(Array.isArray(parsedComp?.faltantes) ? parsedComp.faltantes : []),
+            ...(Array.isArray(parsedComp?.missing) ? parsedComp.missing : []),
+          ];
+          for (const entry of rawGaps) {
+            if (typeof entry === 'string' && entry.trim().length > 0) {
+              issues.push({
+                code: 'completeness-gap',
+                level: 'warning',
+                area: doc.type,
+                file: `${doc.relDir}/${compName}`,
+                message: cStrings.completenessGap(doc.type, entry.trim()),
+              });
+            }
+          }
+        } catch {
+          // Ignore malformed YAML here; completeness-missing/stale handle freshness.
+        }
+      }
+    }
 
     const authored = source.markdown.replace(/<!--[\s\S]*?-->/g, '');
     if (manifestDelivery) {

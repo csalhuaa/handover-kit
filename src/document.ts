@@ -635,9 +635,16 @@ function tidyAbsent(line: string, absent: string[], notApplicable: string): stri
   return out === line || !/^\s*\|/.test(out) ? out : out.replace(/\|[ \t]*(?=\|)/g, `| ${notApplicable} `);
 }
 
+/** Data an internal delivery never has: the client and whoever signs for it. */
+const INTERNAL_NOT_APPLICABLE = ['client.taxId', 'client.address', 'client.representative.name', 'client.representative.role', 'approver.name', 'approver.role'];
+
+function declaredNotApplicable(delivery: VariableContext['delivery']): Set<string> {
+  return new Set([...(delivery?.notApplicable ?? []), 'dates.signature', ...(delivery?.internal ? INTERNAL_NOT_APPLICABLE : [])]);
+}
+
 /** Optional data absent from the manifest that nobody declared as not applying. */
 export function undecidedDeliveryData(delivery: VariableContext['delivery']): string[] {
-  const declared = new Set([...(delivery?.notApplicable ?? []), 'dates.signature']);
+  const declared = declaredNotApplicable(delivery);
   return absentOptionalVariables(delivery).filter((key) => !declared.has(key));
 }
 
@@ -657,7 +664,7 @@ export function resolveVariables(
   const strings = getStrings(locale);
   // Only what was declared as not applying says so; the rest of the absent data is still a question. The signature
   // date is the exception: its blank line is for the client to write on.
-  const declared = new Set([...(context.delivery?.notApplicable ?? []), 'dates.signature']);
+  const declared = declaredNotApplicable(context.delivery);
   const missing = absentOptionalVariables(context.delivery);
   const absent = missing.filter((key) => declared.has(key));
   const undecided = undecidedDeliveryData(context.delivery);
@@ -1798,11 +1805,11 @@ export function applyGeneratedCover(
   push(labels.date, rManifest(delivery.dates.delivery, 'delivery.dates.delivery'));
   if (doc.audience) {
     push(labels.audience, rManifest(doc.audience, `${docPathPrefix}.audience`));
-  } else if (delivery.client.organization) {
+  } else if (delivery.client.organization && !delivery.internal) {
     push(labels.audience, rManifest(delivery.client.organization, 'delivery.client.organization'));
   }
   push(labels.preparedBy, rManifest(delivery.provider.name, 'delivery.provider.name'));
-  if (delivery.approver) {
+  if (delivery.approver && !delivery.internal) {
     const approverName = rManifest(delivery.approver.name, 'delivery.approver.name');
     const approverText = delivery.approver.role
       ? `${approverName} (${rManifest(delivery.approver.role, 'delivery.approver.role')})`

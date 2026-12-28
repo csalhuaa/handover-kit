@@ -866,7 +866,6 @@ documents:
     expect(draftIssues.every((i) => i.level === 'warning')).toBe(true);
     expect(draftIssues.some((i) => i.message.includes('delivery.product.name') && i.message.includes('TODO'))).toBe(true);
     expect(draftIssues.some((i) => i.message.includes('delivery.client.organization') && i.message.includes('[por confirmar]'))).toBe(true);
-    expect(draftIssues.some((i) => i.message.includes('delivery.client.representative.name') && i.message.includes('por confirmar'))).toBe(true);
     expect(draftIssues.some((i) => i.message.includes('delivery.client.representative.role') && i.message.includes('TBD'))).toBe(true);
     expect(draftIssues.some((i) => i.message.includes('documents[0].title') && i.message.includes('<Titulo>'))).toBe(true);
     expect(draftIssues.some((i) => i.message.includes('documents[0].audience') && i.message.includes('TBD'))).toBe(true);

@@ -22,5 +22,7 @@ describe('pending markers', () => {
     expect(findMarkers('Sirve para todo el equipo, no todos')).toHaveLength(0);
     expect(findMarkers('La clase queda marcada con `TODO` en el código')).toHaveLength(0);
     expect(findMarkers('Valor `[por confirmar]`')).toHaveLength(1);
+    expect(findMarkers('Sección «Por confirmar» del sistema')).toHaveLength(0);
+    expect(findMarkers('See the To be confirmed screen')).toHaveLength(0);
   });
 });

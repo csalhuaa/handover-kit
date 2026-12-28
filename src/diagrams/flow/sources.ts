@@ -4,6 +4,7 @@ import path from 'node:path';
 import { imageSize } from 'image-size';
 import YAML from 'yaml';
 import type { Locale } from '../../config.js';
+import { assetOwnerDir } from '../../shared-images.js';
 import { flowStrings } from './strings.js';
 import { FlowError, parseFlow, type FlowSpec, type PercentBox, type ScreenStep } from './schema.js';
 
@@ -103,13 +104,20 @@ export function loadFlow(sourcePath: string, locale: Locale): LoadedFlow {
   const spec = parseFlow(fs.readFileSync(sourcePath, 'utf8'), locale);
   if (spec.tipo !== 'recorrido') return { spec, screens: [] };
   const s = flowStrings(locale);
-  const assets = path.join(flowOwnerDir(sourcePath), 'assets');
+  const ownerDir = flowOwnerDir(sourcePath);
+  const assets = path.join(ownerDir, 'assets');
+  const docsParent = path.dirname(ownerDir);
   const problems: string[] = [];
   const screens: LoadedScreen[] = [];
   spec.pasos.forEach((step, i) => {
     const file = resolveCapture(sourcePath, step.captura);
     const fail = (message: string) => problems.push(`  - ${s.errors.step(i + 1)}: ${message}`);
-    if (!isInside(assets, file)) return fail(s.errors.captureOutside(step.captura));
+    const siblingOwner = assetOwnerDir(file);
+    const allowedSibling =
+      siblingOwner !== null &&
+      isInside(docsParent, siblingOwner) &&
+      isInside(path.join(siblingOwner, 'assets'), file);
+    if (!isInside(assets, file) && !allowedSibling) return fail(s.errors.captureOutside(step.captura));
     if (!fs.existsSync(file)) return fail(s.errors.captureMissing(step.captura));
     let size: { width?: number; height?: number; type?: string };
     try {

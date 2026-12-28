@@ -15,10 +15,10 @@ A short landscape document (4 to 8 pages) where the drawing is the content: how 
 
 ## Order and sources
 
-1. `handover new guia-visual` (only once the person approved it).
-2. **If the user manual exists**, write it first and reuse its files by path (`../manual-usuario/diagramas/x.flujo.yaml`). Never copy a flow or a screenshot; a missing flow is added to the manual.
-3. **If there is no manual**, the guide owns its sources: run the app with test data, write the recipes (`captures/`, with `mark` for where to press; `handover guide recapture`), capture, and write the flows in `diagramas/`.
-4. Read `handover guide user-flows` for the formats and wording. Do every step for real; use fictitious data only. Credentials only in environment variables.
+1. `handover new guia-visual` (or `handover init --docs guia-visual` for a guide alone; only once the person approved it).
+2. **If the user manual exists**, write it first and reuse its files by path (`../manual-usuario/diagramas/x.flujo.yaml` or `../manual-usuario/assets/x.png`). Never copy a flow or a screenshot; a missing flow is added to the manual. If the manual was excluded, you can still recapture with `handover recapture manual-usuario`.
+3. **If there is no manual**, `handover new guia-visual` creates its own `captures/` folder: run the app with test data, write the recipes (`captures/`, with `mark` for where to press; `handover guide recapture`), capture, and write the flows in `diagramas/`.
+4. Read `handover guide user-flows` for the formats, exact character limits and wording. Validate each flow immediately with `handover diagrams --check <archivo.flujo.yaml>` before rendering. Do every step for real; use fictitious data only. Credentials only in environment variables.
 
 ## Content
 
@@ -32,8 +32,9 @@ No procedures, no long explanations, no table of contents. A `seccion` in a flow
 ## Check
 
 1. `handover lint guia-visual` with no errors.
-2. `handover build guia-visual`: look at every PDF page at normal size (nothing cut, readable, outline on the right place) and at the images in `dist/imagenes/`.
-3. **5-second test, mandatory:** a fresh reader or subagent gets only each image and must say who starts, what they press and what happens at the end. Fix and repeat until it does.
+2. **5-second test, mandatory (run before polishing crops and layout):** a fresh reader or subagent gets only each PNG and must say who starts, what they press and what happens at the end. Record the result in `documents/guia-visual/prueba-lectura.yaml` (otherwise `handover check` warns `reading-test-missing`). Use a **fresh agent for each round of corrections**. Fix and repeat until every drawing passes.
+3. **Completeness audit:** a fresh read-only agent checks every app route and role against the guide and records `documents/guia-visual/completitud.yaml` (`handover guide completeness`).
+4. `handover build guia-visual`: look at every PDF page at normal size (nothing cut, readable, outline on the right place) and at the images in `dist/imagenes/`.
 
 ## Never
 
