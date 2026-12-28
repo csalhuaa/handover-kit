@@ -1,0 +1,34 @@
+// Init script de Gradle para generar un SBOM CycloneDX SIN modificar los archivos de build del proyecto.
+// Uso (desde la raiz del proyecto Gradle):
+//   ./gradlew --init-script <ruta>/cyclonedx-init.gradle cyclonedxBom
+// Salida: build/reports/cyclonedx/bom.json (y bom.xml) en el proyecto raiz.
+// Requiere Gradle 8.4+ y Java 8+ (plugin org.cyclonedx.bom 3.x, esquema CycloneDX 1.6).
+import org.cyclonedx.gradle.CyclonedxPlugin
+
+initscript {
+    repositories {
+        gradlePluginPortal()
+    }
+    dependencies {
+        classpath 'org.cyclonedx.bom:org.cyclonedx.bom.gradle.plugin:3.6.1'
+    }
+}
+
+rootProject {
+    apply plugin: CyclonedxPlugin
+}
+
+// Clasifica como "test" (propiedad cdx:maven:package:test, que handover lee como dev) todo lo que NO llega por un
+// classpath de produccion: solo cuentan como produccion `runtimeClasspath` / `compileClasspath` y sus variantes
+// release (`releaseRuntimeClasspath`, `<flavor>ReleaseCompileClasspath`) o jvm (Kotlin Multiplatform). Asi ksp*, kapt*,
+// annotationProcessor*, kotlinCompilerPluginClasspath*, lintChecks*, debug*/*Debug*, y los de test/androidTest
+// (room-compiler, ui-tooling, ui-test-manifest...) quedan como dev. Una dependencia es prod si llega por AL MENOS una
+// configuracion de produccion (testConfigs: "marcada test solo si TODAS sus configuraciones coinciden").
+// Las expresiones se comparan completas (String.matches), segun el README del plugin 3.x.
+allprojects {
+    tasks.configureEach { task ->
+        if (task.name == 'cyclonedxDirectBom') {
+            task.testConfigs = ['(?i)(?![a-z0-9]*release(?:runtime|compile)classpath$|jvm(?:runtime|compile)classpath$|(?:runtime|compile)classpath$).*']
+        }
+    }
+}

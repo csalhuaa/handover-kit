@@ -1,0 +1,13 @@
+{
+  "name": "csalhuaa-handover",
+  "description": "Skills para preparar paquetes formales de entrega de software en Word y PDF.",
+  "owner": {
+    "name": "csalhuaa"
+  },
+  "plugins": [
+    {
+      "name": "handover-docs",
+      "source": "./"
+    }
+  ]
+}

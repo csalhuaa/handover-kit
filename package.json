@@ -1,0 +1,59 @@
+{
+  "name": "handover-docs",
+  "version": "2.19.0",
+  "description": "Kit de entrega de software: CLI y skills para generar paquetes formales de entrega en Word (.docx) y PDF desde Markdown",
+  "license": "MIT",
+  "author": "csalhuaa",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/csalhuaa/handover-kit.git"
+  },
+  "homepage": "https://github.com/csalhuaa/handover-kit#readme",
+  "bugs": {
+    "url": "https://github.com/csalhuaa/handover-kit/issues"
+  },
+  "keywords": [
+    "handover",
+    "documentation",
+    "software-delivery",
+    "docx",
+    "pdf",
+    "markdown",
+    "claude-code",
+    "agent-skills",
+    "entrega"
+  ],
+  "type": "module",
+  "bin": {
+    "handover": "./dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "scripts",
+    "templates",
+    "skills",
+    "guide",
+    "docs/referencia.md",
+    "README.md",
+    "LICENSE"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "dependencies": {
+    "@electric-sql/pglite": "0.6.3",
+    "@electric-sql/pglite-socket": "0.3.4",
+    "docx": "^9.5.0",
+    "image-size": "^2.0.2",
+    "jszip": "^3.10.1",
+    "mermaid": "^13.0.0",
+    "mysql2": "^3.27.0",
+    "playwright": "^1.50.0",
+    "pngjs": "^7.0.0",
+    "yaml": "^2.7.0",
+    "zod": "^4.6.6"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  }
+}
