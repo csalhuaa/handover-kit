@@ -2,6 +2,16 @@
 
 Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). El proyecto sigue [versionado semántico](https://semver.org/lang/es/).
 
+## [2.18.1] - 2026-12-27
+
+### Añadido
+
+- Instalador universal de skills `handover skills install` (soporta `--target agents|claude|codex|antigravity|all|<ruta>` y `--local`).
+
+### Cambiado
+
+- Documentación e interfaz actualizadas para el repositorio público `csalhuaa/handover-kit` y la instalación desde npm.
+
 ## [2.18.0] - 2026-12-27
 
 ### Añadido
