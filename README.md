@@ -36,10 +36,10 @@ Comprueba tu entorno con `handover doctor`: indica qué falta y cómo resolverlo
 /plugin install handover-kit@csalhuaa-handover
 ```
 
-Además, instala el CLI para que el agente pueda ejecutar `handover`. El repositorio es privado: necesitas acceso a él y git configurado con tus credenciales de GitHub (SSH o `gh auth login`):
+Además, instala el CLI para que el agente pueda ejecutar `handover`:
 
 ```bash
-npm i -g github:csalhuaa/handover-kit#dist
+npm i -g handover-docs
 ```
 
 La rama `dist` la publica la integración continua con el CLI ya compilado en cada cambio de `main` que pasa las pruebas; no hace falta pnpm ni compilar nada. Para actualizar, repite el mismo comando.
@@ -52,16 +52,16 @@ Desde un clon limpio del repositorio (o de la rama `dist`):
 agy plugin install <ruta-al-repo>
 ```
 
-Al instalarlo, las 12 skills quedan disponibles automáticamente en cualquier repositorio. Igual que en Claude Code, instala también el CLI (`npm i -g github:csalhuaa/handover-kit#dist`) para que el agente pueda ejecutar `handover`.
+Al instalarlo, las 12 skills quedan disponibles automáticamente en cualquier repositorio. Igual que en Claude Code, instala también el CLI (`npm i -g handover-docs`) para que el agente pueda ejecutar `handover`.
 
 ### Solo el CLI
 
 ```bash
-npm i -g github:csalhuaa/handover-kit#dist
+npm i -g handover-docs
 handover --version
 ```
 
-O sin instalación global: `npx -y github:csalhuaa/handover-kit#dist <comando>`.
+O sin instalación global: `npx -y handover-docs <comando>`.
 
 Para desarrollar el kit: clona el repositorio, `pnpm install`, `pnpm build` y `npm link`.
 

@@ -2,6 +2,24 @@
 
 Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). El proyecto sigue [versionado semántico](https://semver.org/lang/es/).
 
+## [2.18.0] - 2026-12-27
+
+### Añadido
+
+- Capturas de computadora a doble resolución (`2×`) por defecto, configurable con `app.viewport.scale` (1–4). Los PNG guardan su densidad (`pHYs`) para mantener el mismo tamaño impreso en Word/PDF.
+- Respaldo automático a Chrome o Edge instalado en el sistema cuando falta el Chromium de Playwright.
+- Modo interno (`delivery.internal: true`): omite datos de cliente, aprobador y firmas, y hace opcional el bloque «Quién» (también con un único rol).
+- Avisos en `handover check`: `pdf-stale`, `reading-test-missing`/`reading-test-stale` (para `guia-visual` con `prueba-lectura.yaml`) y auditoría de completitud con agente independiente (`completeness-missing`, `completeness-stale`, `completeness-gap`, `handover guide completeness`).
+- Validación temprana de flujos con `handover diagrams --check` (sin abrir navegador), tabla de límites exactos en `handover guide user-flows` y mejor ubicación de números en dibujos.
+- Guía visual independiente: `handover new guia-visual` crea `captures/` si no existe manual, `handover recapture` admite recapturar un manual excluido, y los flujos pueden referenciar capturas de documentos hermanos.
+- Plugin de Antigravity (`.antigravity-plugin/plugin.json`).
+
+### Cambiado
+
+- El paquete npm pasa a publicarse como `handover-docs` (el comando CLI sigue siendo `handover`).
+- Si falla la compilación, las salidas anteriores (`.docx`/`.pdf`) se renombran a `.ANTERIOR.*` para que no se confundan con las nuevas.
+- Solo `[por confirmar: …]` entre corchetes cuenta como marcador pendiente; el texto plano «Por confirmar» ya no genera falsos avisos.
+
 ## [2.17.0] - 2026-12-25
 
 ### Añadido

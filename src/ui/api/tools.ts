@@ -180,13 +180,13 @@ function kitStatus(kit: KitInfo): ToolStatus {
     install: kit.onPath
       ? []
       : [
-          { where: 'En la terminal', command: 'npm i -g github:csalhuaa/handover-kit#dist' },
+          { where: 'En la terminal', command: 'npm i -g handover-docs' },
           {
             where: 'En Claude Code, para tener las skills',
             command: '/plugin marketplace add csalhuaa/handover-kit\n/plugin install handover-kit@csalhuaa-handover',
           },
         ],
-    hint: kit.onPath ? null : 'Es opcional. El repositorio del kit es privado: necesitas acceso y git con tus credenciales de GitHub.',
+    hint: kit.onPath ? null : 'Es opcional. El CLI se instala desde npm; las skills requieren acceso al repositorio del kit.',
   };
 }
 

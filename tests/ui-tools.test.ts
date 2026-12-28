@@ -159,7 +159,7 @@ describe('GET /api/tools and the kit in GET /api/setup', () => {
     // Uncommitted changes do not make git missing.
     expect(by.git).toMatchObject({ ready: true, need: 'required' });
     expect(by.kit).toMatchObject({ ready: false, need: 'recommended' });
-    expect(by.kit.install[0].command).toBe('npm i -g github:csalhuaa/handover-kit#dist');
+    expect(by.kit.install[0].command).toBe('npm i -g handover-docs');
     expect((await get(srv, '/api/tools?refresh=1')).status).toBe(200);
 
     const setup = await get<SetupResponse>(srv, '/api/setup');
