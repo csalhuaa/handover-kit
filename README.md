@@ -1,4 +1,4 @@
-# handover-kit
+# handover-docs
 
 [![CI](https://github.com/csalhuaa/handover-kit/actions/workflows/ci.yml/badge.svg)](https://github.com/csalhuaa/handover-kit/actions/workflows/ci.yml)
 
@@ -33,7 +33,7 @@ Comprueba tu entorno con `handover doctor`: indica qué falta y cómo resolverlo
 
 ```text
 /plugin marketplace add csalhuaa/handover-kit
-/plugin install handover-kit@csalhuaa-handover
+/plugin install handover-docs@csalhuaa-handover
 ```
 
 Además, instala el CLI para que el agente pueda ejecutar `handover`:
@@ -74,7 +74,7 @@ Copia la carpeta `skills/` dentro del directorio de skills de tu agente. Cada sk
 En Claude Code, dentro del repositorio que vas a entregar:
 
 ```text
-/handover-kit:entrega
+/handover-docs:entrega
 ```
 
 1. El agente abre la interfaz local (`handover ui --agent`) antes de crear nada y te da el enlace.

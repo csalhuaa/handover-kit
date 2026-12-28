@@ -6,7 +6,7 @@
   },
   "plugins": [
     {
-      "name": "handover-kit",
+      "name": "handover-docs",
       "source": "./"
     }
   ]

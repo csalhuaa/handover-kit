@@ -183,7 +183,7 @@ function kitStatus(kit: KitInfo): ToolStatus {
           { where: 'En la terminal', command: 'npm i -g handover-docs' },
           {
             where: 'En Claude Code, para tener las skills',
-            command: '/plugin marketplace add csalhuaa/handover-kit\n/plugin install handover-kit@csalhuaa-handover',
+            command: '/plugin marketplace add csalhuaa/handover-kit\n/plugin install handover-docs@csalhuaa-handover',
           },
         ],
     hint: kit.onPath ? null : 'Es opcional. El CLI se instala desde npm; las skills requieren acceso al repositorio del kit.',
