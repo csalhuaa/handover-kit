@@ -29,32 +29,7 @@ El kit los resuelve así:
 
 Comprueba tu entorno con `handover doctor`: indica qué falta y cómo resolverlo. Después, `handover init` pre-rellena `handover.yaml` con lo que el repositorio ya sabe (nombre y versión del producto, remoto sin credenciales, commit sugerido y pistas del stack) y lista lo que aún debes aportar.
 
-### Claude Code (plugin)
-
-```text
-/plugin marketplace add csalhuaa/handover-kit
-/plugin install handover-docs@csalhuaa-handover
-```
-
-Además, instala el CLI para que el agente pueda ejecutar `handover`:
-
-```bash
-npm i -g handover-docs
-```
-
-La rama `dist` la publica la integración continua con el CLI ya compilado en cada cambio de `main` que pasa las pruebas; no hace falta pnpm ni compilar nada. Para actualizar, repite el mismo comando.
-
-### Antigravity (plugin)
-
-Desde un clon limpio del repositorio (o de la rama `dist`):
-
-```bash
-agy plugin install <ruta-al-repo>
-```
-
-Al instalarlo, las 12 skills quedan disponibles automáticamente en cualquier repositorio. Igual que en Claude Code, instala también el CLI (`npm i -g handover-docs`) para que el agente pueda ejecutar `handover`.
-
-### Solo el CLI
+### 1. CLI (para todos)
 
 ```bash
 npm i -g handover-docs
@@ -63,11 +38,38 @@ handover --version
 
 O sin instalación global: `npx -y handover-docs <comando>`.
 
+### 2. Skills para cualquier agente (Antigravity, Claude Code, Codex, Cursor, etc.)
+
+```bash
+handover skills install
+```
+
+Instala las 12 skills en `~/.agents/skills` y en los agentes detectados (`~/.claude/skills`, `~/.codex/skills`, `~/.gemini/skills`). Opciones:
+
+```bash
+handover skills install --target all        # todos los agentes estándar
+handover skills install --target claude     # o codex | antigravity | <ruta>
+handover skills install --local             # solo en ./.agents/skills de este repo
+```
+
+También funciona con `npx skills add csalhuaa/handover-kit`.
+
+### Claude Code (plugin)
+
+```text
+/plugin marketplace add csalhuaa/handover-kit
+/plugin install handover-docs@csalhuaa-handover
+```
+
+### Antigravity (plugin)
+
+```bash
+agy plugin install https://github.com/csalhuaa/handover-kit
+```
+
+Al instalarlo, las 12 skills quedan disponibles automáticamente en cualquier repositorio.
+
 Para desarrollar el kit: clona el repositorio, `pnpm install`, `pnpm build` y `npm link`.
-
-### Otros agentes
-
-Copia la carpeta `skills/` dentro del directorio de skills de tu agente. Cada skill es Markdown plano con frontmatter YAML (`name` y `description`), listo para cargarse sin pasos adicionales.
 
 ## Empezar
 

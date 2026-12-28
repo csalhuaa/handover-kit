@@ -186,7 +186,7 @@ function kitStatus(kit: KitInfo): ToolStatus {
             command: '/plugin marketplace add csalhuaa/handover-kit\n/plugin install handover-docs@csalhuaa-handover',
           },
         ],
-    hint: kit.onPath ? null : 'Es opcional. El CLI se instala desde npm; las skills requieren acceso al repositorio del kit.',
+    hint: kit.onPath ? null : 'Es opcional. Instala el CLI desde npm y las skills con "handover skills install".',
   };
 }
 

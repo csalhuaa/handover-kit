@@ -43,6 +43,7 @@ import {
 import { resolveRef, staleArtifacts, writeDeliveredCommit } from './set-commit.js';
 import { readGitInfo } from './git.js';
 import { findGuideTopic, formatGuideList, listGuideTopics } from './guide.js';
+import { installBundledSkills } from './skills-install.js';
 import { runSync as runSyncExtractors, SYNC_EXTRACTORS, type SyncDeps } from './sync.js';
 import { defaultDoctorProbes, formatDoctorReport, runDoctorChecks, type DoctorProbes } from './doctor.js';
 import { canUseVariant, DEPLOYMENT_VARIANTS, looksLikeTemplate, scaffoldDocument, scaffoldPackage, setCoverTitle, type DeploymentVariant } from './scaffold.js';
@@ -3213,6 +3214,46 @@ export function runGuide(args: string[], io: CliIo): number {
   return 0;
 }
 
+export function runSkills(args: string[], io: CliIo): number {
+  const usage = 'Uso: handover skills install [--target <agents|claude|codex|antigravity|all|ruta>] [--local]';
+  const [sub, ...rest] = args;
+  if (!sub || sub === '--help' || sub === '-h') {
+    io.log(usage);
+    return 0;
+  }
+  if (sub !== 'install') {
+    io.error(`Subcomando desconocido de skills: "${sub}".`);
+    io.log(usage);
+    return 1;
+  }
+
+  let target: string | undefined;
+  let local = false;
+  for (let i = 0; i < rest.length; i++) {
+    const arg = rest[i];
+    if (arg === '--local') {
+      local = true;
+    } else if (arg === '--target') {
+      const next = rest[i + 1];
+      if (!next || next.startsWith('--')) throw new Error('La opción --target requiere un valor.');
+      target = next;
+      i++;
+    } else if (arg.startsWith('--target=')) {
+      target = arg.slice('--target='.length);
+    } else if (arg === '--help' || arg === '-h') {
+      io.log(usage);
+      return 0;
+    } else {
+      throw new Error(`Opción desconocida en "skills install": ${arg}`);
+    }
+  }
+
+  const result = installBundledSkills({ target, local });
+  io.log(`Instaladas ${result.installed.length} skills en:`);
+  for (const dir of result.targets) io.log(`  - ${dir}`);
+  return 0;
+}
+
 export async function runCli(argv: string[], deps: CliDeps = {}): Promise<number> {
   const io = deps.io ?? DEFAULT_IO;
   const [command, ...rest] = argv;
@@ -3288,6 +3329,8 @@ export async function runCli(argv: string[], deps: CliDeps = {}): Promise<number
         return await runReview(rest, deps);
       case 'guide':
         return runGuide(rest, io);
+      case 'skills':
+        return runSkills(rest, io);
       default:
         io.error(defaultCli.unknownCommand(command));
         io.log(defaultCli.usage);
